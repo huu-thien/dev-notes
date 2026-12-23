@@ -1,229 +1,232 @@
-# 🔀 MVCC Row Versions
+---
+title: "MVCC: mỗi lần ghi tạo ra một phiên bản"
+status: done
+---
 
-## Mục tiêu học
+# MVCC: mỗi lần ghi tạo ra một phiên bản
 
-Đây là file **quan trọng nhất** của toàn thư mục `01-storage-and-mvcc/`. Sau khi đọc xong, bạn phải mô tả chính xác — bằng timeline cụ thể — điều gì xảy ra với tuple vật lý khi `INSERT`/`UPDATE`/`DELETE` chạy, vì sao hai transaction đồng thời có thể thấy dữ liệu khác nhau, và vì sao "MVCC miễn phí về mặt concurrency" lại có một cái giá rất cụ thể là dead tuple/bloat/vacuum pressure.
+> [!summary] Tóm tắt 30 giây
+> - `INSERT` tạo tuple có `xmin`. `DELETE` đặt `xmax`. `UPDATE` làm cả hai.
+> - `ROLLBACK` không xoá gì: tuple của transaction abort đơn giản là vô hình.
+> - **HOT update**: không đổi cột có index và page còn chỗ thì không phải thêm index entry.
+> - Cái giá: dead tuple, phải vacuum.
 
 ## Mục lục
 
-- [Practical understanding](#practical-understanding)
-- [Mental model](#mental-model)
-- [Key mechanics](#key-mechanics)
-- [Query / update / delete examples](#query--update--delete-examples)
-- [Timeline: nhiều transaction cùng chạm một row](#timeline-nhiều-transaction-cùng-chạm-một-row)
-- [Trade-offs](#trade-offs)
-- [Common wrong mental models](#common-wrong-mental-models)
-- [Production consequences if you ignore this](#production-consequences-if-you-ignore-this)
-- [Debugging hints](#debugging-hints)
-- [Operational implications](#operational-implications)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
+- [1. Ý tưởng](#1-ý-tưởng)
+- [2. INSERT, UPDATE, DELETE, ROLLBACK trên page thật](#2-insert-update-delete-rollback-trên-page-thật)
+- [3. Quy tắc nhìn thấy, bản rút gọn](#3-quy-tắc-nhìn-thấy-bản-rút-gọn)
+- [4. Hai transaction cùng chạm một row](#4-hai-transaction-cùng-chạm-một-row)
+- [5. HOT update](#5-hot-update)
+- [6. XID, subtransaction, multixact](#6-xid-subtransaction-multixact)
+- [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
 
-## Practical understanding
+## 1. Ý tưởng
 
-MVCC (Multi-Version Concurrency Control) không phải một tính năng bật/tắt được — nó là cách PostgreSQL **luôn luôn** vận hành ghi dữ liệu. Mọi `INSERT` tạo một tuple mới. Mọi `UPDATE` **không sửa tuple hiện có** — nó tạo một tuple hoàn toàn mới và đánh dấu tuple cũ là "đã hết hạn". Mọi `DELETE` cũng không xóa tuple ngay — nó chỉ đánh dấu tuple đó là "đã hết hạn", không tạo tuple thay thế.
+**MVCC** (Multi-Version Concurrency Control): thay vì sửa tại chỗ, giữ nhiều phiên bản và cho mỗi transaction chọn phiên bản đúng với nó. Đây không phải tính năng bật tắt, mọi thao tác ghi trên heap đều như vậy.
 
-Vì vậy tại bất kỳ thời điểm nào, một row logic (VD: `products.id = 77`) có thể có **nhiều tuple vật lý cùng tồn tại** trong heap — một số đã hết hạn (dead), một số vẫn còn hiệu lực với ít nhất một transaction đang chạy.
+| Câu lệnh | Tuple cũ | Tuple mới |
+|---|---|---|
+| `INSERT` | | `xmin` = XID hiện tại |
+| `UPDATE` | `xmax` = XID hiện tại | `xmin` = XID hiện tại |
+| `DELETE` | `xmax` = XID hiện tại | không có |
 
-## Mental model
+`UPDATE` sao chép **cả row**, không chỉ cột bị sửa (giá trị TOAST không đổi thì dùng lại con trỏ).
 
-Mỗi tuple mang 2 trường metadata cốt lõi:
+## 2. INSERT, UPDATE, DELETE, ROLLBACK trên page thật
 
-- **`xmin`**: ID của transaction đã **tạo ra** tuple này (qua `INSERT` hoặc qua `UPDATE` sinh tuple mới).
-- **`xmax`**: ID của transaction đã **làm tuple này hết hạn** (qua `UPDATE` — vì tạo tuple mới thay thế — hoặc qua `DELETE`). Nếu tuple còn hiệu lực, `xmax` là rỗng/không hợp lệ.
-
-```mermaid
-flowchart LR
-    subgraph T100["Transaction 100: INSERT"]
-        I["INSERT INTO products (stock) VALUES (50)"]
-    end
-    I --> V1["Tuple v1: stock=50, xmin=100, xmax=NULL"]
-
-    subgraph T105["Transaction 105: UPDATE stock=49"]
-        U1["UPDATE products SET stock = 49 WHERE id = 77"]
-    end
-    V1 -->|"Tx 105 update"| V1x["Tuple v1: xmax=105 (hết hạn)"]
-    U1 --> V2["Tuple v2: stock=49, xmin=105, xmax=NULL"]
-
-    subgraph T110["Transaction 110: UPDATE stock=48"]
-        U2["UPDATE products SET stock = 48 WHERE id = 77"]
-    end
-    V2 -->|"Tx 110 update"| V2x["Tuple v2: xmax=110 (hết hạn)"]
-    U2 --> V3["Tuple v3: stock=48, xmin=110, xmax=NULL"]
-```
-
-Tại thời điểm sau khi Transaction 110 commit, heap **vật lý** vẫn chứa cả 3 tuple (`v1`, `v2`, `v3`) — chỉ có `v3` là "hiện tại" theo nghĩa logic; `v1` và `v2` là dead tuple chờ vacuum.
-
-## Key mechanics
-
-### `INSERT`: tạo tuple, `xmin` = transaction hiện tại
+Tiếp bảng `demo_acc` ở [bài trước](01-pages-tuples-heap.md) (3 row, do XID 825 insert):
 
 ```sql
-BEGIN; -- transaction 100
-INSERT INTO products (sku, name, price_cents, stock)
-VALUES ('SKU-001', 'Bàn phím cơ', 890000, 50);
-COMMIT;
-```
-
-Tuple mới có `xmin = 100`, `xmax = NULL`. Bất kỳ transaction nào có snapshot bắt đầu **sau** khi 100 commit sẽ thấy tuple này.
-
-### `UPDATE`: đánh dấu tuple cũ hết hạn, tạo tuple mới
-
-```sql
-BEGIN; -- transaction 105
-UPDATE products SET stock = 49 WHERE id = 77;
-COMMIT;
-```
-
-PostgreSQL thực hiện 2 việc trong cùng thao tác này:
-1. Gán `xmax = 105` cho tuple cũ (`stock=50`) — tuple này từ giờ được coi là "hết hạn kể từ transaction 105".
-2. Tạo tuple mới (`stock=49`) với `xmin = 105`, `xmax = NULL`.
-
-Nếu tuple mới đủ điều kiện **HOT update** (Heap-Only Tuple — cùng page còn đủ free space, và không cột nào bị index thay đổi giá trị), PostgreSQL đặt tuple mới **ngay trong cùng page** và không cần tạo entry index mới. Nếu không đủ điều kiện, tuple mới có thể nằm ở page khác, và **mọi index** trên bảng đó cần thêm entry trỏ tới `ctid` mới — kể cả index không liên quan tới cột `stock` vừa đổi.
-
-### `DELETE`: chỉ đánh dấu hết hạn, không tạo tuple thay thế
-
-```sql
-BEGIN; -- transaction 120
-DELETE FROM products WHERE id = 77;
-COMMIT;
-```
-
-Tuple hiện tại (`v3`, `stock=48`) được gán `xmax = 120`. Không có tuple mới nào được tạo. Sau `COMMIT`, mọi transaction có snapshot bắt đầu sau 120 sẽ không còn thấy row `id=77` nữa — nhưng **tuple vật lý vẫn còn trong heap** cho tới khi vacuum dọn.
-
-### Visibility rule ở mức trực giác (chi tiết đầy đủ ở `03-visibility-vacuum-freeze.md`)
-
-Một tuple **visible** với một transaction nếu: `xmin` của nó đã commit **và** xảy ra trước snapshot của transaction đang đọc, **và** (`xmax` là rỗng, **hoặc** `xmax` chưa commit, **hoặc** `xmax` xảy ra sau snapshot của transaction đang đọc). Đây chính là cơ chế cho phép hai transaction "nhìn thấy sự thật khác nhau" tại cùng lúc — xem timeline cụ thể ngay dưới đây.
-
-## Query / update / delete examples
-
-Ví dụ trên `order_items`/`products` (schema e-commerce) — trừ tồn kho khi tạo đơn hàng:
-
-```sql
--- Trạng thái ban đầu: products.id = 77, stock = 50
-
+UPDATE demo_acc SET balance = 150 WHERE id = 1;       -- XID 826
+DELETE FROM demo_acc WHERE id = 2;                    -- XID 827
 BEGIN;
-UPDATE products SET stock = stock - 1 WHERE id = 77; -- transaction A, chưa commit
--- stock hiện tại (tuple mới, chưa commit) = 49
+UPDATE demo_acc SET balance = 999 WHERE id = 3;       -- XID 828
+ROLLBACK;
+
+SELECT lp, t_xmin, t_xmax, t_ctid,
+       (heap_tuple_infomask_flags(t_infomask, t_infomask2)).raw_flags AS flags
+FROM heap_page_items(get_raw_page('demo_acc', 0));
 ```
 
-Trong khi Transaction A chưa commit, một transaction khác (B) chạy:
+```text
+ lp | t_xmin | t_xmax | t_ctid | flags (rút bớt HEAP_HASVARWIDTH)
+----+--------+--------+--------+--------------------------------------------------------
+  1 |    825 |    826 | (0,4)  | XMIN_COMMITTED, XMAX_COMMITTED, HOT_UPDATED
+  2 |    825 |    827 | (0,2)  | XMIN_COMMITTED, KEYS_UPDATED
+  3 |    825 |    828 | (0,5)  | XMIN_COMMITTED, HOT_UPDATED
+  4 |    826 |      0 | (0,4)  | XMIN_COMMITTED, XMAX_INVALID, UPDATED, ONLY_TUPLE
+  5 |    828 |      0 | (0,5)  | XMAX_INVALID, UPDATED, ONLY_TUPLE
+```
+
+Đọc từng dòng:
+
+- **lp 1**: phiên bản cũ của id=1, `t_ctid` trỏ tới lp 4 (bản mới).
+- **lp 2**: bị delete, không có bản kế tiếp.
+- **lp 3**: `xmax = 828` nhưng 828 đã rollback, nên đây **vẫn là bản sống** của id=3.
+- **lp 5**: do transaction abort tạo ra, là rác.
 
 ```sql
-SELECT stock FROM products WHERE id = 77;
--- Transaction B (READ COMMITTED) vẫn thấy stock = 50
--- vì tuple mới (stock=49) có xmin thuộc transaction A, và A CHƯA COMMIT
--- => tuple mới KHÔNG visible với B cho tới khi A commit
+SELECT ctid, xmin, xmax, * FROM demo_acc ORDER BY id;
 ```
 
-Sau khi A `COMMIT`:
-
-```sql
-SELECT stock FROM products WHERE id = 77;
--- Bây giờ B (nếu chạy lại SELECT, dưới READ COMMITTED, mỗi statement lấy snapshot mới) thấy stock = 49
+```text
+ ctid  | xmin | xmax | id | balance | note
+-------+------+------+----+---------+------
+ (0,4) |  826 |    0 |  1 |     150 | a
+ (0,3) |  825 |  828 |  3 |     300 | c
 ```
 
-## Timeline: nhiều transaction cùng chạm một row
+Thấy `xmax <> 0` **không** có nghĩa row đã bị xoá: có thể transaction đó đã rollback, hoặc chỉ đang khoá row (`SELECT ... FOR UPDATE`).
+
+`ROLLBACK` rẻ vì PostgreSQL chỉ ghi trạng thái "aborted" của XID vào commit log (`pg_xact`), không đi hoàn tác từng page.
+
+Sau `VACUUM demo_acc`:
+
+```text
+ lp | lp_off | lp_flags | lp_len | t_ctid
+----+--------+----------+--------+--------
+  1 |      4 |        2 |      0 |          <- redirect sang lp 4
+  2 |      0 |        0 |      0 |          <- unused
+  3 |   8152 |        1 |     34 | (0,5)
+  4 |   8112 |        1 |     34 | (0,4)
+```
+
+lp 5 ở cuối mảng được cắt bỏ. `upper` tăng từ 7992 lên 8112, chỗ trống được dồn lại.
+
+## 3. Quy tắc nhìn thấy, bản rút gọn
+
+Tuple nhìn thấy được khi:
+
+1. `xmin` đã commit **và** commit đó nằm trong snapshot (hoặc `xmin` là chính mình), **và**
+2. `xmax` bằng 0, hoặc `xmax` abort, hoặc `xmax` chưa commit theo snapshot, hoặc `xmax` chỉ là lock.
+
+Quy tắc đầy đủ còn tính tới command ID (thay đổi của chính mình ở câu lệnh trước), subtransaction và multixact.
+
+> [!note] XID nhỏ hơn không có nghĩa là commit trước
+> XID được cấp lúc transaction **ghi lần đầu**, commit theo thứ tự bất kỳ. Vì vậy snapshot gồm ba phần `xmin:xmax:danh_sách_đang_chạy`, xem bằng `pg_current_snapshot()`.
+
+## 4. Hai transaction cùng chạm một row
 
 ```mermaid
 sequenceDiagram
-    participant TxA as Transaction A
-    participant TxB as Transaction B (READ COMMITTED)
-    participant Heap as Heap: products.id=77
-
-    Note over Heap: Tuple v1: stock=50, xmin=100, xmax=NULL (đã commit từ trước)
-    TxA->>Heap: BEGIN, UPDATE stock=49 (chưa commit)
-    Note over Heap: Tuple v1 vẫn xmax=NULL (chưa bị A đánh dấu hết hạn vì A chưa commit xong thao tác)
-    TxB->>Heap: SELECT stock -> thấy v1 (stock=50)
-    TxA->>Heap: COMMIT (transaction id = 105)
-    Note over Heap: Tuple v1: xmax=105 (hết hạn) | Tuple v2: stock=49, xmin=105
-    TxB->>Heap: SELECT stock (statement mới, snapshot mới) -> thấy v2 (stock=49)
+    participant A as Session A
+    participant H as products.id=77
+    participant B as Session B
+    Note over H: v1 stock=50
+    A->>H: BEGIN, UPDATE stock=49
+    Note over H: v1 xmax=A, v2 stock=49 xmin=A (chưa commit)
+    B->>H: SELECT stock
+    H-->>B: 50 (A chưa commit)
+    A->>H: COMMIT
+    B->>H: SELECT stock
+    H-->>B: 49 nếu READ COMMITTED, 50 nếu REPEATABLE READ
 ```
 
-**Điểm mấu chốt**: nếu Transaction B đang ở isolation level `REPEATABLE READ` (snapshot cố định cho toàn transaction, không phải từng statement), B sẽ **tiếp tục thấy `stock=50`** ngay cả sau khi A commit, cho tới khi B tự kết thúc — vì snapshot của B đã "chốt" từ đầu transaction. Đây là khác biệt cốt lõi giữa `READ COMMITTED` và `REPEATABLE READ`, sẽ đào sâu ở [`05-transactions-and-snapshots.md`](05-transactions-and-snapshots.md).
+`xmax` được đặt **ngay khi** A chạy `UPDATE`, chưa cần commit. Chính `xmax` đó là row lock: ai muốn update row này phải chờ A kết thúc. Người đọc thì nhìn trạng thái của A và bỏ qua v2.
 
-## Trade-offs
+## 5. HOT update
 
-| Khía cạnh | Lợi ích MVCC | Cái giá phải trả |
-|---|---|---|
-| Reader không bị writer chặn | `SELECT` không cần chờ `UPDATE`/`DELETE` khác hoàn tất (khác 2PL thuần túy) | Writer vẫn cần lock khi ghi/ghi xung đột trên cùng row (xem `04-concurrency-and-locking/`, sẽ mở rộng ở phần sau) |
-| Rollback rẻ | `ROLLBACK` chỉ cần đánh dấu transaction là abort — tuple mới tự động "vô hình" với mọi transaction khác, không cần undo phức tạp | Tuple đã tạo bởi transaction rollback vẫn tồn tại vật lý, chờ vacuum dọn giống dead tuple thường |
-| Update tùy ý không cần lock đọc | Nhiều transaction đọc/ghi song song hiệu quả | Mỗi update tạo tuple mới → tích lũy dead tuple → cần vacuum liên tục, nếu không sẽ bloat |
+Bình thường mỗi phiên bản mới cần entry trong **mọi index**, kể cả index trên cột không đổi. **HOT** (Heap-Only Tuple) tránh việc đó khi:
 
-## Common wrong mental models
+1. Không cột nào được index tham chiếu bị đổi giá trị (tính cả cột trong expression và predicate của partial index). Từ bản 16, index "tổng hợp" như BRIN không cản HOT.
+2. Phiên bản mới nằm **cùng page**.
 
-| ❌ Hiểu lầm | ✅ Thực tế |
-|---|---|
-| "UPDATE sửa giá trị tại chỗ, giống ghi đè biến trong bộ nhớ" | UPDATE tạo tuple mới, đánh dấu tuple cũ hết hạn; cả hai cùng tồn tại vật lý một thời gian |
-| "DELETE xóa dữ liệu ngay lập tức" | DELETE chỉ đánh dấu `xmax`; tuple vật lý vẫn còn cho tới khi vacuum dọn |
-| "Nếu tôi UPDATE 1 cột nhỏ, chi phí chỉ tương ứng 1 cột đó" | Toàn bộ tuple được sao chép sang phiên bản mới (không phải chỉ riêng cột thay đổi); nếu không HOT-eligible, mọi index đều cần entry mới |
-| "ROLLBACK dọn sạch mọi thứ transaction đó đã làm, không để lại dấu vết" | Tuple được tạo bởi transaction rollback vẫn nằm vật lý trong heap, là dead tuple y hệt tuple bị update/delete bình thường |
-| "Hai session chạy SELECT cùng lúc luôn thấy cùng một kết quả" | Tùy snapshot và isolation level, hai session có thể thấy hai "phiên bản sự thật" khác nhau tại cùng một thời điểm đồng hồ |
-
-## Production consequences if you ignore this
-
-- **Bảng bị `UPDATE` liên tục với tần suất cao** (VD: `products.stock` bị trừ hàng nghìn lần/phút trong flash sale) sinh dead tuple với tốc độ tương ứng. Nếu autovacuum không theo kịp, kích thước vật lý bảng phình nhanh, Index Scan lẫn Seq Scan chậm dần trong vài giờ.
-- **Transaction giữ mở lâu** (chờ external API, chờ user input trong cùng transaction) khiến snapshot cũ của nó "giữ sống" mọi dead tuple sinh ra sau thời điểm nó bắt đầu — vacuum **không thể dọn** các dead tuple đó cho tới khi transaction đó kết thúc, dù chúng đã hết hạn với mọi transaction khác từ lâu. Chi tiết ở [`03-visibility-vacuum-freeze.md`](03-visibility-vacuum-freeze.md).
-- **Nhầm lẫn HOT update và update thường** khiến việc thiết kế index không tính tới `fillfactor` — dẫn tới update tần suất cao liên tục phải ghi entry mới vào mọi index, tăng write amplification không cần thiết.
-
-## Debugging hints
+Index vẫn trỏ vào line pointer gốc, đi theo chuỗi `t_ctid` trong page. Page có thể tự dọn (**pruning**) khi được đọc, không cần chờ vacuum.
 
 ```sql
--- Xem xmin/xmax thật của các tuple hiện có cho một row cụ thể
--- (chỉ thấy được tuple còn "sống" theo góc nhìn transaction hiện tại,
---  không thấy trực tiếp toàn bộ version cũ qua SQL thường)
-SELECT xmin, xmax, ctid, id, stock FROM products WHERE id = 77;
+CREATE TABLE hot_t(id int PRIMARY KEY, v int, w int)
+  WITH (fillfactor = 100, autovacuum_enabled = false);
+CREATE INDEX hot_w ON hot_t(w);
+INSERT INTO hot_t SELECT g, 0, g FROM generate_series(1,10000) g;
 
--- Ước lượng tốc độ sinh dead tuple của một bảng ghi nhiều
-SELECT relname, n_tup_ins, n_tup_upd, n_tup_hot_upd, n_dead_tup
-FROM pg_stat_user_tables
-WHERE relname = 'products';
--- n_tup_upd lớn nhưng n_tup_hot_upd thấp -> phần lớn update KHÔNG phải HOT
--- -> áp lực ghi index mới rất cao, đáng để xem lại fillfactor/thiết kế index
+CREATE TABLE hot_f (LIKE hot_t INCLUDING ALL)
+  WITH (fillfactor = 70, autovacuum_enabled = false);
+INSERT INTO hot_f SELECT * FROM hot_t;
+
+UPDATE hot_t SET v = v + 1 WHERE id % 10 = 0;   -- v không có index
+UPDATE hot_f SET v = v + 1 WHERE id % 10 = 0;
+
+SELECT relname, n_tup_upd, n_tup_hot_upd
+FROM pg_stat_user_tables WHERE relname LIKE 'hot_%' ORDER BY 1;
 ```
 
-Nếu `n_tup_upd - n_tup_hot_upd` chiếm tỷ lệ lớn trên một bảng ghi nhiều, đây là tín hiệu rõ ràng: phần lớn update đang phải ghi index mới, tăng cả write amplification lẫn tốc độ sinh dead tuple.
+```text
+ relname | n_tup_upd | n_tup_hot_upd
+---------+-----------+---------------
+ hot_f   |      1000 |          1000
+ hot_t   |      1000 |             0
+```
 
-## Operational implications
+Page của `hot_t` đã đầy nên bản mới phải sang page khác. `hot_f` chừa 30% nên HOT 100%. Tiếp tục update **cột có index**:
 
-- Bảng có tần suất `UPDATE` cao (`tasks.status`, `products.stock`, `orders.status`) nên được autovacuum tuning riêng (threshold thấp hơn mặc định) thay vì dùng chung cấu hình với bảng ít thay đổi — chi tiết ở `05-maintenance-and-bloat/` (sẽ mở rộng ở phần sau).
-- Theo dõi `n_tup_hot_upd / n_tup_upd` theo thời gian là một chỉ số vận hành hữu ích để phát hiện khi thiết kế index đang vô tình cản trở HOT update.
-- Long-running transaction (dashboard chạy report nặng, batch job giữ transaction mở) cần giám sát chủ động (`pg_stat_activity`) vì tác động của nó tới vacuum là toàn cục, không giới hạn ở bảng nó đang thao tác.
+```sql
+UPDATE hot_f SET w = w + 1 WHERE id % 10 = 1;
+```
 
-## Interview lens
+```text
+ relname | n_tup_upd | n_tup_hot_upd
+---------+-----------+---------------
+ hot_f   |      2000 |          1000
+```
 
-**Câu hỏi thường gặp**: *"Giải thích MVCC trong PostgreSQL hoạt động như thế nào khi có UPDATE."*
+1000 update mới không cái nào là HOT, dù page còn chỗ.
 
-Câu trả lời có chiều sâu nên đi theo timeline cụ thể (không phải định nghĩa suông): (1) tuple cũ được gán `xmax` bằng transaction ID hiện tại — đánh dấu hết hạn, không xóa; (2) một tuple hoàn toàn mới được tạo với `xmin` bằng transaction ID hiện tại; (3) nếu đủ điều kiện HOT, tuple mới nằm cùng page và không cần entry index mới, ngược lại mọi index phải cập nhật; (4) các transaction khác, tùy snapshot của chúng, có thể tiếp tục thấy tuple cũ cho tới khi snapshot của chúng "vượt qua" transaction vừa update; (5) tuple cũ trở thành dead tuple, tồn tại vật lý cho tới khi vacuum dọn.
+| Muốn tăng tỷ lệ HOT | Đánh đổi |
+|---|---|
+| Giảm `fillfactor` (ví dụ 80 tới 90) | Bảng to hơn, quét nhiều page hơn |
+| Không index cột thay đổi liên tục | Query lọc theo cột đó chậm |
+| Tách cột hay đổi sang bảng riêng | Thêm join |
 
-Câu trả lời **yếu** thường dừng ở "MVCC nghĩa là nhiều version cùng tồn tại" mà không giải thích được cơ chế `xmin`/`xmax`, HOT update, hoặc hệ quả vận hành (bloat, vacuum pressure).
+> [!warning] Đổi fillfactor không viết lại dữ liệu cũ
+> `ALTER TABLE t SET (fillfactor = 80)` chỉ áp cho page được ghi sau đó.
 
-## Mini scenarios
+## 6. XID, subtransaction, multixact
 
-### Scenario 1 — Repeated updates trên counter nóng
+- **XID** 32 bit, quay vòng. So sánh theo modulo nên mỗi XID có khoảng 2 tỷ "quá khứ". Xem [freeze](03-visibility-vacuum-freeze.md#6-freeze-và-xid-wraparound).
+- Transaction chỉ đọc **không tốn XID**, chỉ có virtual XID.
+- `pg_current_xact_id()` (bản 13+) trả XID 64 bit và **cấp mới nếu chưa có**. `pg_current_xact_id_if_assigned()` không cấp. `txid_current()` là tên cũ.
+- `SAVEPOINT` và khối `EXCEPTION` trong PL/pgSQL tạo **subtransaction** với XID riêng. Quá nhiều subtransaction trong một transaction làm chậm việc kiểm tra visibility.
+- Nhiều transaction cùng khoá một row (ví dụ `FOR SHARE`, hoặc kiểm tra foreign key) thì `xmax` chứa **multixact ID**, cũng phải freeze.
 
-`products.stock` bị `UPDATE` hàng nghìn lần/phút trong một đợt flash sale. Mỗi update tạo một tuple mới. Nếu autovacuum threshold mặc định không đủ nhanh để dọn kịp, sau vài giờ, `pg_relation_size('products')` tăng gấp nhiều lần dù chỉ có vài trăm sản phẩm — Seq Scan trên `products` (dùng ở trang danh mục) chậm hẳn dù số row logic không đổi.
+## 7. Lỗi thường gặp
 
-### Scenario 2 — Soft-delete hiểu lầm
+❌ "`ROLLBACK` dọn sạch, không để lại gì."
+✅ Tuple vẫn chiếm chỗ. Import lỗi rồi rollback vài lần làm bảng phình.
 
-Một hệ thống dùng cột `status = 'deleted'` thay vì `DELETE` thật (soft delete) để "tránh mất dữ liệu". Đội ngũ nghĩ cách này "nhẹ hơn DELETE" — thực ra dưới MVCC, `UPDATE status = 'deleted'` **cũng tạo tuple mới y hệt DELETE thật về mặt chi phí storage** (tuple cũ vẫn thành dead tuple). Sự khác biệt duy nhất là bạn giữ lại dữ liệu logic, không phải "tiết kiệm" được chi phí MVCC.
+❌ "Soft delete (`deleted_at`) nhẹ hơn `DELETE`."
+✅ Soft delete là `UPDATE`: vẫn tạo dead tuple và thêm một bản mới. Lợi ích là giữ dữ liệu, không phải tiết kiệm.
 
-### Scenario 3 — Long transaction giữ old version sống lâu
+❌ `UPDATE t SET status = 'x' WHERE id = 1` cả khi status đã là `'x'`.
+✅ Vẫn tạo phiên bản mới. Thêm điều kiện:
 
-Một background job mở transaction, gọi một API bên ngoài mất 45 giây trước khi commit, trong cùng transaction đó có `SELECT` trên `orders`. Trong 45 giây đó, autovacuum không thể dọn bất kỳ dead tuple nào sinh ra **sau** thời điểm job này bắt đầu, trên **toàn database** — không chỉ bảng `orders`. Nếu nhiều job như vậy chồng lên nhau liên tục, hệ thống rơi vào tình trạng dead tuple tích lũy không kiểm soát dù autovacuum vẫn đang "chạy bình thường".
+```sql
+UPDATE tasks SET status = 'done', updated_at = now()
+WHERE id = 1 AND status IS DISTINCT FROM 'done';
+```
 
-## Key takeaways
+❌ Đánh index mọi cột, kể cả `updated_at`, trên bảng update liên tục.
+✅ Index trên cột đổi mỗi lần update làm mất HOT.
 
-- ✅ `INSERT` tạo tuple với `xmin` mới; `UPDATE` = đánh dấu tuple cũ hết hạn (`xmax`) + tạo tuple mới (`xmin` mới); `DELETE` chỉ đánh dấu `xmax`, không tạo tuple thay thế.
-- ✅ Nhiều phiên bản vật lý của cùng một row logic có thể cùng tồn tại — đây chính là "Multi-Version" trong MVCC.
-- ✅ Visibility phụ thuộc vào `xmin`/`xmax` so với snapshot của từng transaction — hai transaction có thể thấy "sự thật" khác nhau hợp lệ tại cùng thời điểm.
-- ✅ Cái giá của MVCC là dead tuple tích lũy liên tục — nếu vacuum không theo kịp (đặc biệt khi bị long transaction chặn), hệ thống sẽ bloat.
-- ✅ HOT update là tối ưu quan trọng giúp tránh ghi lại index khi update không đổi cột indexed và còn free space cùng page.
+## 8. Câu hỏi phỏng vấn
 
-## Xem tiếp / Liên kết liên quan
+> [!question]- MVCC xử lý UPDATE thế nào?
+> Đặt `xmax` cho bản cũ, chèn bản mới với `xmin` là XID hiện tại, `t_ctid` của bản cũ trỏ sang bản mới. HOT nếu không đổi cột index và cùng page. Bản cũ được dọn khi không snapshot nào còn cần.
 
-- ⬅️ Trước: [01 — Pages, Tuples, Heap](01-pages-tuples-heap.md)
-- ➡️ Sau: [03 — Visibility, Vacuum, Freeze](03-visibility-vacuum-freeze.md)
-- 🔗 Isolation level và snapshot chi tiết: [05 — Transactions & Snapshots](05-transactions-and-snapshots.md)
-- 🔗 Lock cho ghi/ghi xung đột: [`04-concurrency-and-locking/`](../04-concurrency-and-locking/README.md) (sẽ mở rộng ở phần sau)
+> [!question]- Vì sao `SELECT count(*)` không lấy được ngay từ metadata?
+> Số row khác nhau theo snapshot. Phải quét (bảng hoặc index, có kiểm tra visibility). Cần số xấp xỉ thì đọc `pg_class.reltuples`.
+
+> [!question]- `SELECT` có thể làm bẩn page không?
+> Có. Lần đọc đầu có thể ghi **hint bit** (xmin đã commit) hoặc prune page. Vì vậy `SELECT` ngay sau bulk load có thể sinh I/O ghi.
+
+## Tham khảo
+
+- [MVCC Introduction](https://www.postgresql.org/docs/current/mvcc-intro.html)
+- [Heap-Only Tuples](https://www.postgresql.org/docs/current/storage-hot.html)
+- [System Columns](https://www.postgresql.org/docs/current/ddl-system-columns.html)
+- [Transaction and Snapshot Functions](https://www.postgresql.org/docs/current/functions-info.html#FUNCTIONS-PG-SNAPSHOT)
+
+---
+
+Trước: [Page, tuple, heap](01-pages-tuples-heap.md) · Sau: [Visibility, vacuum, freeze](03-visibility-vacuum-freeze.md)

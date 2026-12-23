@@ -1,155 +1,145 @@
-# 04 — Fillfactor, HOT Updates và Write Patterns
+---
+title: "Fillfactor, HOT update và kiểu ghi dữ liệu"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Fillfactor, HOT update và kiểu ghi dữ liệu
 
-Sau file này, bạn phải biết chính xác fillfactor đánh đổi cái gì để lấy cái gì, khi nào giảm fillfactor thực sự giúp ích (và cho bảng nào), và vì sao "fillfactor thấp luôn tốt hơn" là một hiểu lầm nguy hiểm.
+> [!summary] Tóm tắt 30 giây
+> - Mỗi `UPDATE` tạo phiên bản dòng mới. Bình thường phải thêm entry vào **mọi index**.
+> - **HOT** (Heap-Only Tuple) bỏ qua việc đó khi: không đổi cột được index **và** page còn chỗ.
+> - `fillfactor` thấp hơn 100 chừa chỗ sẵn cho phiên bản mới. Đổi lại bảng to hơn.
+> - Đo bằng `n_tup_hot_upd / n_tup_upd`, đừng đoán.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: fillfactor](#what-actually-happens-fillfactor)
-- [Diagram: page occupancy intuition](#diagram-page-occupancy-intuition)
-- [Diagram: HOT vs non-HOT update path](#diagram-hot-vs-non-hot-update-path)
-- [Practical examples theo workload](#practical-examples-theo-workload)
-- [Bảng: workload pattern → default okay? → lower fillfactor useful? → risk](#bảng-workload-pattern--default-okay--lower-fillfactor-useful--risk)
-- [Trade-offs](#trade-offs)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Chi phí của một UPDATE](#1-chi-phí-của-một-update)
+- [2. Điều kiện của HOT](#2-điều-kiện-của-hot)
+- [3. Chạy thử ba bảng](#3-chạy-thử-ba-bảng)
+- [4. Chọn fillfactor theo kiểu ghi](#4-chọn-fillfactor-theo-kiểu-ghi)
+- [5. Thiết kế để giảm churn](#5-thiết-kế-để-giảm-churn)
+- [6. Lỗi thường gặp](#6-lỗi-thường-gặp)
+- [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
 
-## Mental model
+## 1. Chi phí của một UPDATE
 
-❌ Hiểu lầm phổ biến: "Fillfactor thấp luôn tốt hơn vì tạo nhiều chỗ trống cho update."
-
-✅ Thực tế: fillfactor thấp là một **đánh đổi có điều kiện** — chỉ có lợi khi bảng thực sự update thường xuyên **và** không phải mọi cột được update đều nằm trong index. Với bảng append-only hoặc bảng ít update, fillfactor thấp chỉ tốn thêm dung lượng lưu trữ và làm mỗi page chứa ít dòng hơn (Seq Scan phải đọc nhiều page hơn cho cùng dữ liệu).
-
-```mermaid
-flowchart LR
-    FF["Giảm fillfactor"] --> Pro["Chừa chỗ trống trong page -> tăng cơ hội HOT update tại chỗ"]
-    FF --> Con["Mỗi page chứa ít dòng hơn -> Seq Scan/Index Only Scan phải đọc nhiều page hơn cho cùng lượng dữ liệu"]
-```
-
-## What actually happens: fillfactor
-
-`fillfactor` (mặc định 100 cho table, nghĩa là lấp đầy 100% khi insert) quyết định PostgreSQL **chủ động chừa lại bao nhiêu % trống** trong mỗi page ngay khi ghi dữ liệu lần đầu. Ví dụ `fillfactor = 80` nghĩa là chỉ lấp 80% page, chừa 20% cho các update sau này chèn tuple mới **ngay trong cùng page** thay vì phải tìm page khác.
-
-```sql
-ALTER TABLE products SET (fillfactor = 80);
--- Ảnh hưởng dữ liệu ghi SAU lệnh này (không tự động áp dụng cho dữ liệu cũ trừ khi VACUUM FULL/CLUSTER lại)
-```
-
-Không gian trống này chính là điều kiện thứ hai của HOT update (điều kiện thứ nhất là cột update không nằm trong index — xem `02-table-bloat-and-index-bloat.md`).
-
-## Diagram: page occupancy intuition
+`UPDATE` một cột của bảng có 6 index có thể phải ghi: 1 tuple heap mới, 6 entry index, WAL cho tất cả, và để lại 1 dead tuple cùng 6 entry chết. Đây là **write amplification**.
 
 ```mermaid
 flowchart TD
-    subgraph "fillfactor=100 (mặc định)"
-    A1["Tuple"] --- A2["Tuple"] --- A3["Tuple"] --- A4["Gần như không còn chỗ trống"]
-    end
-    subgraph "fillfactor=80 (chủ động chừa 20%)"
-    B1["Tuple"] --- B2["Tuple"] --- B3["Tuple"] --- B4["20% free space dành cho update sau"]
-    end
+    U["UPDATE"] --> Q{"Đổi cột nằm trong index?"}
+    Q -->|"có"| N["Update thường: thêm entry vào mọi index"]
+    Q -->|"không"| R{"Page cũ còn chỗ?"}
+    R -->|"không"| N
+    R -->|"có"| H["HOT: phiên bản mới cùng page, không đụng index"]
 ```
 
-## Diagram: HOT vs non-HOT update path
+## 2. Điều kiện của HOT
 
-```mermaid
-sequenceDiagram
-    participant App as UPDATE products SET stock = stock - 1 WHERE id=501
-    participant Page as Page hiện tại của dòng 501
-    participant Idx as Index trên products
-    App->>Page: Kiểm tra: stock có nằm trong index nào không? Page còn free space không?
-    alt HOT-eligible (stock không index, còn free space)
-        App->>Page: Ghi tuple mới NGAY TRONG page này, nối chuỗi HOT từ tuple cũ
-        Note over Idx: KHÔNG cần entry index mới — index vẫn trỏ đúng qua chuỗi HOT
-    else Không HOT-eligible
-        App->>Page: Page hết chỗ hoặc cột update có index -> ghi tuple mới ở VỊ TRÍ KHÁC (có thể page khác)
-        App->>Idx: PHẢI thêm entry index mới trỏ tới vị trí mới
-    end
-```
+1. Không cột nào bị đổi giá trị được tham chiếu bởi index, kể cả cột trong biểu thức hay điều kiện partial index. Ngoại lệ từ PostgreSQL 16: index **summarizing** như BRIN không cản HOT.
+2. Phiên bản mới **vừa cùng page** với phiên bản cũ.
 
-## Practical examples theo workload
+Lợi ích thêm: chuỗi HOT được **page pruning** dọn ngay trong lúc đọc/ghi page, không cần chờ `VACUUM`.
 
-### `products.stock` — update rất thường xuyên, giá trị không nằm trong index thường dùng
+> [!note]
+> Điều kiện xét theo **giá trị thay đổi**, không theo cột có xuất hiện trong `SET`. ORM ghi lại cột index với đúng giá trị cũ vẫn được HOT.
+
+## 3. Chạy thử ba bảng
 
 ```sql
--- stock KHÔNG nằm trong index (chỉ id là PK, category_id có index riêng)
-ALTER TABLE products SET (fillfactor = 70); -- ứng viên tốt cho fillfactor thấp: update-heavy + HOT-eligible
+CREATE TABLE h100 (id int PRIMARY KEY, stock int, pad text) WITH (autovacuum_enabled = off, fillfactor = 100);
+CREATE TABLE h80  (id int PRIMARY KEY, stock int, pad text) WITH (autovacuum_enabled = off, fillfactor = 80);
+CREATE TABLE hidx (id int PRIMARY KEY, stock int, pad text) WITH (autovacuum_enabled = off, fillfactor = 80);
+CREATE INDEX ON hidx (stock);            -- cột bị update có index
+
+INSERT INTO h100 SELECT g, 0, repeat('x', 80) FROM generate_series(1, 10000) g;
+INSERT INTO h80  SELECT * FROM h100;
+INSERT INTO hidx SELECT * FROM h100;
+
+UPDATE h100 SET stock = stock + 1 WHERE id % 10 = 0;
+UPDATE h80  SET stock = stock + 1 WHERE id % 10 = 0;
+UPDATE hidx SET stock = stock + 1 WHERE id % 10 = 0;
+
+SELECT pg_stat_force_next_flush();   -- PG15+
+SELECT relname, n_tup_upd, n_tup_hot_upd, n_tup_newpage_upd,
+       pg_size_pretty(pg_relation_size(relid)) AS size
+FROM pg_stat_user_tables WHERE relname IN ('h100','h80','hidx') ORDER BY 1;
 ```
 
-### `tasks.status` — update thường xuyên NHƯNG giá trị nằm trong index
-
-```sql
--- status NẰM TRONG idx_tasks_tenant_status -> mọi update status đều KHÔNG HOT dù fillfactor thấp
--- Giảm fillfactor cho tasks giúp ít với riêng cột status, nhưng vẫn có lợi nếu tasks có nhiều cột khác (assignee_id, due_at) update không qua index
-ALTER TABLE tasks SET (fillfactor = 85);
+```text
+ relname | n_tup_upd | n_tup_hot_upd | n_tup_newpage_upd |  size
+ h100    |      1000 |             0 |              1000 | 1360 kB
+ h80     |      1000 |          1000 |                 0 | 1544 kB
+ hidx    |      1000 |             0 |                 0 | 1544 kB
 ```
 
-### `activity_logs`/`events` — append-only, gần như không update
+- `h100`: page đầy, cả 1.000 bản mới phải sang page khác (`n_tup_newpage_upd`, có từ PG16).
+- `h80`: 100% HOT, đổi lại bảng to hơn.
+- `hidx`: page có chỗ (`newpage = 0`) nhưng `stock` có index, nên **0 HOT**.
 
-```sql
--- Không có lý do giảm fillfactor: không update nghĩa là free space dự phòng không bao giờ được dùng tới
--- Giữ fillfactor mặc định 100 để tối đa hóa số dòng/page, giảm số page cần đọc khi quét
--- fillfactor thấp ở đây chỉ lãng phí dung lượng vô ích
-```
+## 4. Chọn fillfactor theo kiểu ghi
 
-## Bảng: workload pattern → default okay? → lower fillfactor useful? → risk/cost
-
-| Workload pattern | Default (100) ổn không? | Fillfactor thấp có ích không? | Risk/cost nếu giảm |
+| Kiểu ghi | Ví dụ trong pack | Fillfactor gợi ý | Ghi chú |
 |---|---|---|---|
-| `products.stock` update liên tục, cột không index | Không tối ưu | ✅ Có — tăng tỷ lệ HOT update, giảm index churn | Tốn thêm dung lượng; cần đo được tần suất update thật trước khi chỉnh |
-| `tasks.status` update liên tục, cột CÓ index | Chấp nhận được | ⚠️ Có ích một phần (các cột khác trong dòng), không giải quyết được index churn của `status` | Không cứu được vấn đề gốc nếu kỳ vọng quá nhiều vào fillfactor |
-| `activity_logs`/`events` append-only | ✅ Tối ưu | ❌ Không — không có update để tận dụng free space | Giảm fillfactor chỉ lãng phí dung lượng, tăng số page cho Seq Scan |
-| `payments`/`shipments` update 1-2 lần trong vòng đời rồi gần như bất biến | ✅ Tối ưu | ❌ Thường không đáng — tần suất update thấp không bù được chi phí free space cố định | Không cần tuning, ưu tiên default |
-| `processing_jobs` update trạng thái nhiều lần (`pending`→`running`→`done`) | Không tối ưu nếu volume lớn | ✅ Có, đặc biệt nếu cột `attempts`/`updated_at` không index | Cần theo dõi song song với autovacuum tuning, không thay thế nhau |
+| Chỉ `INSERT` | `events`, `activity_logs` | 100 (mặc định) | Chừa chỗ là lãng phí |
+| Update thường xuyên cột **không** index | `products.stock` | 80-90 | Hưởng HOT rõ nhất |
+| Update cột **có** index | `tasks.status` | Để mặc định, xem lại index | Fillfactor không giúp HOT |
+| Update một hai lần trong đời dòng | `payments` | 90-100 | Đo trước khi chỉnh |
+| Vòng đời trạng thái nhiều bước | `processing_jobs` | 70-90 nếu cột đổi không index | Cân nhắc partial index |
 
-## Trade-offs
+```sql
+ALTER TABLE products SET (fillfactor = 85);
+```
 
-- ✅ Fillfactor thấp + HOT-eligible: giảm index churn, giảm write amplification vào index, giảm bloat index tích lũy.
-- ⚠️ Fillfactor thấp không giúp gì nếu cột update nằm trong index — vẫn phải ghi entry index mới bất kể còn free space hay không.
-- ⚠️ Fillfactor thấp tăng dung lượng lưu trữ ngay từ đầu (trả trước chi phí để tránh trả sau dưới dạng index bloat) — đánh đổi hợp lý cho bảng update-heavy, lãng phí thuần túy cho bảng append-only/ít update.
-- ⚠️ Thay đổi fillfactor không hồi tố cho dữ liệu cũ đã ghi — cần `VACUUM FULL`/`CLUSTER`/rebuild để áp dụng cho toàn bảng hiện có (cân nhắc chi phí lock khi làm việc này, xem `05-`).
+Đổi fillfactor **chỉ áp dụng cho dữ liệu ghi sau đó**. Muốn áp cho dữ liệu cũ phải viết lại bảng (`VACUUM FULL`, `REPACK` từ PG19, `pg_repack`). Index có fillfactor riêng, B-tree mặc định 90.
 
-## Failure modes
+Theo dõi tỷ lệ:
 
-- 🔴 **Set fillfactor thấp hàng loạt** cho mọi bảng "để phòng ngừa" mà không phân tích write pattern từng bảng — lãng phí dung lượng ở các bảng append-only/ít update mà không thu được lợi ích gì.
-- 🔴 **Tuning không đo update pattern**: đoán mò con số fillfactor (70? 80? 90?) thay vì đo tỷ lệ HOT update thực tế (`pg_stat_user_tables.n_tup_hot_upd` / `n_tup_upd`) trước và sau khi chỉnh.
-- 🔴 **Kỳ vọng fillfactor cứu mọi bloat problem**: nếu cột update luôn nằm trong index (như `tasks.status`), giảm fillfactor không giải quyết được index churn — cần xem lại thiết kế index hoặc chấp nhận churn này là chi phí cần thiết.
+```sql
+SELECT relname, n_tup_upd, n_tup_hot_upd,
+       round(100.0 * n_tup_hot_upd / NULLIF(n_tup_upd, 0), 1) AS hot_pct
+FROM pg_stat_user_tables WHERE n_tup_upd > 0 ORDER BY n_tup_upd DESC LIMIT 10;
+```
 
-## Debugging hints
+## 5. Thiết kế để giảm churn
 
-- Đo tỷ lệ HOT update thực tế: `SELECT relname, n_tup_upd, n_tup_hot_upd, round(100.0 * n_tup_hot_upd / NULLIF(n_tup_upd, 0), 1) AS hot_pct FROM pg_stat_user_tables ORDER BY n_tup_upd DESC;` — `hot_pct` thấp trên bảng update nhiều là dấu hiệu đáng xem xét fillfactor hoặc thiết kế index.
-- Trước khi đổi fillfactor, xác nhận cột hay bị update **không** nằm trong index nào (`\d tablename` trong `psql`, hoặc join `pg_index`) — nếu nó nằm trong index, ưu tiên xem lại có cần index đó không thay vì tuning fillfactor.
-- Sau khi đổi fillfactor cho bảng đã có dữ liệu, đo lại `hot_pct` sau một chu kỳ ghi bình thường (không phải ngay lập tức) để xác nhận cải thiện thật.
+- **Bỏ index không dùng** (`pg_stat_user_indexes.idx_scan = 0` trên mọi node, sau một chu kỳ nghiệp vụ đủ dài). Mỗi index bớt đi là bớt write amplification.
+- **Tách cột đổi liên tục** (bộ đếm, `last_seen_at`) sang bảng phụ hẹp.
+- **Không update khi không đổi**:
 
-## Interview lens
+```sql
+UPDATE users SET full_name = 'Lan'
+WHERE id = 1 AND full_name IS DISTINCT FROM 'Lan';
+```
 
-**Interviewer thường hỏi**: "Bạn sẽ set fillfactor bao nhiêu cho một bảng bất kỳ?"
+`UPDATE` ghi giá trị y như cũ vẫn tạo phiên bản mới.
 
-- ❌ Câu trả lời yếu: "Set thấp, ví dụ 70, để chừa chỗ cho update, càng thấp càng an toàn."
-- ✅ Câu trả lời mạnh: Không có con số mặc định đúng cho mọi bảng — cần đo `n_tup_upd`/`n_tup_hot_upd` để biết bảng có update nhiều không, và kiểm tra cột hay update có nằm trong index hay không (điều kiện bắt buộc để HOT hoạt động). Với bảng append-only (`events`, `activity_logs`), giữ fillfactor mặc định 100 là đúng; chỉ giảm cho bảng update-heavy có cột thay đổi ngoài index (`products.stock`).
+- **Gom bộ đếm**: cộng dồn ở ứng dụng hoặc Redis rồi ghi theo lô.
+- **Cột `jsonb` lớn**: đổi một key là ghi lại cả giá trị. Tách field nóng ra cột riêng ([JSONB](../09-advanced-sql-patterns/03-jsonb-practical-usage.md)).
 
-## Mini scenarios
+## 6. Lỗi thường gặp
 
-1. **`products` có `stock` update hàng ngàn lần/ngày cho các sản phẩm bán chạy, `stock` không nằm trong index nào** — ứng viên lý tưởng cho `fillfactor = 70-80`; đo `hot_pct` trước/sau để xác nhận cải thiện.
-2. **`tasks` có `status` update liên tục nhưng `status` nằm trong composite index `(tenant_id, status)`** — giảm fillfactor không giải quyết index churn của cột này; cần cân nhắc lại có cần index đó theo đúng pattern query hay chấp nhận churn.
-3. **`events` chỉ `INSERT`, không bao giờ `UPDATE`** — giữ nguyên fillfactor mặc định; nếu ai đó đề xuất giảm fillfactor "để tối ưu", đây là đề xuất sai vì không có update nào tận dụng được free space đó.
+- ❌ Đặt `fillfactor = 70` cho mọi bảng. ✅ Chỉ bảng update nhiều và có đo đạc.
+- ❌ Index trên `updated_at` cho bảng update liên tục "để phòng khi cần". ✅ Nó làm **mọi** update mất HOT.
+- ❌ Kỳ vọng fillfactor chữa bloat do vacuum bị chặn. ✅ Transaction dài cũng chặn page pruning.
+- ❌ Đổi fillfactor rồi đo ngay. ✅ Dữ liệu cũ chưa đổi, so sau một chu kỳ ghi.
 
-## Key takeaways
+## 7. Câu hỏi phỏng vấn
 
-- 🧠 Fillfactor là trả trước dung lượng để đổi lấy khả năng HOT update — chỉ có lợi khi bảng thực sự update thường xuyên.
-- 🧠 HOT update cần cả 2 điều kiện: cột update không nằm trong index, VÀ page còn đủ free space (từ fillffactor).
-- 🧠 Bảng append-only không có lý do giảm fillfactor — chỉ tốn thêm page cho Seq Scan mà không thu lợi gì.
-- 🧠 Đo `n_tup_hot_upd`/`n_tup_upd` thực tế trước khi tuning, không đoán mò con số fillfactor.
-- 🧠 Thay đổi fillfactor không hồi tố cho dữ liệu cũ — cần rebuild (VACUUM FULL/CLUSTER) để áp dụng toàn bảng, kèm chi phí lock cần cân nhắc.
+> [!question]- HOT update là gì?
+> Phiên bản mới nằm cùng page và không cần entry index mới, vì không cột index nào đổi. Index trỏ tới đầu chuỗi trong page.
 
-## Xem tiếp / Liên kết liên quan
+> [!question]- Vì sao thêm một index có thể làm chậm update không liên quan?
+> Nếu index chứa cột hay đổi, mọi update cột đó mất HOT và phải ghi vào tất cả index.
 
-- ➡️ [`05-safe-maintenance-operations-and-anti-patterns.md`](05-safe-maintenance-operations-and-anti-patterns.md) — khi nào rebuild để áp dụng fillfactor mới là hợp lý.
-- 🔗 [`02-table-bloat-and-index-bloat.md`](02-table-bloat-and-index-bloat.md) — cơ chế HOT update và index churn chi tiết.
-- 🔗 [`03-indexing/02-multicolumn-covering-and-order.md`](../03-indexing/02-multicolumn-covering-and-order.md) — thiết kế index composite ảnh hưởng cột nào "an toàn" để update HOT.
-- ⬅️ [README phase này](README.md)
+> [!question]- Fillfactor thấp có hại gì?
+> Bảng nhiều page hơn: Seq Scan và cache tốn hơn, backup lớn hơn.
+
+## Tham khảo
+
+- [Heap-Only Tuples](https://www.postgresql.org/docs/current/storage-hot.html)
+- [CREATE TABLE, storage parameters](https://www.postgresql.org/docs/current/sql-createtable.html#SQL-CREATETABLE-STORAGE-PARAMETERS)
+
+---
+
+⬅️ Trước: [Statistics freshness](03-statistics-freshness-and-planner-health.md) · ➡️ Sau: [Thao tác maintenance an toàn](05-safe-maintenance-operations-and-anti-patterns.md)

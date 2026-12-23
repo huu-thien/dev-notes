@@ -1,103 +1,92 @@
-# 📚 PostgreSQL Advanced Study Pack
+---
+title: "PostgreSQL Advanced Study Pack"
+status: done
+---
 
-Bộ tài liệu học PostgreSQL **nâng cao**, dùng cho backend/database engineer muốn:
+# PostgreSQL Advanced Study Pack
 
-- Hiểu PostgreSQL hoạt động **bên trong** như thế nào (storage, MVCC, planner, lock, vacuum), không chỉ biết viết SQL.
-- Đọc được `EXPLAIN` / `EXPLAIN ANALYZE` và **giải thích được vì sao** planner chọn một plan, không phải đoán.
-- Debug production issue thật: query chậm bất thường, index không được dùng, lock contention, bloat, replication lag, connection pool cạn kiệt.
-- Thiết kế index, partition, pooling và replication dựa trên **trade-off**, không dựa trên "best practice" mơ hồ.
-- Trả lời phỏng vấn backend/database ở mức khá sâu, với lý luận có cơ chế phía sau chứ không phải học thuộc định nghĩa.
+> [!summary] Tóm tắt 30 giây
+> - Bộ bài PostgreSQL **nâng cao** cho backend engineer: cơ chế bên trong, đọc plan, index, locking, vận hành.
+> - Cả 12 chương (00-11) đã có nội dung.
+> - Kiến thức cập nhật tới **PostgreSQL 19** (bản hỗ trợ hiện tại: 19.0, 18.7, 17.12, 16.16, 15.20; bản 14 đã hết hỗ trợ từ tháng 11/2026).
+> - Đa số ví dụ được chạy thật trên PostgreSQL 16. Tính năng của 17, 18, 19 được ghi rõ "từ bản N".
+> - Chưa vững `SELECT`, `JOIN`, `GROUP BY` thì học [phần SQL](../sql/01-overview.md) trước.
 
-> ⚠️ **Đây KHÔNG phải tài liệu nhập môn SQL.** Nếu bạn chưa quen `SELECT/JOIN/GROUP BY/subquery`, hãy học SQL cơ bản trước khi vào pack này.
+## Mục lục
 
-## 🚧 Trạng thái hiện tại: Phase 1 hoàn tất — `00-overview/` đã có nội dung đầy đủ
+- [1. Pack này dùng để làm gì](#1-pack-này-dùng-để-làm-gì)
+- [2. Lộ trình](#2-lộ-trình)
+- [3. Đi thẳng theo nhu cầu](#3-đi-thẳng-theo-nhu-cầu)
+- [4. Ba schema dùng chung](#4-ba-schema-dùng-chung)
+- [5. Chạy thử ví dụ](#5-chạy-thử-ví-dụ)
+- [6. Tài liệu đi kèm](#6-tài-liệu-đi-kèm)
 
-`00-overview/` đã được viết đầy đủ, bao gồm mental model cốt lõi và **DDL đầy đủ của 3 schema chuẩn**. Các thư mục `01-` đến `11-` hiện mới có `README.md` index (chưa có lesson chi tiết) — sẽ được sinh dần ở các phase tiếp theo, theo đúng [`GENERATION-PLAN.md`](GENERATION-PLAN.md).
+## 1. Pack này dùng để làm gì
 
-Vì vậy, nếu bạn thấy các thư mục con từ `01-` trở đi mới chỉ có `README.md` mà chưa có bài học đầy đủ — đó là chủ đích, không phải thiếu sót.
+- Hiểu storage, MVCC, planner, lock, vacuum, chứ không chỉ viết được SQL.
+- Đọc `EXPLAIN ANALYZE` và giải thích được **vì sao** planner chọn plan đó.
+- Debug sự cố: query chậm, index không dùng, lock, bloat, replication lag, cạn connection.
+- Thiết kế index, partition, pooling, replication theo đánh đổi.
+- Trả lời phỏng vấn bằng cơ chế, không học thuộc.
 
-## 🎯 Nguyên tắc cốt lõi: example-driven, không phải definition-driven
+Nguyên tắc: có schema cụ thể, query thật, plan thật, và anti-pattern kèm cách sửa.
 
-Toàn bộ pack **bắt buộc** viết theo hướng:
+## 2. Lộ trình
 
-- Có **schema cụ thể** (bảng, cột, khóa) trước khi giải thích khái niệm.
-- Có **query SQL thật** gắn với schema đó — không phải query minh họa chung chung.
-- Có **execution path / planner reasoning**: `EXPLAIN` sẽ ra plan nào, vì sao, điều kiện gì làm plan đổi.
-- Có **diagram** (Mermaid/ASCII) khi cơ chế khó diễn đạt bằng văn xuôi: MVCC visibility, lock wait, join path, WAL → replica, PgBouncer flow.
-- Có **anti-pattern** thực tế và cách rewrite lại truy vấn khi phù hợp.
+| Chương | Nội dung |
+|---|---|
+| [00. Overview](00-overview/README.md) | Mô hình tư duy, khi nào PostgreSQL đủ |
+| [01. Storage và MVCC](01-storage-and-mvcc/README.md) | Page, tuple, visibility, WAL, snapshot |
+| [02. Planner và execution](02-query-planner-and-execution/README.md) | `EXPLAIN`, ước lượng, join, sort |
+| [03. Indexing](03-indexing/README.md) | B-tree, composite, partial, GIN/GiST/BRIN |
+| [04. Concurrency và locking](04-concurrency-and-locking/README.md) | Isolation, lock, deadlock, race condition |
+| [05. Maintenance và bloat](05-maintenance-and-bloat/README.md) | Vacuum, statistics, HOT, thao tác an toàn |
+| [06. Partitioning](06-partitioning-and-large-tables/README.md) | Range/list/hash, pruning, retention |
+| [07. Replication và HA](07-replication-and-ha/README.md) | Streaming, lag, failover, backup, PITR |
+| [08. Connection management](08-connection-management/README.md) | PgBouncer, pool sizing, timeout |
+| [09. Advanced SQL patterns](09-advanced-sql-patterns/README.md) | LATERAL, JSONB, window, upsert, pagination, mảng |
+| [10. Troubleshooting](10-troubleshooting-and-anti-patterns/README.md) | Playbook sự cố và anti-pattern |
+| [11. Learning aids](11-learning-aids/README.md) | Cheatsheet, bảng quyết định, phỏng vấn |
 
-Ví dụ về điều **không được chấp nhận**: "Nested loop join là join giữa hai bảng, mỗi row bảng ngoài quét bảng trong."
-Điều **bắt buộc phải có**: ví dụ `orders` join `order_items` theo `order_id`, cho biết khi nào planner chọn nested loop (outer nhỏ + index trên `order_items.order_id`), khi nào planner bỏ nested loop để chuyển sang hash join, kèm `EXPLAIN` minh họa.
-
-## 👤 Đối tượng phù hợp
-
-- Backend engineer 2+ năm kinh nghiệm, đã dùng PostgreSQL trong production nhưng chưa từng đọc kỹ `EXPLAIN` hoặc chưa hiểu vacuum/MVCC.
-- Người chuẩn bị phỏng vấn vị trí backend/database có câu hỏi sâu về performance, indexing, locking, replication.
-- Người đang gặp sự cố production (query chậm, bloat, lock timeout, replication lag) và cần tài liệu tra cứu có hệ thống.
-
-**Không phù hợp** cho người mới học SQL lần đầu, hoặc người chỉ cần cheatsheet cú pháp.
-
-## 🗺️ Cách học theo thứ tự
-
-1. **[00 — Overview](00-overview/README.md)** — mental model tổng quát, biết pack này dạy gì và không dạy gì.
-2. **[01 — Storage & MVCC](01-storage-and-mvcc/README.md)** — nền tảng bắt buộc: tuple, heap, visibility, WAL, vacuum. Mọi phần sau đều dựa vào đây.
-3. **[02 — Query Planner & Execution](02-query-planner-and-execution/README.md)** — đọc plan, hiểu cost, cardinality, join strategy.
-4. **[03 — Indexing](03-indexing/README.md)** — chọn đúng loại index dựa trên query pattern thật.
-5. **[04 — Concurrency & Locking](04-concurrency-and-locking/README.md)** — isolation, lock, deadlock, race condition.
-6. **[05 — Maintenance & Bloat](05-maintenance-and-bloat/README.md)** — autovacuum, bloat, statistics.
-7. **[06 — Partitioning & Large Tables](06-partitioning-and-large-tables/README.md)** — khi nào partition thực sự giúp.
-8. **[07 — Replication & HA](07-replication-and-ha/README.md)** — WAL streaming, lag, failover, backup/PITR.
-9. **[08 — Connection Management](08-connection-management/README.md)** — PgBouncer, pool sizing, backpressure.
-10. **[09 — Advanced SQL Patterns](09-advanced-sql-patterns/README.md)** — LATERAL, JSONB, window functions, upsert, pagination.
-11. **[10 — Troubleshooting & Anti-Patterns](10-troubleshooting-and-anti-patterns/README.md)** — playbook điều tra sự cố thật.
-12. **[11 — Learning Aids](11-learning-aids/README.md)** — cheatsheet, decision guide, câu hỏi phỏng vấn.
-
-Bạn có thể học tuần tự (khuyến nghị lần đầu) hoặc nhảy thẳng vào phần cần thiết khi tra cứu (ví dụ đang gặp sự cố lock contention → đọc thẳng `04-concurrency-and-locking/` rồi `10-troubleshooting-and-anti-patterns/`).
-
-## 🧱 Ba schema ví dụ dùng xuyên suốt pack
-
-Toàn bộ ví dụ trong pack (trừ khi nói rõ khác) sẽ dùng lại ba schema sau, để bạn quen thuộc với cấu trúc và tập trung vào cơ chế thay vì phải học schema mới mỗi bài:
-
-### Schema 1 — E-commerce
-`users`, `orders`, `order_items`, `products`, `payments`, `shipments`
-→ Dùng để minh họa: join nhiều bảng, index trên khóa ngoại, pagination, upsert khi checkout, lock khi cập nhật tồn kho.
-
-### Schema 2 — Multi-tenant SaaS
-`tenants`, `accounts`, `projects`, `tasks`, `activity_logs`
-→ Dùng để minh họa: composite index có `tenant_id` đứng đầu, partitioning theo tenant hoặc thời gian, row-level access pattern, bloat do update tần suất cao trên `tasks`.
-
-### Schema 3 — Event/log style
-`events`, `event_payloads`, `audit_logs`, `processing_jobs`
-→ Dùng để minh họa: JSONB trên `event_payloads`, time-based partitioning, append-heavy write pattern, retention/archival, BRIN index.
-
-📌 DDL đầy đủ của ba schema này đã được định nghĩa tại [`00-overview/02-postgres-core-mental-model.md`](00-overview/02-postgres-core-mental-model.md#13-ba-schema-chuẩn-dùng-xuyên-suốt-pack), và mọi lesson từ đây trở đi phải tham chiếu lại đúng cấu trúc này thay vì tự bịa schema mới.
-
-## 📂 Cấu trúc thư mục
-
-```text
-postgres-study-pack/
-├── README.md                          ← bạn đang ở đây
-├── 99-glossary.md                        ← thuật ngữ chuẩn hóa
-├── STYLE-GUIDE.md                     ← quy tắc viết lesson
-├── GENERATION-PLAN.md                 ← kế hoạch sinh nội dung theo phase
-├── QUALITY-CHECKLIST.md               ← checklist review từng file
-├── 00-overview/
-├── 01-storage-and-mvcc/
-├── 02-query-planner-and-execution/
-├── 03-indexing/
-├── 04-concurrency-and-locking/
-├── 05-maintenance-and-bloat/
-├── 06-partitioning-and-large-tables/
-├── 07-replication-and-ha/
-├── 08-connection-management/
-├── 09-advanced-sql-patterns/
-├── 10-troubleshooting-and-anti-patterns/
-└── 11-learning-aids/
+```mermaid
+flowchart LR
+    A["00-01 Nền tảng"] --> B["02-03 Planner và index"]
+    B --> C["04-05 Concurrency và maintenance"]
+    C --> D["06-08 Mở rộng và vận hành"]
+    D --> E["09-11 Pattern, sự cố, ôn tập"]
 ```
 
-## 🔗 Tài liệu blueprint liên quan
+## 3. Đi thẳng theo nhu cầu
 
-- [99-glossary.md](99-glossary.md) — tra cứu thuật ngữ trước khi đọc lesson.
-- [STYLE-GUIDE.md](STYLE-GUIDE.md) — quy tắc bắt buộc khi viết/đánh giá bất kỳ file nào trong pack.
-- [GENERATION-PLAN.md](GENERATION-PLAN.md) — lộ trình sinh nội dung, biết prompt tiếp theo nên làm gì.
-- [QUALITY-CHECKLIST.md](QUALITY-CHECKLIST.md) — dùng để tự kiểm tra một file lesson đã đạt chuẩn chưa.
+| Bạn đang | Đọc |
+|---|---|
+| Gặp query chậm | [Điều tra slow query](10-troubleshooting-and-anti-patterns/01-slow-query-investigation.md) |
+| Gặp lock hoặc site đứng | [Lock contention](10-troubleshooting-and-anti-patterns/03-lock-contention.md) |
+| Thiết kế index | [Chương 03](03-indexing/README.md) |
+| Chuẩn bị phỏng vấn | [Câu hỏi phỏng vấn](11-learning-aids/04-interview-style-questions.md) |
+| Tra lệnh nhanh | [Cheatsheet](11-learning-aids/01-cheatsheet.md) |
+
+## 4. Ba schema dùng chung
+
+| Schema | Bảng | Minh hoạ |
+|---|---|---|
+| E-commerce | `users`, `orders`, `order_items`, `products`, `payments`, `shipments` | Join, pagination, upsert, tồn kho |
+| Multi-tenant SaaS | `tenants`, `accounts`, `projects`, `tasks`, `activity_logs` | Index có `tenant_id`, partitioning, bloat |
+| Event/log | `events`, `event_payloads`, `audit_logs`, `processing_jobs` | JSONB, retention, BRIN, hàng đợi |
+
+DDL đầy đủ: [ba schema chuẩn](00-overview/02-postgres-core-mental-model.md#13-ba-schema-chuẩn-dùng-xuyên-suốt-pack).
+
+## 5. Chạy thử ví dụ
+
+```bash
+docker run --name pg-lab -e POSTGRES_PASSWORD=dev-only-password -p 127.0.0.1:5432:5432 -d postgres:19
+docker exec -it pg-lab psql -U postgres
+```
+
+Tạo database riêng, chạy DDL ở trên, rồi nạp dữ liệu mẫu theo [bài lab](11-learning-aids/01-cheatsheet.md#1-nạp-dữ-liệu-thử). Mật khẩu trên chỉ dành cho máy cá nhân.
+
+## 6. Tài liệu đi kèm
+
+- [Glossary](99-glossary.md): thuật ngữ.
+- [Style guide](STYLE-GUIDE.md), [kế hoạch sinh nội dung](GENERATION-PLAN.md), [checklist review](QUALITY-CHECKLIST.md): tài liệu dành cho người viết bài. Kế hoạch là bản lịch sử, trạng thái hiện tại xem bảng ở mục 2.
+- [Tài liệu chính thức PostgreSQL](https://www.postgresql.org/docs/current/) · [Chính sách phiên bản](https://www.postgresql.org/support/versioning/)

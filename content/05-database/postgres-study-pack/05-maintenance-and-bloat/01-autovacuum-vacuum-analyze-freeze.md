@@ -1,191 +1,239 @@
-# 01 — Autovacuum, VACUUM, ANALYZE, FREEZE
+---
+title: "Autovacuum, VACUUM, ANALYZE và FREEZE"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Autovacuum, VACUUM, ANALYZE và FREEZE
 
-Sau file này, bạn phải phân biệt rạch ròi 4 khái niệm hay bị gộp chung: **VACUUM** (dọn dead tuple để tái sử dụng), **ANALYZE** (cập nhật statistics cho planner), **FREEZE** (đánh dấu tuple cũ để tránh xid wraparound), và **autovacuum** (tiến trình nền tự động chạy 2 việc đầu theo threshold). Bạn cũng phải hiểu vì sao "vacuum xong" không có nghĩa là file trên đĩa nhỏ lại ngay.
+> [!summary] Tóm tắt 30 giây
+> - `UPDATE` và `DELETE` không ghi đè tại chỗ, chúng để lại **dead tuple** (phiên bản dòng cũ).
+> - `VACUUM` dọn dead tuple để **tái sử dụng** chỗ trống. `ANALYZE` cập nhật **statistics** cho planner. **Freeze** tránh **XID wraparound**.
+> - **Autovacuum** tự chạy các việc trên theo ngưỡng. Bảng lớn thường phải hạ ngưỡng riêng.
+> - `VACUUM` thường hầu như **không làm file nhỏ lại**.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: VACUUM](#what-actually-happens-vacuum)
-- [What actually happens: ANALYZE](#what-actually-happens-analyze)
-- [What actually happens: FREEZE](#what-actually-happens-freeze)
-- [Bảng: operation → purpose → what it fixes → what it does NOT fix](#bảng-operation--purpose--what-it-fixes--what-it-does-not-fix)
-- [Autovacuum trigger: threshold + scale factor intuition](#autovacuum-trigger-threshold--scale-factor-intuition)
-- [Timeline: dead tuple → vacuum → reusable space](#timeline-dead-tuple--vacuum--reusable-space)
-- [Anti-wraparound vacuum](#anti-wraparound-vacuum)
-- [Long transaction cản cleanup như thế nào](#long-transaction-cản-cleanup-như-thế-nào)
-- [Why autovacuum is not optional](#why-autovacuum-is-not-optional)
-- [Why manual VACUUM is not the first answer to every slowdown](#why-manual-vacuum-is-not-the-first-answer-to-every-slowdown)
-- [Why ANALYZE matters even when vacuum seems healthy](#why-analyze-matters-even-when-vacuum-seems-healthy)
-- [Trade-offs](#trade-offs)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Ba việc khác nhau](#1-ba-việc-khác-nhau)
+- [2. VACUUM làm gì](#2-vacuum-làm-gì)
+- [3. Chạy thử: dead tuple và kích thước file](#3-chạy-thử-dead-tuple-và-kích-thước-file)
+- [4. ANALYZE](#4-analyze)
+- [5. FREEZE và wraparound](#5-freeze-và-wraparound)
+- [6. Autovacuum quyết định khi nào chạy](#6-autovacuum-quyết-định-khi-nào-chạy)
+- [7. Tốc độ: cost limit và worker](#7-tốc-độ-cost-limit-và-worker)
+- [8. Điều gì chặn việc dọn](#8-điều-gì-chặn-việc-dọn)
+- [9. Theo dõi](#9-theo-dõi)
+- [10. Lỗi thường gặp](#10-lỗi-thường-gặp)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-## Mental model
+## 1. Ba việc khác nhau
 
-```mermaid
-flowchart LR
-    U["UPDATE/DELETE tạo dead tuple (tuple cũ không còn visible với transaction mới)"] --> V["VACUUM: đánh dấu vị trí đó có thể tái sử dụng — KHÔNG trả disk về OS"]
-    V --> A["ANALYZE: cập nhật pg_statistic — planner dùng để ước lượng cardinality"]
-    U --> F["FREEZE: đánh dấu tuple đủ cũ là FrozenXID — tránh xid wraparound"]
-```
-
-Ba việc này **độc lập về mục đích** dù thường chạy cùng lúc qua autovacuum: VACUUM giải quyết "dọn để tái sử dụng không gian", ANALYZE giải quyết "planner có biết dữ liệu trông như thế nào", FREEZE giải quyết "transaction ID không bị hết số".
-
-## What actually happens: VACUUM
-
-`VACUUM` quét heap, với mỗi tuple đã dead (không còn transaction/snapshot nào cần thấy nó — xem `xid horizon` ở `04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md`), nó:
-
-1. Đánh dấu vị trí đó là **có thể ghi đè** bởi tuple mới trong tương lai (cập nhật free space map).
-2. Xóa entry index tương ứng nếu tuple đó không còn cần thiết (index cleanup).
-3. Cập nhật visibility map cho các page toàn bộ tuple đều visible.
-
-📌 **VACUUM không trả không gian về hệ điều hành** — nó chỉ đánh dấu không gian đó **tái sử dụng được bên trong file của chính table**. Chỉ khi các page **trống hoàn toàn ở cuối file** (không có tuple sống nào), `VACUUM` (không phải `FULL`) mới có thể cắt bớt file bằng `truncate` — điều này không phải lúc nào cũng xảy ra vì phụ thuộc phân bố dead tuple trong file.
-
-```sql
-VACUUM (VERBOSE, ANALYZE) processing_jobs;
--- Output ví dụ (rút gọn):
--- pages: 0 removed, 1520 remain, 340 scanned
--- tuples: 8420 removed, 112000 remain
-```
-
-## What actually happens: ANALYZE
-
-`ANALYZE` lấy mẫu ngẫu nhiên các dòng trong bảng, tính toán và ghi vào `pg_statistic`: histogram giá trị, MCV (Most Common Values), số dòng ước tính (`n_distinct`), `correlation` vật lý. Planner **hoàn toàn dựa vào** dữ liệu này để ước lượng cardinality khi lập plan — không có `ANALYZE` gần đây, planner dùng số liệu cũ, có thể sai lệch nghiêm trọng nếu phân bố dữ liệu đã đổi.
-
-```sql
-ANALYZE tasks;
-SELECT relname, last_analyze, last_autoanalyze, n_live_tup, n_dead_tup
-FROM pg_stat_user_tables WHERE relname = 'tasks';
-```
-
-## What actually happens: FREEZE
-
-Mỗi tuple lưu `xmin` (transaction đã tạo nó). PostgreSQL dùng số nguyên hữu hạn cho XID, nên định kỳ cần đánh dấu tuple **quá cũ, chắc chắn visible với mọi transaction tương lai** bằng giá trị đặc biệt `FrozenTransactionId` — để việc so sánh XID không bị lỗi khi bộ đếm quay vòng (wraparound). Đây gọi là **freeze**, và nó là một phần công việc `VACUUM` thực hiện khi tuple đủ "cũ" theo `vacuum_freeze_min_age`.
-
-## Bảng: operation → purpose → what it fixes → what it does NOT fix
-
-| Operation | Purpose | What it fixes | What it does NOT fix |
-|---|---|---|---|
-| `VACUUM` | Dọn dead tuple, cập nhật free space map + visibility map | Không gian tái sử dụng bên trong file, hiệu quả Index Only Scan (qua visibility map) | KHÔNG shrink file vật lý (trừ page trống ở cuối file); KHÔNG cập nhật statistics nếu không kèm `ANALYZE` |
-| `ANALYZE` | Lấy mẫu, cập nhật `pg_statistic` | Độ chính xác cardinality estimate của planner | KHÔNG dọn dead tuple; không ảnh hưởng kích thước file |
-| `VACUUM FULL` | Viết lại toàn bộ table vào file mới, không còn dead tuple/free space dư | Shrink file vật lý thật sự, dọn bloat triệt để | Cần `ACCESS EXCLUSIVE` lock toàn bảng suốt thời gian chạy — không phải giải pháp mặc định (xem `05-`) |
-| `FREEZE` (một phần của VACUUM) | Đánh dấu tuple cũ là `FrozenTransactionId` | Nguy cơ xid wraparound | Không liên quan gì tới dead tuple cleanup hay statistics |
-| `REINDEX` | Xây lại index từ đầu | Index bloat triệt để, page fragmentation trong index | Không tự động chạy — cần chủ động; không ảnh hưởng heap/table bloat |
-
-## Autovacuum trigger: threshold + scale factor intuition
-
-Autovacuum không chạy liên tục — nó quét theo chu kỳ và quyết định có nên `VACUUM`/`ANALYZE` một bảng dựa trên công thức:
-
-```
-autovacuum_vacuum_threshold + autovacuum_vacuum_scale_factor * số dòng ước tính trong bảng
-```
-
-Mặc định: `threshold = 50`, `scale_factor = 0.2` (20%). Nghĩa là bảng có 1 triệu dòng cần **~200,050 dead tuple** mới kích hoạt VACUUM tự động — với bảng lớn, đây là con số rất lớn, dẫn tới bloat tích lũy đáng kể trước khi autovacuum "ra tay".
+| Việc | Giải quyết | Không giải quyết |
+|---|---|---|
+| `VACUUM` | Chỗ của dead tuple dùng lại được, cập nhật **free space map** và **visibility map** | Không cập nhật statistics (trừ khi kèm `ANALYZE`) |
+| `ANALYZE` | Planner ước lượng số dòng đúng | Không dọn gì |
+| **Freeze** (một phần của `VACUUM`) | Tuple cũ không bị "lạc" khi XID quay vòng | Không liên quan tới dung lượng |
+| `VACUUM FULL` / `REPACK` | Viết lại bảng, trả đĩa cho hệ điều hành | Không phải việc định kỳ |
 
 ```mermaid
 flowchart LR
-    N["n_dead_tup tăng dần theo UPDATE/DELETE"] --> C{"n_dead_tup > threshold + scale_factor * n_live_tup?"}
-    C -->|Chưa đạt| N
-    C -->|Đạt| AV["Autovacuum worker chạy VACUUM cho bảng này"]
+    U["UPDATE / DELETE"] --> D["Dead tuple"]
+    D -->|"VACUUM"| R["Chỗ trống tái sử dụng"]
+    I["Thay đổi dữ liệu"] -->|"ANALYZE"| S["pg_statistic"]
+    O["Tuple rất cũ"] -->|"freeze"| F["An toàn trước wraparound"]
 ```
 
-📌 Đây là lý do bảng lớn, update-heavy (ví dụ `processing_jobs` hàng triệu dòng, `products.stock` bị update liên tục) thường cần **giảm `scale_factor`** (hoặc set `threshold` tuyệt đối nhỏ hơn qua `ALTER TABLE ... SET (autovacuum_vacuum_scale_factor = 0.02)`) để autovacuum chạy thường xuyên hơn theo tỷ lệ dữ liệu thực tế.
+Cơ chế MVCC sinh ra dead tuple: [MVCC và phiên bản dòng](../01-storage-and-mvcc/02-mvcc-row-versions.md).
 
-## Timeline: dead tuple → vacuum → reusable space
+## 2. VACUUM làm gì
 
-```mermaid
-sequenceDiagram
-    participant App as Ứng dụng
-    participant Heap as Heap (processing_jobs)
-    participant AV as Autovacuum worker
-    App->>Heap: UPDATE processing_jobs SET status='done' WHERE id=501 -> tuple cũ thành dead tuple
-    App->>Heap: Lặp lại hàng ngàn lần cho các job khác -> n_dead_tup tăng
-    AV->>Heap: n_dead_tup vượt ngưỡng -> VACUUM chạy
-    AV->>Heap: Đánh dấu vị trí dead tuple là reusable trong free space map
-    App->>Heap: INSERT/UPDATE mới -> tái sử dụng chính không gian vừa được đánh dấu, KHÔNG cần mở rộng file
+Một lượt `VACUUM` thường gồm các pha (xem được trong `pg_stat_progress_vacuum`):
+
+1. **Scan heap**: bỏ qua page đã all-visible theo visibility map, gom địa chỉ dead tuple vào bộ nhớ (`maintenance_work_mem` hoặc `autovacuum_work_mem`). PostgreSQL 17 thay cấu trúc lưu danh sách này bằng TID store, tốn ít bộ nhớ hơn nhiều và không còn trần 1 GB.
+2. **Vacuum index**: xoá entry trỏ tới dead tuple trong **từng** index. Bảng càng nhiều index thì pha này càng tốn.
+3. **Vacuum heap**: đánh dấu chỗ trống dùng lại được.
+4. **Cleanup**, và có thể **truncate** phần page rỗng ở cuối file (cần lấy lock `ACCESS EXCLUSIVE` trong chốc lát, tắt bằng `vacuum_truncate`).
+
+`VACUUM` thường lấy lock `SHARE UPDATE EXCLUSIVE`: `SELECT`, `INSERT`, `UPDATE`, `DELETE` vẫn chạy, còn DDL như `ALTER TABLE` phải chờ.
+
+## 3. Chạy thử: dead tuple và kích thước file
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pgstattuple;
+
+CREATE TABLE jobs_demo (id int PRIMARY KEY, status text NOT NULL, payload text)
+  WITH (autovacuum_enabled = off);   -- tắt để tự quan sát, KHÔNG làm vậy trên production
+INSERT INTO jobs_demo SELECT g, 'queued', repeat('x', 100) FROM generate_series(1, 100000) g;
+VACUUM ANALYZE jobs_demo;
+
+UPDATE jobs_demo SET status = 'done';
+SELECT pg_size_pretty(pg_relation_size('jobs_demo'))      AS heap,
+       pg_size_pretty(pg_relation_size('jobs_demo_pkey')) AS pkey;
+SELECT tuple_count, dead_tuple_count, dead_tuple_percent, free_percent
+FROM pgstattuple('jobs_demo');
 ```
 
-## Anti-wraparound vacuum
+Kết quả trên PostgreSQL 16.15 (heap ban đầu 13 MB, index 2208 kB):
 
-Nếu một bảng có tuple chưa được freeze quá lâu (transaction age vượt `autovacuum_freeze_max_age`, mặc định ~200 triệu), PostgreSQL **buộc** chạy một **anti-wraparound vacuum** — loại vacuum này **không thể bị autovacuum bỏ qua** dù bảng đang bận, vì nếu để XID quay vòng thật sự, dữ liệu cũ sẽ "biến mất khỏi visibility" một cách thảm khốc (tuple cũ trông như "từ tương lai").
-
-```mermaid
-flowchart TD
-    A["Transaction age của bảng tăng dần"] --> B{"Vượt autovacuum_freeze_max_age?"}
-    B -->|Chưa| A
-    B -->|Vượt| C["Anti-wraparound VACUUM bắt buộc chạy, không thể trì hoãn"]
-    C --> D["Nếu bị long transaction chặn liên tục -> cảnh báo WARNING trong log, càng gần giới hạn càng khẩn cấp"]
+```text
+ heap  |  pkey
+ 27 MB | 4408 kB
+ tuple_count | dead_tuple_count | dead_tuple_percent | free_percent
+      100000 |           100000 |              48.13 |         0.56
 ```
 
-⚠️ Đây là mức độ nghiêm trọng khác hẳn "table hơi bloat" — nếu để tới mức database từ chối nhận thêm transaction mới để bảo vệ dữ liệu (single-user mode), đây là sự cố production nghiêm trọng bậc nhất liên quan tới vacuum.
+Update toàn bảng làm heap và index **gấp đôi**. Giờ vacuum:
 
-## Long transaction cản cleanup như thế nào
+```sql
+VACUUM (VERBOSE) jobs_demo;
+```
 
-Đã phân tích chi tiết ở `04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md`: VACUUM không thể dọn dead tuple mới hơn xid horizon do bất kỳ snapshot nào đang mở quyết định. Autovacuum "chạy" không đồng nghĩa "dọn được" — log có thể cho thấy autovacuum chạy đều đặn nhưng `n_dead_tup` không giảm, đây chính là dấu hiệu transaction dài đang chặn.
+```text
+tuples: 100000 removed, 100000 remain, 0 are dead but not yet removable
+index scan needed: 1725 pages from table (50.01% of total) had 100000 dead item identifiers removed
+```
 
-## Why autovacuum is not optional
+```text
+ heap vẫn 27 MB
+ tuple_count | dead_tuple_count | dead_tuple_percent | free_percent
+      100000 |                0 |                  0 |        50.08
+```
 
-Không chạy autovacuum (tắt hoàn toàn, hoặc tune quá yếu) đồng nghĩa: dead tuple tích lũy vô hạn (bloat không giới hạn), statistics không bao giờ cập nhật (planner luôn dựa vào số liệu cũ hoặc rỗng), và cuối cùng **xid wraparound protection kích hoạt ở mức nghiêm trọng nhất** — PostgreSQL sẽ **từ chối chấp nhận transaction mới** để bảo vệ dữ liệu khỏi bị hỏng do wraparound. Đây không phải "tối ưu tùy chọn" mà là điều kiện tồn tại cơ bản của MVCC.
+Dead tuple đã biến thành **free space** (50%), nhưng file vẫn 27 MB. Update thêm 50.000 dòng nữa thì heap **vẫn 27 MB**: chỗ trống được dùng lại. Chỉ khi viết lại bảng thì file mới co:
 
-## Why manual VACUUM is not the first answer to every slowdown
+```sql
+VACUUM FULL jobs_demo;   -- heap trở lại 13 MB, index 2208 kB
+```
 
-"Database chậm → chạy `VACUUM`" là phản xạ sai nếu chưa xác định được nguyên nhân. Nếu bloat chưa nghiêm trọng, VACUUM thủ công tốn I/O mà không cải thiện gì đáng kể; nếu vấn đề thực ra là statistics stale, VACUUM (không `ANALYZE`) không giúp gì cho planner; nếu vấn đề là long transaction đang chặn, chạy VACUUM cũng vô ích cho tới khi transaction đó kết thúc. Luôn xác định `symptom → mechanism` trước (xem `02-`, `03-`) trước khi chạy maintenance operation.
+> [!warning]
+> `VACUUM FULL` giữ lock `ACCESS EXCLUSIVE` suốt thời gian chạy, chặn cả `SELECT`. Xem [thao tác maintenance an toàn](05-safe-maintenance-operations-and-anti-patterns.md).
 
-## Why ANALYZE matters even when vacuum seems healthy
+## 4. ANALYZE
 
-`n_dead_tup` thấp (vacuum đang "khỏe") không có nghĩa statistics đang tốt — hai chỉ số này độc lập. Một bảng có ít update/delete (statistics ít khi được autoanalyze trigger vì threshold cũng dựa trên số dòng thay đổi) nhưng phân bố dữ liệu logic đổi nhanh (ví dụ `tasks.status` chuyển từ chủ yếu `todo` sang chủ yếu `done` theo thời gian) vẫn có thể khiến planner ước lượng sai nếu `ANALYZE` không được chạy đủ thường xuyên để bắt kịp thay đổi phân bố.
+`ANALYZE` lấy **mẫu** ngẫu nhiên (khoảng `300 × default_statistics_target` dòng, mặc định target là 100) rồi ghi vào `pg_statistic`: tỷ lệ NULL, `n_distinct`, giá trị phổ biến (MCV), histogram, correlation. Planner chỉ biết những con số này. Chi tiết: [statistics freshness](03-statistics-freshness-and-planner-health.md).
 
-## Trade-offs
+Lưu ý: autovacuum **không** tự `ANALYZE` bảng cha của partitioned table và không thấy temporary table. Phải chạy tay.
 
-| Operation | I/O cost | Lock impact | Khi nào đáng chạy |
-|---|---|---|---|
-| `VACUUM` (thường) | Đọc toàn bộ page có khả năng có dead tuple, ghi lại free space map | Không chặn `SELECT`/`INSERT`/`UPDATE`/`DELETE` thông thường (chỉ giữ lock nhẹ) | Định kỳ qua autovacuum; thủ công khi cần dọn gấp trước một đợt tải cao dự kiến |
-| `ANALYZE` | Đọc mẫu ngẫu nhiên, nhẹ hơn nhiều so với full scan | Không chặn gì đáng kể | Sau khi nạp/xóa dữ liệu hàng loạt, sau khi phân bố `status`/`tenant_id` thay đổi rõ rệt |
-| `VACUUM FULL` | Viết lại toàn bộ bảng — I/O rất lớn | `ACCESS EXCLUSIVE` — chặn **mọi** truy cập trong suốt thời gian chạy | Chỉ khi bloat cực đoan và có maintenance window (xem `05-`) |
+PostgreSQL 18 giữ lại statistics của planner qua `pg_upgrade` (trừ extended statistics), đỡ cửa sổ "plan xấu" ngay sau nâng cấp.
 
-## Failure modes
+## 5. FREEZE và wraparound
 
-- 🔴 Tắt autovacuum toàn cục hoặc set `scale_factor` quá lớn cho bảng lớn "để giảm tải I/O" — dẫn tới bloat không kiểm soát và cuối cùng đối mặt anti-wraparound vacuum bắt buộc chạy đúng lúc tải cao nhất.
-- 🔴 Coi "table lớn" đương nhiên là do vacuum thất bại mà không kiểm tra `n_dead_tup`/`last_autovacuum` trước.
-- 🔴 Chạy `VACUUM` thủ công lặp lại nhiều lần nghĩ rằng "chạy nhiều thì sạch hơn" trong khi vấn đề thực là long transaction đang chặn — vacuum sẽ luôn quay lại với kết quả "không dọn được gì mới" cho tới khi transaction đó kết thúc.
-- 🔴 Bỏ qua `ANALYZE` sau khi migrate/nạp dữ liệu hàng loạt, khiến planner dùng statistics của bảng rỗng/nhỏ cho một bảng giờ đã có hàng triệu dòng.
+XID là số 32 bit, được so sánh theo vòng tròn: khoảng 2 tỷ XID ở "quá khứ", 2 tỷ ở "tương lai". Một dòng đủ cũ phải được đánh dấu **frozen** (từ PostgreSQL 9.4 là một bit trong header tuple, `xmin` gốc vẫn giữ) để luôn được coi là quá khứ.
 
-## Debugging hints
+| Tham số | Mặc định | Ý nghĩa |
+|---|---|---|
+| `vacuum_freeze_min_age` | 50 triệu | Tuple cũ hơn mức này được freeze khi vacuum đụng tới |
+| `vacuum_freeze_table_age` | 150 triệu | Bảng cũ hơn mức này thì vacuum quét **aggressive** |
+| `autovacuum_freeze_max_age` | 200 triệu | Ép chạy **anti-wraparound vacuum**, kể cả khi autovacuum đã tắt |
+| `vacuum_failsafe_age` | 1,6 tỷ | **Failsafe**: bỏ cost delay và bỏ vacuum index để freeze nhanh nhất |
 
-- Kiểm tra sức khỏe vacuum: `SELECT relname, n_live_tup, n_dead_tup, last_vacuum, last_autovacuum, last_analyze, last_autoanalyze FROM pg_stat_user_tables ORDER BY n_dead_tup DESC;`
-- Kiểm tra nguy cơ wraparound: `SELECT relname, age(relfrozenxid) FROM pg_class WHERE relkind = 'r' ORDER BY age(relfrozenxid) DESC LIMIT 10;` — so sánh với `autovacuum_freeze_max_age`.
-- Nếu `n_dead_tup` cao nhưng `last_autovacuum` gần đây: nghi ngờ ngay long transaction/idle in transaction đang chặn (xem `pg_stat_activity.xact_start` cũ nhất).
+MultiXact ID (dùng cho row lock chung, ví dụ từ `FOR SHARE` hay foreign key) có bộ tham số riêng.
 
-## Interview lens
+```sql
+SELECT relname, age(relfrozenxid) AS xid_age
+FROM pg_class WHERE relkind IN ('r','m','t')
+ORDER BY 2 DESC LIMIT 5;
 
-**Interviewer thường hỏi**: "VACUUM có trả không gian đĩa về cho hệ điều hành không?"
+SELECT datname, age(datfrozenxid) FROM pg_database ORDER BY 2 DESC;
+```
 
-- ❌ Câu trả lời yếu: "Có, vacuum dọn rác nên disk sẽ nhỏ lại."
-- ✅ Câu trả lời mạnh: `VACUUM` (thường) chỉ đánh dấu không gian bên trong file table là **tái sử dụng được** cho tuple mới — không trả về OS, trừ khi các page trống nằm liền ở cuối file (có thể truncate). Muốn thực sự giảm kích thước file trên đĩa cần `VACUUM FULL` (viết lại toàn bộ file, tốn `ACCESS EXCLUSIVE` lock) hoặc các công cụ online như `pg_repack`.
+Khi còn rất ít XID, server ghi cảnh báo (từ PostgreSQL 19 bắt đầu khi còn dưới 100 triệu, trước đó là 40 triệu). Khi còn khoảng 3 triệu, server **từ chối cấp XID mới**: mọi lệnh ghi lỗi, chỉ đọc được. Cách xử lý hiện hành là xử lý thứ đang chặn (transaction cũ, prepared transaction, replication slot) rồi chạy `VACUUM` bình thường trên bảng cũ nhất. Không cần vào single-user mode như lời khuyên cũ, và **không** dùng `VACUUM FULL` (tốn thêm XID).
 
-## Mini scenarios
+> [!tip] PostgreSQL 18: eager freezing
+> Vacuum thường có thể freeze sớm một phần page đã all-visible (`vacuum_max_eager_freeze_failure_rate`, mặc định 0.03), giảm khối lượng dồn lại cho lượt aggressive.
 
-1. **`processing_jobs` có hàng triệu dòng, job cũ chuyển `status` liên tục (`pending` → `running` → `done`)** — mỗi lần update tạo dead tuple; với `scale_factor` mặc định 0.2, autovacuum chỉ chạy sau khi tích lũy ~20% tổng số dòng thay đổi — cần giảm `scale_factor` cho bảng này.
-2. **Sau khi import 5 triệu dòng `events` một lần từ hệ thống cũ**, planner vẫn ước lượng theo statistics cũ của bảng gần rỗng — cần `ANALYZE events;` thủ công ngay sau import, không đợi autoanalyze threshold.
-3. **Log cảnh báo `oldest xmin is far in the past` xuất hiện dù tải hệ thống bình thường** — nghi ngờ ngay có session `idle in transaction` đã mở rất lâu, không phải autovacuum bị hỏng.
+## 6. Autovacuum quyết định khi nào chạy
 
-## Key takeaways
+Với mỗi bảng, cứ mỗi `autovacuum_naptime` (1 phút) launcher kiểm tra:
 
-- 🧠 VACUUM, ANALYZE, FREEZE giải quyết 3 vấn đề độc lập: tái sử dụng không gian, cập nhật statistics, tránh xid wraparound.
-- 🧠 VACUUM (thường) không shrink file vật lý — chỉ đánh dấu tái sử dụng bên trong; `VACUUM FULL`/`pg_repack` mới thực sự giảm kích thước đĩa.
-- 🧠 Autovacuum trigger dựa trên `threshold + scale_factor * số dòng` — bảng lớn cần tune `scale_factor` nhỏ hơn để tránh tích lũy bloat quá nhiều trước khi được dọn.
-- 🧠 Anti-wraparound vacuum là cơ chế bảo vệ bắt buộc, không thể tắt lâu dài — bỏ qua cảnh báo này có thể dẫn tới database từ chối transaction mới.
-- 🧠 Long transaction/idle in transaction khiến "autovacuum đang chạy" và "dọn được dead tuple" là hai việc khác nhau.
+```text
+ngưỡng vacuum  = min( autovacuum_vacuum_max_threshold,                -- từ PG18, mặc định 100 triệu
+                      autovacuum_vacuum_threshold (50)
+                    + autovacuum_vacuum_scale_factor (0.2) × reltuples )
+ngưỡng insert  = autovacuum_vacuum_insert_threshold (1000)
+               + autovacuum_vacuum_insert_scale_factor (0.2) × reltuples   -- PG18 chỉ tính phần chưa frozen
+ngưỡng analyze = autovacuum_analyze_threshold (50)
+               + autovacuum_analyze_scale_factor (0.1) × reltuples
+```
 
-## Xem tiếp / Liên kết liên quan
+| Số dòng | Dead tuple cần để vacuum (mặc định) |
+|---:|---:|
+| 1.000 | 250 |
+| 1 triệu | 200.050 |
+| 1 tỷ | 100 triệu từ PG18 (PG17 trở về trước: 200 triệu) |
 
-- ➡️ [`02-table-bloat-and-index-bloat.md`](02-table-bloat-and-index-bloat.md) — điều gì xảy ra khi vacuum không theo kịp workload.
-- 🔗 [`01-storage-and-mvcc/03-visibility-vacuum-freeze.md`](../01-storage-and-mvcc/03-visibility-vacuum-freeze.md) — nền tảng visibility/vacuum/freeze.
-- 🔗 [`04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md`](../04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md) — cơ chế xid horizon chặn cleanup.
-- ⬅️ [README phase này](README.md)
+**Ngưỡng theo insert** tồn tại từ PostgreSQL 13, để bảng chỉ `INSERT` vẫn được vacuum (cập nhật visibility map cho index-only scan, freeze dần).
+
+Chỉnh riêng cho bảng nóng:
+
+```sql
+ALTER TABLE processing_jobs SET (
+  autovacuum_vacuum_scale_factor  = 0.02,
+  autovacuum_analyze_scale_factor = 0.01
+);
+```
+
+## 7. Tốc độ: cost limit và worker
+
+Autovacuum tự **hãm** để không chiếm hết I/O: cộng điểm cho mỗi page đọc hoặc làm bẩn, đủ `vacuum_cost_limit` (200) thì ngủ `autovacuum_vacuum_cost_delay` (2 ms).
+
+- Limit được **chia chung** cho các worker đang chạy. Tăng `autovacuum_max_workers` (mặc định 3) mà không tăng limit thì mỗi worker chậm đi.
+- Muốn vacuum theo kịp: tăng `autovacuum_vacuum_cost_limit` (ví dụ 1000-3000 trên SSD, đo rồi chỉnh).
+- PostgreSQL 18: `autovacuum_worker_slots` (đặt lúc khởi động) cho phép đổi `autovacuum_max_workers` không cần restart.
+- PostgreSQL 19: autovacuum có thể vacuum index song song (`autovacuum_max_parallel_workers`, mặc định 0 là tắt), ưu tiên bảng theo điểm số (xem `pg_stat_autovacuum_scores`).
+
+## 8. Điều gì chặn việc dọn
+
+`VACUUM` chỉ xoá tuple đã chết đối với **mọi** snapshot. Mốc này gọi là **removable cutoff** (xmin horizon). Bốn thứ kéo lùi nó:
+
+| Thủ phạm | Tìm ở đâu | Cách gỡ |
+|---|---|---|
+| Transaction chạy lâu hoặc `idle in transaction` | `pg_stat_activity.backend_xmin`, `xact_start` | Kết thúc, đặt `idle_in_transaction_session_timeout`, `transaction_timeout` (PG17+) |
+| Replication slot không được tiêu thụ | `pg_replication_slots.xmin`, `catalog_xmin` | Sửa consumer hoặc xoá slot |
+| Standby bật `hot_standby_feedback` chạy query dài | `pg_stat_replication.backend_xmin` | Giới hạn query trên standby |
+| Prepared transaction bị bỏ quên | `pg_prepared_xacts` | `COMMIT PREPARED` / `ROLLBACK PREPARED` |
+
+Dấu hiệu trong `VACUUM VERBOSE`: `... are dead but not yet removable` lớn hơn 0.
+
+## 9. Theo dõi
+
+```sql
+SELECT relname, n_live_tup, n_dead_tup, last_autovacuum, last_autoanalyze,
+       autovacuum_count, n_mod_since_analyze, n_ins_since_vacuum
+FROM pg_stat_user_tables ORDER BY n_dead_tup DESC LIMIT 10;
+
+SELECT * FROM pg_stat_progress_vacuum;
+```
+
+PostgreSQL 18 thêm `total_vacuum_time`, `total_autovacuum_time`, `total_analyze_time` vào view này. Bật `log_autovacuum_min_duration` (mặc định 10 phút từ PG15) thấp hơn để thấy mỗi lượt làm gì.
+
+## 10. Lỗi thường gặp
+
+- ❌ Tắt autovacuum để "giảm I/O". ✅ Giữ bật, chỉnh ngưỡng và cost limit. Tắt thì bloat tăng và anti-wraparound vẫn sẽ chạy vào lúc không mong muốn.
+- ❌ Kill worker anti-wraparound vì thấy nó tranh I/O. ✅ Nó sẽ chạy lại. Hãy để nó xong, tăng cost limit.
+- ❌ "Vacuum xong sao đĩa không giảm, chạy `VACUUM FULL` đi". ✅ Free space được dùng lại là trạng thái bình thường.
+- ❌ Load hàng triệu dòng xong không `ANALYZE`. ✅ Chạy `ANALYZE` ngay cuối job.
+- ❌ `autovacuum_vacuum_scale_factor` mặc định cho bảng hàng trăm triệu dòng. ✅ Đặt riêng theo bảng.
+
+## 11. Câu hỏi phỏng vấn
+
+> [!question]- VACUUM có trả dung lượng cho hệ điều hành không?
+> Hầu như không. Nó đánh dấu chỗ trống để chính bảng đó dùng lại, chỉ truncate được page rỗng ở cuối file. Muốn co file: `VACUUM FULL` (lock toàn bảng), `REPACK (CONCURRENTLY)` từ PG19, hoặc `pg_repack`.
+
+> [!question]- Vì sao phải freeze?
+> XID là 32 bit so sánh theo vòng. Không freeze thì dòng rất cũ sẽ bị coi là "ở tương lai" và biến mất khỏi truy vấn. Server dừng nhận ghi trước khi điều đó xảy ra.
+
+> [!question]- Autovacuum chạy liên tục mà `n_dead_tup` không giảm, vì sao?
+> Có thứ giữ xmin horizon: transaction dài, slot bỏ hoang, `hot_standby_feedback`, prepared transaction. Xem dòng "dead but not yet removable".
+
+> [!question]- Bảng 500 triệu dòng, mặc định thì khi nào được vacuum?
+> Khi dead tuple đạt khoảng 100 triệu trên PG18+ (nhờ `autovacuum_vacuum_max_threshold`), 100 triệu cũng là giá trị của công thức 0.2. Thường vẫn quá muộn, nên hạ `scale_factor` cho bảng đó.
+
+## Tham khảo
+
+- [Routine Vacuuming](https://www.postgresql.org/docs/current/routine-vacuuming.html)
+- [VACUUM](https://www.postgresql.org/docs/current/sql-vacuum.html)
+- [Vacuuming configuration](https://www.postgresql.org/docs/current/runtime-config-vacuum.html)
+
+---
+
+⬅️ Trước: [Upsert và race condition](../04-concurrency-and-locking/05-upserts-race-conditions-and-safe-concurrency-patterns.md) · ➡️ Sau: [Table bloat và index bloat](02-table-bloat-and-index-bloat.md)

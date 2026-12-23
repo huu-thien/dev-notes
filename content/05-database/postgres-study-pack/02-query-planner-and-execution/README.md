@@ -1,33 +1,32 @@
-# 02 — Query Planner & Execution
+---
+title: "02: Query planner và execution"
+status: done
+---
 
-## 📌 Học gì ở đây?
+# 02: Query planner và execution
 
-Đây là phase **quan trọng nhất cho query tuning thực chiến**. Toàn bộ pack trước (`00-overview/`, `01-storage-and-mvcc/`) xây mental model về nơi dữ liệu nằm và cách MVCC/visibility hoạt động. Phase này trả lời câu hỏi bạn sẽ gặp mỗi ngày khi tối ưu query: **Postgres biến một câu SQL thành kế hoạch thực thi như thế nào, và vì sao nó chọn plan này chứ không phải plan khác.**
+PostgreSQL biến một câu SQL thành kế hoạch thực thi thế nào, và vì sao chọn plan này mà không phải plan khác. Đây là chương dùng nhiều nhất khi tối ưu query.
 
-Không hiểu phase này thì `03-indexing/` (thêm index đúng chỗ), `04-concurrency-and-locking/` (đọc lock trong EXPLAIN), `06-partitioning-and-large-tables/` (đọc partition pruning) đều chỉ là học vẹt.
+## Mục lục chương
 
-## 📋 Thứ tự đọc
+| # | Bài | Trả lời câu hỏi |
+|---|---|---|
+| 01 | [Vòng đời một query](01-how-postgres-executes-a-query.md) | Parse, rewrite, plan, execute. Prepared statement, generic plan |
+| 02 | [EXPLAIN và EXPLAIN ANALYZE](02-explain-explain-analyze.md) | Đọc plan |
+| 03 | [Ước lượng và statistics](03-cardinality-estimation-and-statistics.md) | Vì sao planner đoán sai số row |
+| 04 | [Join strategies](04-join-strategies.md) | Nested Loop, Hash Join, Merge Join |
+| 05 | [Sort, hash, materialize](05-sorting-hashing-materialization.md) | `work_mem`, spill ra đĩa |
+| 06 | [CTE, subquery, LATERAL](06-cte-subquery-lateral.md) | Viết thế nào thì planner xử lý ra sao |
 
-1. [`01-how-postgres-executes-a-query.md`](01-how-postgres-executes-a-query.md) — lifecycle parse → rewrite → plan → execute; planner ước lượng, executor mới thật sự chạm dữ liệu.
-2. [`02-explain-explain-analyze.md`](02-explain-explain-analyze.md) — **file xương sống**: cách đọc `EXPLAIN`/`EXPLAIN ANALYZE` như một kỹ năng suy luận, không phải học thuộc ký hiệu.
-3. [`03-cardinality-estimation-and-statistics.md`](03-cardinality-estimation-and-statistics.md) — vì sao ước lượng số dòng sai là nguyên nhân gốc của phần lớn plan tệ.
-4. [`04-join-strategies.md`](04-join-strategies.md) — Nested Loop / Hash Join / Merge Join: dùng khi nào, hỏng khi nào.
-5. [`05-sorting-hashing-materialization.md`](05-sorting-hashing-materialization.md) — chi phí ẩn phía sau ORDER BY, GROUP BY, DISTINCT, CTE.
-6. [`06-cte-subquery-lateral.md`](06-cte-subquery-lateral.md) — CTE/subquery/LATERAL nhìn từ góc độ planner, không chỉ cú pháp.
+## Ít thời gian thì đọc
 
-## ⭐ File xương sống nhất
+1. [EXPLAIN](02-explain-explain-analyze.md)
+2. [Statistics](03-cardinality-estimation-and-statistics.md)
+3. [Join](04-join-strategies.md)
 
-[`02-explain-explain-analyze.md`](02-explain-explain-analyze.md) — mọi lý luận ở `03-`, `04-`, `05-` đều quy về việc bạn đọc được `EXPLAIN ANALYZE` và phát hiện chỗ estimate lệch khỏi actual.
+> [!note] Dữ liệu dùng trong chương
+> Schema ở [mental model](../00-overview/02-postgres-core-mental-model.md#13-ba-schema-chuẩn-dùng-xuyên-suốt-pack): 200 000 `orders`, 600 000 `order_items`, 220 000 `payments`, 500 000 `activity_logs` (một nửa thuộc `tenant_id = 7`). Chạy trên PostgreSQL 16.15, `jit = off`, và tắt parallel (`max_parallel_workers_per_gather = 0`) để plan dễ đọc, trừ chỗ ghi khác.
 
-## ⏱️ Nếu chỉ có ít thời gian, đọc gì trước?
+---
 
-1. `02-explain-explain-analyze.md` — kỹ năng dùng hàng ngày.
-2. `03-cardinality-estimation-and-statistics.md` — nguyên nhân gốc của hầu hết plan tệ.
-3. `04-join-strategies.md` — nhận diện join strategy sai trong EXPLAIN.
-
-Phần còn lại (`01-`, `05-`, `06-`) có thể đọc sau khi đã quen thao tác `EXPLAIN` hàng ngày.
-
-## 🔗 Điều hướng
-
-- ⬅️ Trước: [01 — Storage & MVCC](../01-storage-and-mvcc/README.md)
-- ➡️ Sau: [03 — Indexing](../03-indexing/README.md)
+Trước: [01: Storage và MVCC](../01-storage-and-mvcc/README.md) · Sau: [03: Indexing](../03-indexing/README.md)

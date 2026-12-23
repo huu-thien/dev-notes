@@ -1,178 +1,285 @@
-# 03 — Pool Sizing, Queueing và Backpressure
+---
+title: "Pool sizing, queueing và backpressure"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Pool sizing, queueing và backpressure
 
-Sau file này, bạn phải tính được pool size dựa trên **concurrency budget** thực tế (CPU core, độ dài query, mức độ burst) thay vì công thức "số thread ứng dụng" hay "CPU × 2" máy móc, và phải chỉ ra chính xác **request đang xếp hàng ở đâu** (app, pool, hay DB) khi có sự cố chậm.
+> [!summary] Tóm tắt 30 giây
+> - Pool size tính theo **năng lực của database**, không theo số thread hay số request của ứng dụng.
+> - Điểm bắt đầu thường dùng: khoảng `2 × số core` cho workload ngắn, rồi **đo** và chỉnh.
+> - Request dư phải chờ ở đâu đó. Chờ ở pool, có timeout, là backpressure lành mạnh.
+> - Cộng connection của **mọi instance**, mọi pool, không nhìn từng cái.
+> - Workload dài (report) phải có pool riêng.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: 5 khái niệm hay bị gộp lẫn](#what-actually-happens-5-khái-niệm-hay-bị-gộp-lẫn)
-- [Diagram: queueing/backpressure flow](#diagram-queueingbackpressure-flow)
-- [Pool lớn hơn chưa chắc tốt hơn](#pool-lớn-hơn-chưa-chắc-tốt-hơn)
-- [Diagram: concurrency budget decision tree](#diagram-concurrency-budget-decision-tree)
-- [Bảng: symptom → where queue likely is → what to verify → safer direction](#bảng-symptom--where-queue-likely-is--what-to-verify--safer-direction)
-- [Ví dụ thực tế](#ví-dụ-thực-tế)
-- [Backpressure must happen somewhere](#backpressure-must-happen-somewhere)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Safe pooling patterns](#safe-pooling-patterns)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Why this matters in production](#why-this-matters-in-production)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Năm khái niệm hay bị gộp lẫn](#1-năm-khái-niệm-hay-bị-gộp-lẫn)
+- [2. Hàng đợi nằm ở đâu](#2-hàng-đợi-nằm-ở-đâu)
+- [3. Ước lượng pool size](#3-ước-lượng-pool-size)
+- [4. Tính tổng trên toàn hệ thống](#4-tính-tổng-trên-toàn-hệ-thống)
+- [5. Hai tầng pool](#5-hai-tầng-pool)
+- [6. Backpressure](#6-backpressure)
+- [7. Ba tình huống thực tế](#7-ba-tình-huống-thực-tế)
+- [8. Chẩn đoán theo triệu chứng](#8-chẩn-đoán-theo-triệu-chứng)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
 
-## Mental model
+## 1. Năm khái niệm hay bị gộp lẫn
+
+| Khái niệm | Là gì | Đo ở đâu |
+|---|---|---|
+| App concurrency | Số request ứng dụng đang xử lý, chưa chắc đang dùng database | Metric ứng dụng |
+| Active DB work | Số backend đang chạy query | `pg_stat_activity` với `state = 'active'` |
+| Idle connections | Connection mở nhưng không làm gì | `state = 'idle'` |
+| Queued requests | Request đang chờ được cấp connection | Pool ứng dụng, `SHOW POOLS` cột `cl_waiting` |
+| Saturated database | CPU hoặc IO đã hết, thêm việc chỉ làm tất cả chậm hơn | CPU, IO, `wait_event` |
+
+Pool size hợp lý giữ **active DB work** sát năng lực database. Phần vượt quá trở thành **queued requests**, và đó là hành vi mong muốn.
+
+## 2. Hàng đợi nằm ở đâu
 
 ```mermaid
 flowchart LR
-    Req["App request đến"] --> AppQ["Hàng đợi ở tầng app (nếu worker/thread pool giới hạn)"]
-    AppQ --> PoolQ["Hàng đợi ở tầng pool (PgBouncer cl_waiting nếu server conn hết)"]
-    PoolQ --> DBWork["Active work thật trên DB (CPU/IO đang xử lý query)"]
-    DBWork --> Done["Query hoàn thành, server conn trả về pool"]
+    R["Request"] --> Q1["Hàng đợi worker hoặc pool của app"]
+    Q1 --> Q2["Hàng đợi PgBouncer, cl_waiting"]
+    Q2 --> DB["Backend đang chạy query"]
+    DB --> Q3["Chờ lock hoặc IO bên trong database"]
+    Q3 --> Done["Xong, trả connection"]
 ```
-
-📌 "Chậm" có thể xảy ra ở bất kỳ tầng nào trong 4 tầng trên — và mỗi tầng có triệu chứng, cách đo, và hướng sửa khác nhau hoàn toàn.
-
-## What actually happens: 5 khái niệm hay bị gộp lẫn
-
-- **App concurrency**: số request/task ứng dụng đang cố xử lý đồng thời (không nhất thiết đang chạm DB).
-- **Active DB work**: số backend PostgreSQL **thực sự đang chạy query** (CPU/IO đang bận) tại một thời điểm.
-- **Open idle connections**: số connection đang tồn tại nhưng không làm gì (đã học chi tiết ở file 01).
-- **Queued requests**: request đang **chờ** được cấp một server connection (ở tầng pool) hoặc chờ tới lượt xử lý (ở tầng app), chưa chạm được vào DB.
-- **Saturated database**: DB đã dùng hết năng lực xử lý thật (CPU/IO), thêm request mới chỉ làm mọi thứ chậm hơn cho tất cả, không tăng thêm throughput.
-
-📌 Pool size hợp lý là con số cố gắng giữ **Active DB work** ở gần mức năng lực thật của DB (không vượt saturated), đồng thời chấp nhận rằng khi app concurrency vượt pool size, phần dư sẽ trở thành **queued requests** — đây là hành vi *mong muốn*, không phải lỗi.
-
-## Diagram: queueing/backpressure flow
 
 ```mermaid
 sequenceDiagram
-    participant App as App (100 request đồng thời)
-    participant Pool as Pool (giới hạn 20 server conn)
-    participant DB as PostgreSQL (16 CPU core)
-    App->>Pool: 100 request cùng lúc xin server connection
-    Pool->>DB: Chỉ 20 request đầu được cấp conn, chạy active
-    Note over Pool: 80 request còn lại XẾP HÀNG ở pool (cl_waiting), CHƯA chạm DB
-    DB-->>Pool: Query xong, trả conn về pool
-    Pool->>DB: Request tiếp theo trong hàng đợi được cấp conn
-    Note over App,DB: DB chỉ bao giờ thấy tối đa 20 active — 80 request kia được BẢO VỆ khỏi làm DB quá tải
+    participant App as App (100 request)
+    participant Pool as Pool (20 server conn)
+    participant DB as PostgreSQL (16 core)
+    App->>Pool: 100 request xin connection
+    Pool->>DB: 20 request chạy ngay
+    Note over Pool: 80 request xếp hàng, chưa chạm database
+    DB-->>Pool: một query xong
+    Pool->>DB: request kế tiếp trong hàng
+    Note over App,DB: Database không bao giờ thấy quá 20 query cùng lúc
 ```
 
-## Pool lớn hơn chưa chắc tốt hơn
+## 3. Ước lượng pool size
 
-📌 Nếu pool size được đặt lớn hơn nhiều so với năng lực CPU thật của DB, request không còn được xếp hàng an toàn ở tầng pool nữa — chúng được đẩy thẳng vào DB thành **active work** vượt quá năng lực xử lý, và DB tự nó trở thành nơi request "xếp hàng" (dưới dạng context-switch/lock contention như đã học ở file 01) — chỉ khác là lúc này **không ai kiểm soát được** hàng đợi đó, và toàn bộ query (kể cả những query vốn nhanh) đều chậm lại đồng loạt.
+**Cách 1, theo phần cứng.** PostgreSQL wiki đưa công thức khởi điểm:
 
-## Diagram: concurrency budget decision tree
+```text
+active connections ≈ (số core × 2) + số ổ đĩa hiệu dụng
+```
+
+Công thức ra đời thời ổ đĩa quay. Trên SSD và cloud storage, coi nó là con số để **bắt đầu đo**, không phải đáp án. Máy 8 core: thử quanh 16 đến 20.
+
+**Cách 2, theo tải (định luật Little).**
+
+```text
+connection cần = số transaction mỗi giây × thời gian giữ connection (giây)
+```
+
+| Tải | Thời gian giữ connection | Connection bận trung bình |
+|---|---|---|
+| 500 TPS | 10 ms | 5 |
+| 500 TPS | 100 ms | 50 |
+| 2000 TPS | 20 ms | 40 |
+
+Thời gian giữ connection trong transaction pooling là **cả transaction**, gồm cả lúc ứng dụng đang tính toán hoặc gọi API ngoài giữa hai câu lệnh.
+
+❌ Gọi dịch vụ ngoài trong transaction:
+
+```js
+await client.query('BEGIN');
+await client.query('UPDATE orders SET status = $1 WHERE id = $2', ['paying', id]);
+await paymentProvider.charge(id);          // 2 giây giữ connection và row lock
+await client.query('COMMIT');
+```
+
+✅ Tách thành hai transaction ngắn, lời gọi ngoài nằm giữa (kèm idempotency key, xem [bài 05](05-failover-timeouts-and-connection-management-anti-patterns.md)):
+
+```js
+await db.query(`UPDATE orders SET status = 'paying' WHERE id = $1 AND status = 'new'`, [id]);
+await paymentProvider.charge(id, { idempotencyKey: `order-${id}` });
+await db.query(`UPDATE orders SET status = 'paid' WHERE id = $1`, [id]);
+```
+
+**Cách 3, đo.** Chạy load test với vài mức pool, lấy mức mà tăng thêm không còn tăng TPS. Số liệu chỉ đọc ở [bài 01](01-why-connections-are-expensive-in-postgres.md#5-quá-nhiều-backend-active-làm-chậm-database): trên máy 4 core, đỉnh quanh 16 client, 90 client chỉ còn chưa tới một nửa.
 
 ```mermaid
 flowchart TD
-    Q1{"Query trung bình mất bao lâu?"} -->|Rất ngắn, vài ms| Q2A{"CPU core khả dụng của DB là bao nhiêu?"}
-    Q1 -->|Dài, vài giây trở lên (report/dashboard)| Isolate["Cân nhắc pool RIÊNG cho workload dài, tách khỏi pool phục vụ traffic ngắn"]
-    Q2A --> Budget["Pool size cho workload ngắn ~ gần số CPU core, cộng thêm buffer nhỏ cho I/O wait"]
-    Budget --> Burst{"Traffic có burst mạnh (spike gấp nhiều lần trung bình)?"}
-    Burst -->|Có| QueueApp["Chấp nhận queueing ở tầng pool trong lúc burst, kèm timeout hợp lý — không tăng pool để hấp thụ hết spike"]
-    Burst -->|Không, tải ổn định| Steady["Pool size cố định theo budget, theo dõi định kỳ khi traffic pattern đổi"]
+    Q1{"Query dài hay ngắn?"}
+    Q1 -->|Ngắn, vài ms| S["Bắt đầu quanh 2 lần số core, đo rồi chỉnh"]
+    Q1 -->|Dài, vài giây| L["Pool riêng, nhỏ, có statement_timeout riêng"]
+    S --> Q2{"Tăng pool mà TPS không tăng?"}
+    Q2 -->|Đúng| Stop["Dừng. Tối ưu query hoặc tăng tài nguyên"]
+    Q2 -->|Sai, CPU còn rảnh| Up["Tăng từng bước nhỏ"]
 ```
 
-## Bảng: symptom → where queue likely is → what to verify → safer direction
+## 4. Tính tổng trên toàn hệ thống
 
-| Symptom | Where queue likely is | What to verify | Safer direction |
-|---|---|---|---|
-| App timeout khi "xin" connection, DB CPU vẫn thấp | Hàng đợi ở tầng pool (pool acquire timeout) | PgBouncer `SHOW POOLS` — cột `cl_waiting` cao | Có thể cần tăng pool size (nếu DB còn dư năng lực) hoặc giảm thời gian giữ transaction |
-| DB CPU 100%, mọi query (kể cả đơn giản) đều chậm | Hàng đợi thực chất đang nằm bên trong DB (active work vượt năng lực) | `pg_stat_activity` — số dòng `active` cao gần/vượt pool size, CPU load trung bình vượt số core | Giảm pool size để bảo vệ DB, không tăng thêm |
-| Worker xử lý `processing_jobs` chạy chậm hẳn khi số worker instance tăng lên | Nhiều worker cùng tăng pool riêng, tổng server connection vượt năng lực DB dù mỗi pool nhỏ | Tổng connection active trên toàn hệ thống (không chỉ 1 worker), không chỉ nhìn từng instance | Tính pool size theo tổng across toàn bộ instance, không theo từng instance riêng lẻ |
-| Dashboard/report query dài (`activity_logs`/`events`) làm nghẽn traffic API ngắn | Query dài chiếm giữ server connection lâu trong cùng pool với traffic ngắn | Kiểm tra `pg_stat_activity` xem query dài đang chiếm bao nhiêu connection trong pool chung | Tách pool riêng cho report/dashboard, không dùng chung pool với traffic API ngắn |
-| Tăng pool size từ 20 lên 100 nhưng latency vẫn tệ hoặc tệ hơn | Không phải vấn đề queueing — DB đã saturated bởi chính khối lượng active work | So sánh throughput trước/sau khi tăng pool — nếu không cải thiện hoặc tệ hơn, xác nhận DB đã chạm giới hạn CPU/IO | Tối ưu query/index thay vì tiếp tục tăng pool |
+Ràng buộc cần giữ:
 
-## Ví dụ thực tế
-
-**Case 1 — web API burst traffic vào `orders/payments`:**
-
-```
-Traffic bình thường: 50 request/giây, mỗi request ~20ms làm việc với DB -> cần ~1 active connection trung bình
-Burst đột biến (flash sale): 2000 request/giây trong 30 giây
-Pool size cố định 30 (dựa trên CPU core DB + buffer) -> phần lớn burst phải XẾP HÀNG ở PgBouncer trong vài trăm ms
--> Đây là hành vi ĐÚNG: DB không bị tràn ngập active work, request chỉ chờ thêm chút rồi được xử lý tuần tự
+```text
+Σ (số instance × pool mỗi instance) + admin + migration + giám sát + replication
+  ≤ max_connections - slot dự phòng
 ```
 
-**Case 2 — background worker xử lý `processing_jobs`:**
+Walsender dùng `max_wal_senders`, tách khỏi `max_connections`. Autovacuum worker cũng tính riêng.
 
-```
-10 worker instance, mỗi instance tự cấu hình pool riêng 20 connection -> tổng 200 server connection tiềm năng
-DB chỉ có 16 CPU core -> nếu cả 10 worker cùng active hết công suất, 200 active backend tranh 16 core
--> Giải pháp: tính pool size CHIA ĐỀU theo tổng số worker instance, ví dụ mỗi instance chỉ 2-3 connection
-  để tổng toàn hệ thống không vượt quá concurrency budget của DB
+Với PgBouncer:
+
+```text
+server connection tối đa ≈ Σ theo cặp (user, database) của pool_size + reserve_pool_size
+                           × số tiến trình PgBouncer
 ```
 
-**Case 3 — dashboard/report query dài đọc `activity_logs`:**
+Chặn trên bằng `max_db_connections`. Nhớ rằng trần này áp cho **từng tiến trình**: hai PgBouncer với `max_db_connections = 40` có thể mở 80 connection.
+
+Autoscaling là bẫy hay gặp:
+
+```text
+Trước: 10 worker × 20 = 200 connection tiềm năng, database 16 core
+Scale: 30 worker × 20 = 600, throughput không tăng, còn giảm
+Sửa:   giới hạn tổng ở PgBouncer (ví dụ 40), hoặc 30 worker × 2
+```
+
+## 5. Hai tầng pool
+
+```mermaid
+flowchart LR
+    subgraph I1["instance 1"]
+        P1["pool app, max 10"]
+    end
+    subgraph I2["instance N"]
+        P2["pool app, max 10"]
+    end
+    P1 --> PB["PgBouncer, pool_size 30"]
+    P2 --> PB
+    PB --> DB[("PostgreSQL")]
+```
+
+| Tầng | Lợi ích | Cần để ý |
+|---|---|---|
+| Pool trong app (HikariCP, `pg.Pool`, Npgsql) | Tránh connect lại, giới hạn concurrency mỗi instance | Tổng nhân theo số instance |
+| PgBouncer | Giới hạn tổng tập trung, gộp nhiều service | Thêm thành phần cần vận hành và giám sát |
+
+Dùng cả hai là bình thường: pool app nhỏ, `idle timeout` của pool app ngắn hơn `client_idle_timeout` hoặc timeout của load balancer để không cầm connection đã chết.
+
+```js
+const pool = new Pool({
+  host: 'pgbouncer.internal',        // tên giả
+  port: 6432,
+  max: 10,
+  connectionTimeoutMillis: 2000,     // chờ lấy connection tối đa 2 giây
+  idleTimeoutMillis: 30000,
+});
+```
+
+## 6. Backpressure
+
+Không thiết kế nào loại bỏ được quá tải. Câu hỏi đúng là quá tải nên dồn vào đâu.
+
+| | Chờ ở pool | Dồn vào database |
+|---|---|---|
+| Số query đang chạy | Bị chặn trên | Không giới hạn tới `max_connections` |
+| Query rẻ | Vẫn nhanh khi tới lượt | Chậm theo tất cả |
+| Tín hiệu cho client | Timeout rõ ràng, có thể trả 503 | Chậm dần, khó đoán |
+| Phục hồi sau burst | Nhanh | Lâu, dễ kéo theo retry storm |
+
+Ba van cần có:
+
+1. **Giới hạn chờ**: `query_wait_timeout` của PgBouncer (mặc định 120 giây, thường quá dài cho API, cân nhắc vài giây) hoặc acquire timeout của pool app.
+2. **Giới hạn chạy**: `statement_timeout`, `transaction_timeout` (PostgreSQL 17+).
+3. **Từ chối sớm**: hàng đợi ứng dụng có độ dài tối đa, trả 429 hoặc 503 thay vì nhận vô hạn.
+
+`reserve_pool_size` cho pool nới thêm một ít khi có client chờ quá `reserve_pool_timeout`. Nó dành cho đột biến ngắn, không phải chỗ chữa pool quá nhỏ.
+
+## 7. Ba tình huống thực tế
+
+**Burst vào API orders.**
+
+```text
+Bình thường: 50 request/giây × 20 ms = 1 connection bận
+Flash sale:  2000 request/giây × 20 ms = 40 connection bận
+Pool 30:     xử lý được 30 / 0,02 = 1500 request/giây
+             mỗi giây dư 500 request xếp hàng, sau 4 giây hàng dài 2000,
+             request mới chờ hơn 1 giây
+```
+
+Burst **ngắn** thì hàng đợi hấp thụ được. Burst **kéo dài** quá năng lực thì hàng đợi tăng mãi, lúc đó cần timeout và từ chối bớt, hoặc tăng năng lực thật.
+
+**Report dùng chung pool với API.**
 
 ```sql
--- Query báo cáo chạy 30 giây, dùng chung pool 20 connection với API traffic (mỗi request API ~20ms)
-SELECT tenant_id, count(*) FROM activity_logs
+SELECT tenant_id, count(*)
+FROM activity_logs
 WHERE created_at >= now() - interval '90 days'
-GROUP BY tenant_id;
--- Nếu 5 report như vậy chạy đồng thời, chiếm 5/20 connection trong SUỐT 30 giây
--- -> API traffic ngắn (vốn chỉ cần vài ms) giờ phải chờ 30 giây để tới lượt -> latency API tăng vọt bất thường
--- Hướng sửa: route report sang pool RIÊNG, tách biệt hoàn toàn khỏi pool phục vụ API
+GROUP BY tenant_id;                      -- chạy 30 giây
 ```
 
-## Backpressure must happen somewhere
+Năm report như vậy chiếm 5 trong 20 connection suốt 30 giây, hai mươi report chiếm hết. API vài mili giây phải đợi. Sửa bằng pool riêng:
 
-📌 Không có thiết kế nào loại bỏ hoàn toàn khả năng hệ thống bị quá tải — câu hỏi đúng không phải "làm sao để không bao giờ bị nghẽn" mà là "nghẽn nên xảy ra ở đâu, theo cách có kiểm soát". Xếp hàng ở tầng pool (với timeout rõ ràng) là backpressure **có kiểm soát**: request chờ một khoảng ngắn rồi hoặc được xử lý hoặc bị từ chối rõ ràng. Để DB tự "xếp hàng" bằng cách nhận active work vượt năng lực là backpressure **không kiểm soát**: mọi query (kể cả vốn nhanh) đều chậm lại đồng loạt, không có tín hiệu rõ ràng nào để app biết nên chờ hay nên từ chối.
+```ini
+[databases]
+shop     = host=10.0.0.10 dbname=shop pool_size=20
+shop_rpt = host=10.0.0.10 dbname=shop pool_size=3
+```
 
-- ✅ **Small pool can be healthy**: pool nhỏ hơn số CPU core một chút vẫn đảm bảo throughput tối đa vì DB không bao giờ bị tràn ngập active work — phần request dư chờ ở hàng đợi pool, có kiểm soát.
-- ⚠️ **Big pool can hide overload until the database collapses**: pool quá to trì hoãn triệu chứng "quá tải" cho tới khi DB tự sụp dưới tải active work vượt xa năng lực — lúc đó khó phục hồi hơn nhiều so với việc từ chối bớt request sớm ở tầng pool.
+**Đăng ký thêm worker để xử lý backlog.** Tăng worker nhanh hơn chỉ khi database còn dư năng lực. Nếu nút thắt là lock trên cùng vài dòng, worker thêm chỉ chờ nhau.
 
-## Failure modes
+## 8. Chẩn đoán theo triệu chứng
 
-- 🔴 **Pool size = số thread/request tối đa của ứng dụng**: gán pool size theo concurrency mong muốn của app thay vì theo năng lực thật của DB — dẫn tới quá tải DB ngay khi app đạt tải thiết kế.
-- 🔴 **Retry storm khi timeout**: mỗi request timeout ở tầng pool lập tức được retry ngay, làm tăng thêm áp lực đúng lúc hệ thống đang quá tải (chi tiết ở file 05).
-- 🔴 **Worker count không gắn với DB capacity**: mỗi worker instance tự chọn pool size độc lập mà không tính tổng toàn hệ thống, dẫn tới tổng connection vượt xa concurrency budget của DB khi scale số instance.
-- 🔴 **Query chậm nhưng chỉ tăng pool**: tăng pool size để "giải quyết" triệu chứng chậm trong khi nguyên nhân gốc là 1-2 query cụ thể chạy chậm (thiếu index, thiếu stats) — pool to hơn chỉ khiến nhiều query chậm chạy song song hơn, làm DB chậm đồng loạt thay vì sửa đúng chỗ.
+| Triệu chứng | Hàng đợi ở đâu | Kiểm tra | Hướng xử lý |
+|---|---|---|---|
+| Timeout khi xin connection, CPU database thấp | Pool | `cl_waiting`, `maxwait` | Tìm transaction dài, `idle in transaction`, rồi mới tăng pool |
+| CPU 100%, query đơn giản cũng chậm | Trong database | Số `active` so với core | Giảm pool, tối ưu query |
+| Nhiều backend `wait_event_type = 'Lock'` | Chờ lock | `pg_blocking_pids(pid)` | Rút ngắn transaction, sửa thứ tự khoá |
+| Scale worker mà không nhanh hơn | Tổng connection quá lớn | Cộng toàn hệ thống | Trần chung ở pooler |
+| Tăng pool 20 lên 100 không đỡ | Database đã bão hoà | TPS trước và sau | Index, query, phần cứng |
 
-## Debugging hints
+Truy vấn xem ai đang chặn ai:
 
-- Luôn kiểm tra `pg_stat_activity` để đếm số backend `active` thực tế trước khi kết luận cần tăng pool.
-- Với PgBouncer, `SHOW POOLS` cho biết `cl_active` (client đang có server conn), `cl_waiting` (client đang chờ), `sv_active`/`sv_idle` (server conn đang bận/rảnh) — đọc đúng các cột này trước khi thay đổi cấu hình.
-- Khi scale số worker/app instance theo chiều ngang, luôn tính lại tổng connection toàn hệ thống, không chỉ nhìn từng instance riêng lẻ.
+```sql
+SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocked_by
+FROM pg_stat_activity
+WHERE datname = current_database() AND pid <> pg_backend_pid()
+ORDER BY pid;
+```
 
-## Safe pooling patterns
+```text
+ pid  | state  | wait_event_type | wait_event | blocked_by
+------+--------+-----------------+------------+------------
+ 5597 | active | Timeout         | PgSleep    | {}
+ 5603 | active | Lock            | relation   | {5597}
+```
 
-- ✅ Đặt pool size ban đầu gần với số CPU core khả dụng của DB server (cộng buffer nhỏ cho workload có I/O wait đáng kể), rồi điều chỉnh dựa trên đo đạc thực tế, không phải công thức cứng.
-- ✅ Tách pool riêng cho workload có query duration khác biệt lớn (API ngắn vs report dài) để tránh workload dài "khóa" tài nguyên chung.
-- ✅ Đặt timeout rõ ràng cho việc chờ server connection ở tầng pool, để backpressure xảy ra có kiểm soát thay vì để DB tự xử lý bằng cách chậm dần.
-- ✅ Khi scale số instance ứng dụng theo chiều ngang, giảm tương ứng pool size mỗi instance để giữ tổng connection ổn định.
+Backend 5603 đang `active` nhưng thực ra đứng chờ 5597. Phía PgBouncer, `SHOW POOLS` với `cl_waiting` và `maxwait` tăng đều nghĩa là pool không theo kịp.
 
-## Interview lens
+## 9. Lỗi thường gặp
 
-**Interviewer thường hỏi**: "Pool size nên đặt bao nhiêu?"
+- ❌ Pool size bằng số worker thread. ✅ Theo năng lực database.
+- ❌ Mỗi instance tự chọn pool, không ai cộng tổng. ✅ Ghi ngân sách connection cho từng service.
+- ❌ Tăng pool để chữa query thiếu index. ✅ Xem `EXPLAIN` trước.
+- ❌ Chờ connection vô hạn. ✅ Luôn có acquire timeout.
+- ❌ `min_pool_size` hoặc `minimumIdle` lớn ở hàng chục instance. ✅ Giữ sẵn ít connection.
 
-- ❌ Câu trả lời yếu: "CPU core × 2" áp dụng máy móc cho mọi trường hợp.
-- ✅ Câu trả lời mạnh: Pool size nên phản ánh concurrency budget thực tế của DB — gần với số CPU core khả dụng cho workload CPU-bound ngắn, có điều chỉnh theo tỷ lệ I/O wait và độ dài query trung bình. Quan trọng hơn con số cụ thể là việc phân biệt: pool nhỏ hơn traffic đỉnh không phải là vấn đề nếu backpressure ở tầng pool có timeout rõ ràng — đó là cơ chế bảo vệ DB khỏi bị tràn ngập active work. Pool quá to mới là rủi ro thật, vì nó trì hoãn triệu chứng quá tải cho tới khi DB tự sụp dưới áp lực không kiểm soát.
+## 10. Câu hỏi phỏng vấn
 
-## Mini scenarios
+> [!question]- Pool size nên đặt bao nhiêu?
+> Theo năng lực database: bắt đầu khoảng 2 lần số core cho query ngắn, kiểm lại bằng `TPS × thời gian giữ connection`, rồi load test để tìm điểm mà tăng thêm không còn lợi. Tách pool cho workload dài và cộng tổng trên mọi instance.
 
-1. **Team đặt pool size = 500 vì "app có 500 worker thread"**, sau đó phát hiện dưới tải cao mọi query (kể cả `SELECT 1`) đều mất hàng giây — vì DB (16 core) đang phải context-switch giữa hàng trăm active backend cùng lúc, đúng như đã học ở file 01.
-2. **10 worker instance xử lý `processing_jobs` scale lên 30 instance để xử lý backlog nhanh hơn**, nhưng throughput tổng không tăng (thậm chí giảm) — vì tổng connection giờ vượt xa concurrency budget của DB; giải pháp là giảm pool size mỗi instance khi tăng số instance, giữ tổng ổn định.
-3. **API traffic ngắn bị chậm bất thường mỗi khi có report chạy** — vì report và API dùng chung 1 pool, report giữ connection 30 giây trong khi API chỉ cần vài ms; tách pool riêng cho report giải quyết ngay vấn đề mà không cần tối ưu gì thêm về query.
+> [!question]- Pool nhỏ hơn số request đồng thời có phải lỗi không?
+> Không. Request dư chờ ở pool là cách bảo vệ database, miễn là có timeout và hàng đợi không tăng vô hạn.
 
-## Key takeaways
+> [!question]- 1000 TPS, mỗi transaction giữ connection 50 ms thì cần bao nhiêu connection?
+> Trung bình `1000 × 0,05 = 50`. Nếu database 8 core không chạy nổi 50 query cùng lúc thì phải rút ngắn transaction, vì tăng pool không giải quyết được.
 
-- 🧠 5 khái niệm (app concurrency, active DB work, idle connections, queued requests, saturated database) phải được phân biệt rõ trước khi kết luận nguyên nhân chậm.
-- 🧠 Pool size nhỏ hơn traffic đỉnh không phải vấn đề nếu queueing ở tầng pool có timeout kiểm soát — đây là backpressure lành mạnh.
-- 🧠 Pool quá to che giấu quá tải cho tới khi DB tự sụp — lúc đó khó phục hồi hơn nhiều so với từ chối bớt request sớm.
-- 🧠 Workload có độ dài query khác biệt lớn (API ngắn vs report dài) nên tách pool riêng, không dùng chung.
-- 🧠 Khi scale số instance ứng dụng, phải tính lại tổng connection toàn hệ thống, không chỉ từng instance.
+## Tham khảo
 
-## Why this matters in production
+- [PostgreSQL wiki: Number Of Database Connections](https://wiki.postgresql.org/wiki/Number_Of_Database_Connections)
+- [HikariCP: About Pool Sizing](https://github.com/brettwooldridge/HikariCP/wiki/About-Pool-Sizing)
+- [PgBouncer: Configuration](https://www.pgbouncer.org/config.html)
+- [PgBouncer: SHOW POOLS](https://www.pgbouncer.org/usage.html)
 
-Quyết định pool size sai theo cả hai hướng đều gây sự cố thật: quá nhỏ không kiểm soát (không có timeout) làm request bị từ chối vô lý dù DB còn dư năng lực; quá to biến DB thành nơi "xếp hàng không kiểm soát" khiến toàn hệ thống sụp đồng loạt dưới burst traffic thay vì chỉ một phần request bị trễ có kiểm soát. Hiểu đúng khái niệm concurrency budget là điều kiện để tránh cả hai thái cực này.
+---
 
-## Xem tiếp / Liên kết liên quan
-
-- ➡️ [`04-prepared-statements-session-state-and-pooling-caveats.md`](04-prepared-statements-session-state-and-pooling-caveats.md) — caveat session state khi pool xoay vòng nhanh.
-- ➡️ [`05-failover-timeouts-and-connection-management-anti-patterns.md`](05-failover-timeouts-and-connection-management-anti-patterns.md) — timeout layering và retry an toàn khi hàng đợi đầy.
-- ⬅️ [`02-pgbouncer-session-vs-transaction-vs-statement-pooling.md`](02-pgbouncer-session-vs-transaction-vs-statement-pooling.md)
-- ⬅️ [README phase này](README.md)
+⬅️ Bài trước: [PgBouncer và các chế độ pooling](02-pgbouncer-session-vs-transaction-vs-statement-pooling.md) · ➡️ Bài sau: [Prepared statement, session state và pooling](04-prepared-statements-session-state-and-pooling-caveats.md)

@@ -1,169 +1,354 @@
-# 04 — Retention, Archival và Drop-Partition Patterns
+---
+title: "Retention, archival và drop partition"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Retention, archival và drop partition
 
-Sau file này, bạn phải giải thích được vì sao `DETACH`/`DROP PARTITION` là một công cụ vận hành khác hẳn về bản chất so với `DELETE ... WHERE`, và thiết kế được retention policy gắn liền với ranh giới partition ngay từ đầu — thay vì chắp vá sau khi bảng đã khổng lồ.
+> [!summary] Tóm tắt 30 giây
+> - Bỏ cả partition là thao tác catalog: không quét dòng, không dead tuple, gần như không sinh WAL, trả lại đĩa ngay.
+> - PostgreSQL không có lệnh `DROP PARTITION`. Bạn `DETACH PARTITION` rồi `DROP TABLE` (hoặc `DROP TABLE` thẳng partition).
+> - `DROP`/`DETACH` thường cần `ACCESS EXCLUSIVE` trên **bảng cha**. Nhanh khi có được lock, nhưng lúc chờ lock nó chặn cả query mới. Luôn đặt `lock_timeout`.
+> - `DETACH ... CONCURRENTLY` (từ 14) nhẹ lock hơn, có điều kiện đi kèm.
+> - Tạo partition tương lai và bỏ partition cũ phải được tự động hóa và giám sát.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What partitioning really buys you (cho retention)](#what-partitioning-really-buys-you-cho-retention)
-- [Diagram: retention lifecycle](#diagram-retention-lifecycle)
-- [Diagram: hot/warm/cold flow](#diagram-hotwarmcold-flow)
-- [Vì sao drop partition khác mass delete](#vì-sao-drop-partition-khác-mass-delete)
-- [Ví dụ thực tế](#ví-dụ-thực-tế)
-- [Bảng: pattern → good for → benefits → risks](#bảng-pattern--good-for--benefits--risks)
-- [Retention design phải bắt đầu trước khi bảng khổng lồ](#retention-design-phải-bắt-đầu-trước-khi-bảng-khổng-lồ)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Safe operational patterns](#safe-operational-patterns)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Vòng đời dữ liệu](#1-vòng-đời-dữ-liệu)
+- [2. DELETE so với bỏ partition](#2-delete-so-với-bỏ-partition)
+- [3. Lock khi detach và drop](#3-lock-khi-detach-và-drop)
+- [4. DETACH CONCURRENTLY](#4-detach-concurrently)
+- [5. Foreign key trỏ vào bảng partitioned](#5-foreign-key-trỏ-vào-bảng-partitioned)
+- [6. Archival](#6-archival)
+- [7. Nạp và gắn partition](#7-nạp-và-gắn-partition)
+- [8. Tự động hóa](#8-tự-động-hóa)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
 
-## Mental model
+Ví dụ tiếp tục dùng `events` và `event_payloads` ở [bài 3](03-partition-pruning-query-shape-and-index-strategy.md).
+
+> [!note]
+> `event_payloads` có foreign key vào `events`. Trước khi bỏ một partition tháng của `events` ở mục 2 đến 4, hãy bỏ partition payload cùng tháng (`DROP TABLE event_payloads_2026_02;` và tương tự). Mục 5 giải thích lý do.
+
+## 1. Vòng đời dữ liệu
 
 ```mermaid
 flowchart LR
-    Hot["Hot: tháng hiện tại — đọc/ghi thường xuyên"] --> Warm["Warm: vài tháng gần — đọc thỉnh thoảng, báo cáo"]
-    Warm --> Cold["Cold: cũ hơn retention window — archival hoặc drop"]
-    Cold -->|Compliance cho phép xóa| Drop["DETACH + DROP PARTITION"]
-    Cold -->|Cần giữ lại để audit/compliance| Archive["Archive: export sang cold storage / bảng archive riêng"]
+    H["Hot: tháng hiện tại<br/>ghi và đọc liên tục"] --> W["Warm: vài tháng gần<br/>báo cáo"]
+    W --> C["Cold: quá retention window"]
+    C -->|được phép xóa| D["DETACH rồi DROP"]
+    C -->|phải giữ| A["DETACH rồi chuyển schema<br/>hoặc export ra ngoài"]
 ```
 
-📌 Với bảng partition theo thời gian (`events`, `audit_logs`, `orders`), mỗi partition tương ứng tự nhiên với một "thế hệ dữ liệu" — điều này biến retention từ một thao tác `DELETE` tốn kém thành một thao tác **thay đổi metadata** gần như tức thời.
+Với range theo thời gian, mỗi partition là một "thế hệ" dữ liệu. Retention trở thành "bỏ partition cũ nhất", lặp đều đặn.
 
-## What partitioning really buys you (cho retention)
+Ranh giới partition phải quyết định **cùng lúc** với retention window:
 
-- ✅ **Loại bỏ dữ liệu cũ mà không quét/khóa dòng nào**: `DROP PARTITION` chỉ xóa metadata của bảng con và giải phóng file vật lý — không cần quét từng dòng để tìm dòng thỏa điều kiện.
-- ✅ **Tách rời vòng đời dữ liệu khỏi vòng đời bảng chính**: partition cũ có thể được `DETACH` (tách khỏi bảng cha nhưng vẫn giữ nguyên như một bảng độc lập) để archival/export riêng, không ảnh hưởng bảng đang hoạt động.
-- ✅ **Giảm rủi ro khóa/transaction dài** so với `DELETE` hàng loạt (xem phần so sánh bên dưới).
-- ❌ Partitioning **không tự động** đảm bảo compliance đúng — bạn vẫn phải tự thiết kế lịch chạy retention job, giám sát, và xử lý trường hợp partition boundary không khớp business rule.
+- Retention "24 tháng" → partition theo tháng.
+- Retention "đúng 90 ngày" + partition theo tháng → hoặc chấp nhận giữ tối thiểu 90 ngày (dữ liệu sống 90-120 ngày), hoặc partition theo ngày/tuần. Đừng quay lại `DELETE` phần lẻ bên trong partition.
 
-## Diagram: retention lifecycle
+Nghĩ tới retention **sau khi** bảng đã hàng trăm triệu dòng thì phải dọn một lần rất lớn hoặc migrate, cả hai đều rủi ro.
+
+## 2. DELETE so với bỏ partition
+
+Đo trên bản sao không partition (136 MB, 1,2 triệu dòng), tắt autovacuum cho bảng để quan sát:
+
+```sql
+CREATE TABLE d_plain (LIKE events_plain);
+INSERT INTO d_plain SELECT * FROM events_plain ORDER BY occurred_at;
+ALTER TABLE d_plain ADD PRIMARY KEY (id);
+CREATE INDEX ON d_plain (occurred_at);
+ALTER TABLE d_plain SET (autovacuum_enabled = false);
+VACUUM ANALYZE d_plain;
+CHECKPOINT;
+
+SELECT pg_current_wal_lsn() AS l0 \gset
+DELETE FROM d_plain WHERE occurred_at < '2026-03-01';   -- 2 tháng đầu
+SELECT pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), :'l0'));
+```
+
+Và bỏ một partition tháng (93 046 dòng, 16 MB):
+
+```sql
+ALTER TABLE events DETACH PARTITION events_2026_02;   -- sau khi đã bỏ payload tương ứng
+DROP TABLE events_2026_02;
+```
+
+| Đo được | `DELETE` 196 061 dòng | `DETACH` + `DROP` 93 046 dòng |
+|---|---|---|
+| Thời gian | 393 ms | 86 ms + 11 ms |
+| WAL | 24 MB | 139 kB |
+| Dead tuple | 196 061 | 0 |
+| Kích thước file sau đó | 136 MB, sau `VACUUM` **vẫn 136 MB** | Trả lại 16 MB ngay |
+
+Hai dòng dữ liệu khác số lượng nên đừng chia tỷ lệ thời gian. Điểm chính là **hình dạng** chi phí: `DELETE` tăng theo số dòng, bỏ partition gần như không.
+
+`VACUUM` thường chỉ đánh dấu chỗ trống để tái dùng, chỉ cắt được file khi phần trống nằm ở **cuối**. Muốn trả đĩa phải `VACUUM FULL` (hoặc `REPACK` từ PostgreSQL 19). Xem [bloat](../05-maintenance-and-bloat/02-table-bloat-and-index-bloat.md).
+
+`DELETE` vẫn hợp lý khi số dòng nhỏ, hoặc điều kiện xóa không trùng ranh giới partition (ví dụ xóa dữ liệu của một người dùng theo yêu cầu). Khi đó xóa theo lô nhỏ.
+
+## 3. Lock khi detach và drop
+
+| Thao tác | Lock trên bảng cha |
+|---|---|
+| `CREATE TABLE ... PARTITION OF` | `ACCESS EXCLUSIVE` |
+| `ALTER TABLE ... ATTACH PARTITION` | `SHARE UPDATE EXCLUSIVE` (không chặn đọc/ghi) |
+| `DROP TABLE <partition>` | `ACCESS EXCLUSIVE` |
+| `DETACH PARTITION` | `ACCESS EXCLUSIVE` |
+| `DETACH PARTITION ... CONCURRENTLY` | `SHARE UPDATE EXCLUSIVE` |
+
+Hàng chờ lock là chỗ gây sự cố. Ba session:
+
+```sql
+-- Session A: transaction đọc dài
+BEGIN;
+SELECT count(*) FROM events WHERE occurred_at >= '2026-12-01';
+SELECT pg_sleep(8);
+COMMIT;
+
+-- Session B: bỏ một partition hoàn toàn không liên quan
+ALTER TABLE events DETACH PARTITION events_2026_05;       -- treo
+
+-- Session C: query bình thường, tới sau B
+SET statement_timeout = '2s';
+SELECT count(*) FROM events WHERE occurred_at >= '2026-12-01';
+-- ERROR:  canceling statement due to statement timeout
+```
+
+```text
+ pid  | wait_event_type | state  | blocked_by |                    q
+------+-----------------+--------+------------+-----------------------------------------
+ 5986 | Timeout         | active | {}         | BEGIN; SELECT count(*) FROM events ...
+ 5989 | Lock            | active | {5986}     | ALTER TABLE events DETACH PARTITION ...
+```
 
 ```mermaid
 sequenceDiagram
-    participant Job as Retention job (monthly)
-    participant Parent as events (parent table)
-    participant Old as events_2025_01 (partition cũ)
-    participant Archive as Cold storage / archive table
-    Job->>Parent: Xác định partition vượt quá retention window
-    Parent->>Old: ALTER TABLE events DETACH PARTITION events_2025_01
-    Old->>Archive: COPY dữ liệu ra cold storage (nếu cần giữ)
-    Job->>Old: DROP TABLE events_2025_01 (sau khi archival xong)
+    participant A as Session A đọc dài
+    participant B as Session B DETACH
+    participant C as Session C SELECT
+    A->>A: giữ ACCESS SHARE trên events
+    B->>B: xin ACCESS EXCLUSIVE, phải chờ A
+    C->>C: xin ACCESS SHARE, xếp sau B
+    Note over C: bị chặn dù không xung đột với A
+    A-->>B: COMMIT
+    B-->>C: DETACH xong
 ```
 
-## Diagram: hot/warm/cold flow
-
-```mermaid
-flowchart TD
-    Q1["Query: dashboard thời gian thực"] --> Hot["Chạm partition Hot (tháng hiện tại)"]
-    Q2["Query: báo cáo quý gần đây"] --> Warm["Chạm partition Warm (vài tháng gần)"]
-    Q3["Query: audit/compliance lịch sử"] --> Cold["Chạm Archive table hoặc cold storage, KHÔNG chạm bảng chính"]
-```
-
-## Vì sao drop partition khác mass delete
+✅ Đặt `lock_timeout` ngắn và thử lại:
 
 ```sql
--- ❌ Mass delete: quét toàn bộ dòng thỏa điều kiện, sinh dead tuple hàng loạt, giữ transaction dài,
--- có thể khóa và làm phình WAL, và bloat vẫn còn đó cho tới khi VACUUM dọn xong
-DELETE FROM audit_logs WHERE created_at < now() - interval '2 years';
-
--- ✅ Drop partition: chỉ thay đổi metadata + xóa file vật lý của partition, không sinh dead tuple,
--- không cần VACUUM dọn bloat vì không có bloat để dọn
-ALTER TABLE audit_logs DETACH PARTITION audit_logs_2023_q1;
-DROP TABLE audit_logs_2023_q1;
+SET lock_timeout = '2s';
+ALTER TABLE events DETACH PARTITION events_2026_06;
+-- ERROR:  canceling statement due to lock timeout
 ```
 
-| Khía cạnh | `DELETE ... WHERE` hàng loạt | `DETACH`/`DROP PARTITION` |
-|---|---|---|
-| Chi phí quét | Phải quét (hoặc dùng index) để tìm từng dòng thỏa điều kiện | Không quét dòng nào — chỉ thao tác metadata |
-| Dead tuple / bloat | Sinh dead tuple hàng loạt, cần autovacuum dọn sau đó | Không sinh dead tuple |
-| Thời gian khóa | Có thể giữ lock lâu nếu transaction lớn, rủi ro chặn ghi khác | Cực nhanh (thao tác catalog), ít rủi ro chặn |
-| WAL | Sinh WAL cho từng dòng bị xóa | Sinh WAL tối thiểu (thay đổi catalog) |
-| Khả năng archival trước khi xóa | Khó tách riêng — phải `SELECT` trước rồi `DELETE` | Dễ dàng — `DETACH` giữ nguyên bảng để export trước khi `DROP` |
+Xem thêm [lock](../04-concurrency-and-locking/02-row-table-and-advisory-locks.md).
 
-## Ví dụ thực tế
+## 4. DETACH CONCURRENTLY
 
-**Case 1 — `events`/`audit_logs` retention theo tháng (compliance 24 tháng):**
+Chạy bằng hai transaction nội bộ: đánh dấu partition "đang detach", commit, chờ mọi transaction đang dùng bảng cha kết thúc, rồi hoàn tất. Đọc/ghi trên bảng cha không bị chặn.
 
 ```sql
--- Partition theo tháng, retention job chạy đầu mỗi tháng: detach + drop partition cũ hơn 24 tháng
-ALTER TABLE audit_logs DETACH PARTITION audit_logs_2024_01;
--- Nếu compliance yêu cầu giữ log (không được xóa hẳn), export trước khi drop:
--- COPY audit_logs_2024_01 TO '/archive/audit_logs_2024_01.csv' WITH CSV;
-DROP TABLE audit_logs_2024_01;
+BEGIN;
+ALTER TABLE events DETACH PARTITION events_2026_03 CONCURRENTLY;
+-- ERROR:  ALTER TABLE ... DETACH CONCURRENTLY cannot run inside a transaction block
+ROLLBACK;
+
+-- khi còn default partition
+ALTER TABLE events DETACH PARTITION events_2026_03 CONCURRENTLY;
+-- ERROR:  cannot detach partitions concurrently when a default partition exists
 ```
 
-**Case 2 — archival `orders` lịch sử (giữ cho báo cáo tài chính nhưng tách khỏi bảng giao dịch chính):**
+Chạy thành công, bảng tách ra được gắn thêm `CHECK` đúng bằng cận cũ, tiện để attach lại mà không phải quét:
+
+```text
+Check constraints:
+    "events_2026_03_occurred_at_check" CHECK (occurred_at IS NOT NULL AND occurred_at >= '2026-03-01 00:00:00+00'::timestamp with time zone AND occurred_at < '2026-04-01 00:00:00+00'::timestamp with time zone)
+```
+
+Nếu lệnh bị hủy hoặc mất kết nối giữa chừng, partition ở trạng thái lơ lửng. Ở đây một transaction `REPEATABLE READ` đang mở và ta đặt `statement_timeout = '3s'`:
 
 ```sql
--- Orders partition theo tháng tạo lúc thiết kế ban đầu (xem file 02).
--- Sau 18 tháng, detach partition cũ và archival sang schema riêng thay vì drop hẳn
--- (vì báo cáo tài chính năm vẫn cần truy vấn được, chỉ không cần nằm trong bảng "hot").
-ALTER TABLE orders DETACH PARTITION orders_2024_06;
-ALTER TABLE orders_2024_06 SET SCHEMA archive;
--- Báo cáo tài chính năm nay truy vấn archive.orders_2024_06 riêng, không ảnh hưởng bảng orders chính
+ALTER TABLE events DETACH PARTITION events_2026_06 CONCURRENTLY;
+-- ERROR:  canceling statement due to statement timeout
+
+SELECT inhrelid::regclass, inhdetachpending FROM pg_inherits
+WHERE inhparent = 'events'::regclass AND inhdetachpending;
+--  events_2026_06 | t
+
+ALTER TABLE events DETACH PARTITION events_2026_07 CONCURRENTLY;
+-- ERROR:  partition "events_2026_06" already pending detach in partitioned table "public.events"
+-- HINT:  Use ALTER TABLE ... DETACH PARTITION ... FINALIZE to complete the pending detach operation.
+
+ALTER TABLE events DETACH PARTITION events_2026_06 FINALIZE;
 ```
 
-## Bảng: pattern → good for → benefits → risks
+Mỗi bảng cha chỉ có tối đa một partition đang pending. Job retention nên kiểm tra `inhdetachpending` trước khi chạy.
 
-| Pattern | Good for | Benefits | Risks |
+## 5. Foreign key trỏ vào bảng partitioned
+
+Khi `event_payloads` tham chiếu `events`, PostgreSQL không cho bỏ dữ liệu còn đang được tham chiếu:
+
+```sql
+ALTER TABLE events DETACH PARTITION events_2026_01;
+-- ERROR:  removing partition "events_2026_01" violates foreign key constraint "event_payloads_event_id_occurred_at_fkey1"
+-- DETAIL:  Key (event_id, occurred_at)=(1, 2026-01-01 00:00:26+00) is still referenced from table "event_payloads".
+
+DROP TABLE events_2026_01;
+-- ERROR:  cannot drop table events_2026_01 because other objects depend on it
+-- HINT:  Use DROP ... CASCADE to drop the dependent objects too.
+```
+
+❌ **Đừng nghe theo HINT**: `CASCADE` xóa chính foreign key của `event_payloads`, không xóa dữ liệu mồ côi.
+
+Phải bỏ phía tham chiếu trước. Lưu ý: chỉ detach partition bên con là chưa đủ, vì bảng đã tách **vẫn giữ** foreign key:
+
+```sql
+ALTER TABLE event_payloads DETACH PARTITION event_payloads_2026_01;
+ALTER TABLE events DETACH PARTITION events_2026_01;
+-- ERROR:  removing partition "events_2026_01" violates foreign key constraint "event_payloads_2026_01_event_id_occurred_at_fkey"
+
+DROP TABLE event_payloads_2026_01;          -- hoặc DROP CONSTRAINT nếu cần giữ để archive
+ALTER TABLE events DETACH PARTITION events_2026_01;   -- thành công
+```
+
+Thứ tự đúng luôn là **con trước, cha sau**. Partition các bảng liên quan cùng ranh giới để làm được việc này. Tên constraint do PostgreSQL sinh, trên hệ thống của bạn có thể khác.
+
+## 6. Archival
+
+| Cách | Hợp với | Được | Mất |
 |---|---|---|---|
-| `DROP PARTITION` (xóa hẳn) | Dữ liệu không có yêu cầu giữ lại (ví dụ log debug tạm thời) | Nhanh, không bloat, không cần archival step | Không thể khôi phục — cần chắc chắn compliance/business không cần dữ liệu này |
-| `DETACH` + archival sang schema/table riêng | Dữ liệu cần giữ để tra cứu/compliance nhưng không cần nằm trong hot path | Tách khỏi bảng chính, vẫn truy vấn được khi cần, giảm kích thước bảng chính | Cần quản lý thêm không gian lưu trữ archive, thêm một nơi để maintain |
-| `DETACH` + export ra cold storage ngoài Postgres (S3, file) | Dữ liệu retention dài hạn, ít khi cần tra cứu lại | Giảm tải hoàn toàn cho Postgres, chi phí lưu trữ rẻ hơn | Truy vấn lại phức tạp hơn (cần restore/import), không còn SQL trực tiếp |
-| Mass `DELETE` theo điều kiện (không partition) | Chỉ hợp lý khi số dòng xóa nhỏ, không định kỳ lớn | Đơn giản, không cần thiết kế partition trước | Không scale cho retention định kỳ trên bảng lớn — chính là vấn đề partitioning giải quyết |
+| Drop hẳn | Log debug, dữ liệu không cần giữ | Đơn giản nhất | Không khôi phục được ngoài backup |
+| Detach, chuyển schema `archive` | Thỉnh thoảng còn tra cứu (báo cáo tài chính) | Vẫn SQL được, bảng chính gọn | Vẫn tốn đĩa và backup |
+| Detach, chuyển tablespace rẻ | Giữ lâu, ít đọc | Rẻ hơn | `SET TABLESPACE` chép lại toàn bộ file và khóa bảng đó |
+| Detach, export ra object storage | Giữ nhiều năm | Rẻ nhất, database nhỏ | Muốn truy vấn phải nạp lại |
 
-## Retention design phải bắt đầu trước khi bảng khổng lồ
+```sql
+CREATE SCHEMA archive;
+ALTER TABLE events_2026_01 SET SCHEMA archive;
 
-📌 Nếu retention policy chỉ được nghĩ tới **sau khi** bảng đã hàng trăm triệu dòng, bạn buộc phải chạy một lần dọn dẹp khổng lồ (mass delete hoặc migrate sang partition) — cả hai đều rủi ro cao và tốn tài nguyên. Ranh giới partition (theo tháng/quý) nên được quyết định **cùng lúc** với quyết định retention window (ví dụ "giữ 24 tháng") ngay từ khi thiết kế bảng, để mỗi lần retention chạy chỉ là "drop 1 partition cũ nhất", lặp lại đều đặn, không bao giờ tích lũy thành vấn đề lớn.
+COPY archive.events_2026_01 TO '/tmp/events_2026_01.csv' (FORMAT csv, HEADER);
+-- COPY 103015
+DROP TABLE archive.events_2026_01;
+```
 
-## Failure modes
+`COPY ... TO 'file'` ghi trên **máy chủ** database và cần quyền cao (superuser hoặc `pg_write_server_files`). Từ máy client dùng `\copy`. Từ PostgreSQL 19, `COPY bang_cha TO` chạy trực tiếp được trên bảng partitioned.
 
-- 🔴 **Xóa hàng trăm triệu dòng bằng `DELETE`** thay vì thiết kế lifecycle-friendly ngay từ đầu — transaction dài, bloat khổng lồ, có thể timeout hoặc bị kill giữa chừng.
-- 🔴 **Partition quá nhỏ (theo ngày cho bảng ít dữ liệu)** khiến số lượng partition cần quản lý retention tăng vọt, mỗi lần chạy job phải xử lý hàng chục/hàng trăm partition thay vì vài partition theo tháng.
-- 🔴 **Retention policy không align với partition boundary** (ví dụ retention "giữ 90 ngày" nhưng partition theo tháng dương lịch) — job retention phải tính toán phức tạp thay vì đơn giản "drop partition cũ hơn N".
-- 🔴 **Drop partition mà quên kiểm tra ràng buộc FK từ bảng khác** — nếu có bảng con tham chiếu tới dữ liệu trong partition sắp xóa, thao tác sẽ thất bại hoặc để lại dữ liệu mồ côi tùy cấu hình.
+Trước khi `DROP`: đối chiếu số dòng và checksum của file export, rồi thử nạp lại. `DROP TABLE` đã commit thì không undo được. Tách bước detach → export → kiểm tra → drop để còn dừng được giữa chừng.
 
-## Debugging hints
+## 7. Nạp và gắn partition
 
-- Trước khi `DROP TABLE` một partition đã `DETACH`, luôn xác nhận đã archival xong (nếu cần) — thao tác `DROP TABLE` không thể hoàn tác.
-- Kiểm tra retention job có đang chạy đúng lịch không bằng cách theo dõi số lượng partition qua thời gian (`\d+ events` liệt kê partition con trong `psql`) — số partition tăng liên tục mà không giảm là dấu hiệu retention job đã dừng hoạt động.
-- Khi archival, đo thời gian `COPY`/export trước khi commit vào quy trình tự động, đặc biệt với partition lớn.
+Chiều ngược lại cũng rất hữu ích: nạp dữ liệu vào một bảng rời, rồi gắn vào.
 
-## Safe operational patterns
+```sql
+CREATE TABLE stage (LIKE events INCLUDING DEFAULTS INCLUDING CONSTRAINTS);
+-- COPY dữ liệu vào stage, tạo PK và các index giống bảng cha
+ALTER TABLE stage ADD CONSTRAINT stage_bound
+    CHECK (occurred_at >= '2027-03-01' AND occurred_at < '2027-04-01');
+ALTER TABLE events ATTACH PARTITION stage FOR VALUES FROM ('2027-03-01') TO ('2027-04-01');
+ALTER TABLE stage DROP CONSTRAINT stage_bound;   -- đã thừa
+```
 
-- ✅ Thiết kế ranh giới partition khớp với retention window ngay từ đầu (ví dụ retention 24 tháng → partition theo tháng, không theo tuần).
-- ✅ Luôn `DETACH` trước, archival/export, rồi mới `DROP` — tách bước để có thể dừng lại giữa chừng nếu phát hiện vấn đề.
-- ✅ Tự động hóa retention job (cron/scheduled job) thay vì chạy tay — retention định kỳ dễ bị quên nếu là thao tác thủ công.
-- ✅ Giám sát số lượng và kích thước partition định kỳ để phát hiện sớm khi retention job ngừng hoạt động.
+`ATTACH` phải chứng minh mọi dòng nằm trong cận. Có `CHECK` hợp lệ phù hợp thì bỏ qua được việc quét. Với 1 triệu dòng đã có sẵn index, đo được:
 
-## Interview lens
+| `ATTACH PARTITION` | Thời gian |
+|---|---|
+| Không có `CHECK` | 255 ms |
+| Có `CHECK` khớp cận | 10 ms |
 
-**Interviewer thường hỏi**: "Vì sao không chỉ chạy `DELETE FROM audit_logs WHERE created_at < ...` định kỳ bằng cron?"
+Nếu chạy tiếp mục 8 trên cùng database, hãy detach và drop `stage` trước.
 
-- ❌ Câu trả lời yếu: "Vì DELETE chậm."
-- ✅ Câu trả lời mạnh: `DELETE` hàng loạt phải quét/định vị từng dòng thỏa điều kiện, sinh dead tuple cần autovacuum dọn sau đó, có thể giữ transaction dài gây áp lực lock, và không giảm kích thước file vật lý ngay lập tức (cần `VACUUM`/`VACUUM FULL` để trả lại không gian). `DROP`/`DETACH PARTITION` là thao tác catalog gần như tức thời, không sinh bloat, và cho phép archival có kiểm soát trước khi xóa hẳn — đây là lý do retention nên được thiết kế thành ranh giới partition ngay từ đầu, không phải thêm sau.
+Thời gian quét tăng theo kích thước, và trong lúc đó bảng đang attach bị `ACCESS EXCLUSIVE`. Nếu bảng cha có default partition, default cũng bị khóa và quét, trừ khi nó có `CHECK` loại trừ khoảng mới.
 
-## Mini scenarios
+## 8. Tự động hóa
 
-1. **`audit_logs` cần giữ đúng 24 tháng theo quy định compliance** — partition theo tháng, retention job đầu tháng detach + archival (export CSV) + drop partition tháng thứ 25.
-2. **`orders` lịch sử vẫn cần truy vấn cho báo cáo tài chính năm nhưng không cần nằm trong hot path giao dịch** — detach và chuyển sang schema `archive` thay vì drop hẳn, giữ khả năng truy vấn SQL trực tiếp khi cần.
-3. **Team phát hiện bảng `events` có 500 partition (theo ngày) sau 1.5 năm vận hành, retention job chạy rất chậm** — vấn đề không phải retention logic sai, mà là partition granularity quá mịn (theo ngày) không khớp với nhu cầu retention thực tế (theo tháng) — cần cân nhắc gộp lại partition theo tháng.
+Hai việc định kỳ: **tạo trước** partition tương lai, và **bỏ** partition quá hạn.
 
-## Key takeaways
+```sql
+CREATE OR REPLACE PROCEDURE ensure_monthly_partitions(
+    p_parent regclass, p_months_ahead int, p_now timestamptz DEFAULT now())
+LANGUAGE plpgsql AS $$
+DECLARE m timestamptz; child text; base text;
+BEGIN
+  SELECT relname INTO base FROM pg_class WHERE oid = p_parent;
+  FOR i IN 0..p_months_ahead LOOP
+    m := date_trunc('month', p_now, 'UTC') + make_interval(months => i);
+    child := base || '_' || to_char(m AT TIME ZONE 'UTC', 'YYYY_MM');
+    IF to_regclass(child) IS NULL THEN
+      EXECUTE format('CREATE TABLE %I PARTITION OF %s FOR VALUES FROM (%L) TO (%L)',
+                     child, p_parent, m, m + interval '1 month');
+      RAISE NOTICE 'created %', child;
+    END IF;
+  END LOOP;
+END $$;
 
-- 📦 `DETACH`/`DROP PARTITION` là thao tác catalog gần như tức thời — khác hẳn về bản chất so với `DELETE` hàng loạt phải quét và sinh dead tuple.
-- 📦 Retention design (ranh giới partition khớp retention window) nên quyết định cùng lúc với thiết kế partition, không phải vá sau khi bảng đã khổng lồ.
-- 📦 `DETACH` trước khi `DROP` cho phép archival có kiểm soát — không nên xóa hẳn ngay nếu compliance cần giữ dữ liệu.
-- 📦 Partition quá mịn (quá nhiều partition nhỏ) làm retention job phức tạp hơn thay vì đơn giản hơn.
+SET timezone = 'UTC';
+CALL ensure_monthly_partitions('events', 3);
+-- NOTICE:  created events_2027_02
+-- NOTICE:  created events_2027_03
+CALL ensure_monthly_partitions('events', 3);   -- chạy lại: không làm gì
+```
 
-## Xem tiếp / Liên kết liên quan
+(Chạy ngày 2026-12-22, `events_2027_01` đã có.) `date_trunc` ba tham số và `make_interval` cộng tháng theo `timezone` của session, nên giữ `UTC` khi gọi.
 
-- ➡️ [`05-partitioning-anti-patterns-and-operational-costs.md`](05-partitioning-anti-patterns-and-operational-costs.md) — tổng hợp anti-pattern, bao gồm retention boundary sai lệch.
-- 🔗 [`05-maintenance-and-bloat/02-table-bloat-and-index-bloat.md`](../05-maintenance-and-bloat/02-table-bloat-and-index-bloat.md) — vì sao mass delete sinh bloat mà drop partition thì không.
-- ⬅️ [`03-partition-pruning-query-shape-and-index-strategy.md`](03-partition-pruning-query-shape-and-index-strategy.md)
-- ⬅️ [README phase này](README.md)
+Tìm partition quá hạn từ chính cận của nó, không đoán từ tên:
+
+```sql
+SELECT c.relname
+FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+WHERE i.inhparent = 'events'::regclass
+  AND (regexp_match(pg_get_expr(c.relpartbound, c.oid), 'TO \(''([^'']+)'''))[1]::timestamptz
+      <= timestamptz '2026-12-22' - interval '6 months'
+ORDER BY 1;
+--  events_2026_03, events_2026_04, events_2026_05
+```
+
+Lịch chạy: cron ngoài, scheduler của ứng dụng, hoặc extension `pg_cron`. Extension [pg_partman](https://github.com/pgpartman/pg_partman) (5.x) làm sẵn cả hai việc: `create_parent()` khai báo, `run_maintenance()` tạo trước và áp retention (cấu hình trong `part_config`, mặc định giữ lại bảng đã detach vì `retention_keep_table = true`), có background worker riêng.
+
+Giám sát tối thiểu:
+
+- Số partition tương lai còn lại (cảnh báo khi dưới ngưỡng).
+- Số partition tổng: tăng mãi không giảm nghĩa là retention job đã chết.
+- Số dòng trong default partition.
+- Partition đang `inhdetachpending`.
+
+## 9. Lỗi thường gặp
+
+❌ Cron chạy `DELETE` hàng trăm triệu dòng mỗi tháng. → ✅ Range theo thời gian, bỏ cả partition.
+
+❌ "Drop partition tức thời nên chạy lúc nào cũng được." → ✅ `lock_timeout`, retry, hoặc `CONCURRENTLY`.
+
+❌ `DROP TABLE ... CASCADE` cho qua lỗi foreign key. → ✅ Bỏ dữ liệu tham chiếu trước.
+
+❌ Partition theo ngày cho bảng ít dữ liệu, sau 1,5 năm có hơn 500 partition. → ✅ Chọn độ mịn theo retention và lượng dữ liệu.
+
+❌ Tạo partition bằng tay mỗi tháng. → ✅ Tự động và có cảnh báo.
+
+❌ Drop rồi mới nghĩ tới yêu cầu lưu trữ. → ✅ Chốt chính sách compliance trước. Nhớ rằng dữ liệu đã drop vẫn còn trong backup và WAL archive theo chính sách của chúng.
+
+## 10. Câu hỏi phỏng vấn
+
+> [!question]- Vì sao không chạy DELETE định kỳ bằng cron?
+> `DELETE` phải tìm và đánh dấu từng dòng, sinh WAL theo số dòng, để lại dead tuple và bloat index, làm autovacuum và replica thêm việc, và thường không trả lại đĩa. Bỏ partition chỉ sửa catalog và xóa file.
+
+> [!question]- Detach partition chỉ mất vài ms nhưng API timeout hàng loạt. Vì sao?
+> Lệnh chờ `ACCESS EXCLUSIVE` phía sau một transaction dài, và mọi query đến sau xếp hàng sau nó. Dùng `lock_timeout` kèm retry, `DETACH ... CONCURRENTLY`, và xử lý transaction dài.
+
+> [!question]- DETACH CONCURRENTLY có hạn chế gì?
+> Không chạy trong transaction block, không dùng được khi có default partition, vẫn phải chờ các transaction cũ kết thúc, và nếu bị ngắt thì phải `FINALIZE`.
+
+> [!question]- Vì sao DETACH trước rồi mới DROP, không DROP thẳng?
+> Tách được hai rủi ro: detach đảo ngược được bằng attach lại, còn drop thì không. Ở giữa có thể export, kiểm tra, hoặc chờ vài ngày xem có ai còn cần.
+
+## Tham khảo
+
+- [ALTER TABLE: ATTACH và DETACH PARTITION](https://www.postgresql.org/docs/current/sql-altertable.html)
+- [Partition Maintenance](https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE)
+- [Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+- [pg_partman](https://github.com/pgpartman/pg_partman)
+
+---
+
+- Trước: [Pruning, query shape và index](03-partition-pruning-query-shape-and-index-strategy.md)
+- Tiếp: [Anti-pattern và chi phí vận hành](05-partitioning-anti-patterns-and-operational-costs.md)

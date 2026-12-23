@@ -1,208 +1,198 @@
-# 03 — Partial, Expression & Specialized Indexes (Practical Variants)
+---
+title: "Partial index, expression index và operator class"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Partial index, expression index và operator class
 
-Hiểu partial index và expression index không phải "tính năng nâng cao hiếm dùng", mà là công cụ thực dụng để **thu hẹp index xuống đúng working set thật** và **giúp planner match được các biểu thức mà bạn thực sự query**. File này chỉ cover các biến thể "practical" — nhóm index type chuyên biệt (GIN/GiST/BRIN/Hash) sang file tiếp theo.
+> [!summary] Tóm tắt 30 giây
+> - **Partial index** chỉ chứa row thoả `WHERE`. Nhỏ, rẻ, nhưng query phải **suy ra được** predicate đó.
+> - Với tham số hoá và generic plan, partial index có thể không được dùng.
+> - **Expression index** phải khớp đúng biểu thức trong query.
+> - `LIKE 'abc%'` cần `text_pattern_ops` nếu collation không phải `C`. `LIKE '%abc%'` cần trigram.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Practical understanding](#practical-understanding)
-- [Mental model](#mental-model)
-- [Key index mechanics: Partial index](#key-index-mechanics-partial-index)
-- [Key index mechanics: Expression index](#key-index-mechanics-expression-index)
-- [Planner interaction](#planner-interaction)
-- [Query patterns / examples](#query-patterns--examples)
-- [Bảng: pattern → index shape → danger](#bảng-pattern--index-shape--danger)
-- [Trade-offs](#trade-offs)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Partial index](#1-partial-index)
+- [2. Partial unique index](#2-partial-unique-index)
+- [3. Expression index](#3-expression-index)
+- [4. Operator class và LIKE](#4-operator-class-và-like)
+- [5. Kiểu dữ liệu và hàm làm mất index](#5-kiểu-dữ-liệu-và-hàm-làm-mất-index)
+- [6. Lỗi thường gặp](#6-lỗi-thường-gặp)
+- [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
 
-## Practical understanding
+## 1. Partial index
 
-Hai vấn đề rất khác nhau mà nhiều người gộp chung:
+Đơn `pending` chỉ 2% nhưng được query liên tục.
 
-| Vấn đề | Giải pháp |
+```sql
+CREATE INDEX idx_orders_pending ON orders(created_at) WHERE status = 'pending';
+```
+
+| Index | Kích thước |
 |---|---|
-| "Index đầy đủ tốn quá nhiều dung lượng/chi phí ghi vì đa số dòng không liên quan tới query thực tế" (ví dụ 95% `orders` đã `shipped`, chỉ 5% `pending` cần tra cứu thường xuyên) | **Partial index** — chỉ index tập con dòng khớp điều kiện |
-| "Query luôn transform cột trước khi so sánh (`LOWER(email)`, `date_trunc(...)`), nên index trên cột gốc không match" | **Expression index** — index trên kết quả biểu thức, không phải cột gốc |
+| `idx_orders_pending` (partial) | **104 kB** |
+| `idx_orders_status` | 1368 kB |
+| `idx_orders_created_id` | 6176 kB |
 
-## Mental model
-
-```mermaid
-flowchart LR
-    A["Full table: orders (1,000,000 dòng)"] --> B{"Partial index WHERE status='pending'"}
-    B --> C["Index chỉ chứa ~20,000 dòng pending"]
-    C --> D["Query WHERE status='pending' AND ... -> Index nhỏ, cực nhanh, cực rẻ"]
+```text
+SELECT id FROM orders WHERE status='pending' ORDER BY created_at LIMIT 10;
+ Limit
+   ->  Index Scan using idx_orders_pending on orders  (actual rows=10)
+         Buffers: shared hit=6 read=2
 ```
 
-```mermaid
-flowchart LR
-    E["Cột users.email lưu nguyên dạng"] --> F["Query: WHERE LOWER(email) = 'a@b.com'"]
-    F --> G{"Index trên email (không transform)?"}
-    G -->|"Không match"| H["Seq Scan dù có index"]
-    F --> I["Index trên LOWER(email)"]
-    I -->|"Match chính xác biểu thức"| J["Index Scan nhanh"]
+Không có `Filter` hay `Index Cond` cho `status`: mọi entry đều thoả sẵn. Row chuyển từ `pending` sang `paid` thì rời khỏi index.
+
+Planner chỉ dùng khi **chứng minh được** `WHERE` của query kéo theo predicate của index:
+
+```text
+status='paid':
+ Limit
+   ->  Index Scan Backward using idx_orders_created_id on orders
+         Filter: (status = 'paid'::text)
+
+PREPARE q(text) AS SELECT id FROM orders WHERE status=$1 ORDER BY created_at LIMIT 10;
+SET plan_cache_mode = force_generic_plan;
+EXPLAIN EXECUTE q('pending');
+ Limit
+   ->  Index Scan Backward using idx_orders_created_id on orders
+         Filter: (status = $1)            <- generic plan không biết $1 = 'pending'
 ```
 
-## Key index mechanics: Partial index
+Cách xử lý: viết hằng `status = 'pending'` trực tiếp trong câu SQL của query đó, tham số hoá phần còn lại.
 
-Partial index chỉ chứa các dòng **thỏa mãn một điều kiện `WHERE` cố định tại thời điểm tạo index** — điều kiện này được lưu cùng định nghĩa index và **phải khớp (hoặc được planner chứng minh là bao hàm) điều kiện trong query thực tế** thì mới được dùng.
+`WHERE deleted_at IS NULL` là ví dụ rất phổ biến cho bảng soft delete.
+
+## 2. Partial unique index
+
+Ràng buộc "mỗi đơn tối đa một payment thành công", nhiều lần thất bại thì được:
 
 ```sql
--- Chỉ index các đơn hàng chưa hoàn tất — đây mới là tập dữ liệu được tra cứu thường xuyên
-CREATE INDEX idx_orders_pending ON orders(user_id, created_at)
-WHERE status IN ('pending', 'paid');
+CREATE UNIQUE INDEX uq_payments_one_success ON payments(order_id)
+WHERE status = 'succeeded';
 
--- Chỉ index các job còn cần xử lý — loại bỏ hàng triệu job đã succeeded/failed cũ
-CREATE INDEX idx_processing_jobs_active ON processing_jobs(status, scheduled_at)
-WHERE status IN ('queued', 'running');
-
--- Chỉ index các account chưa bị soft-delete
-CREATE INDEX idx_accounts_active ON accounts(tenant_id, email)
-WHERE deleted_at IS NULL;
+INSERT INTO payments (order_id, amount_cents, provider, status)
+VALUES (1, 1, 'stripe', 'succeeded');
 ```
 
-## Key index mechanics: Expression index
+```text
+ERROR:  duplicate key value violates unique constraint "uq_payments_one_success"
+DETAIL:  Key (order_id)=(1) already exists.
+```
 
-Expression index lưu **kết quả của một biểu thức**, không phải giá trị cột gốc.
+Ràng buộc này không thể viết bằng `UNIQUE` constraint thường. Nó chống race condition tốt hơn mọi kiểm tra trong code.
+
+Với `NULL`: mặc định nhiều `NULL` không coi là trùng. Bản 15+ có `UNIQUE NULLS NOT DISTINCT`.
+
+## 3. Expression index
 
 ```sql
--- Đăng nhập luôn so sánh email không phân biệt hoa/thường
-CREATE INDEX idx_users_email_lower ON users(LOWER(email));
-
--- Query báo cáo theo ngày (không theo timestamp chính xác)
-CREATE INDEX idx_events_occurred_day ON events(date_trunc('day', occurred_at));
-
--- Query lọc theo 1 key cụ thể trong JSONB (nếu key này được query thường xuyên bằng equality)
-CREATE INDEX idx_activity_logs_category ON activity_logs((metadata->>'category'));
+EXPLAIN SELECT * FROM users WHERE lower(email) = 'user42@example.com';
 ```
 
-## Planner interaction
-
-Với **partial index**, planner phải chứng minh được: điều kiện `WHERE` của **query** kéo theo (implies) điều kiện `WHERE` của **index**. Nếu query dùng điều kiện không tương thích hoặc rộng hơn, planner **không thể** dùng partial index đó — kể cả khi về mặt logic dữ liệu, kết quả vẫn đúng nếu dùng.
+```text
+ Seq Scan on users  (cost=0.00..264.00 rows=50 width=60)
+   Filter: (lower(email) = 'user42@example.com'::text)
+```
 
 ```sql
--- Index: WHERE status IN ('pending', 'paid')
--- Query khớp — planner CÓ THỂ dùng partial index:
-SELECT * FROM orders WHERE user_id = 42 AND status = 'pending';
-
--- Query KHÔNG khớp — planner KHÔNG dùng được partial index (điều kiện query không kéo theo điều kiện index):
-SELECT * FROM orders WHERE user_id = 42 AND status = 'shipped';
-
--- Query KHÔNG khớp dù trực giác "có vẻ liên quan" — thiếu điều kiện status hoàn toàn:
-SELECT * FROM orders WHERE user_id = 42;
+CREATE INDEX idx_users_lower_email ON users (lower(email));
+ANALYZE users;
 ```
 
-Với **expression index**, planner chỉ match được khi **query viết đúng y hệt biểu thức đã index** (hoặc biểu thức tương đương về mặt cú pháp mà planner nhận diện được):
+```text
+ Index Scan using idx_users_lower_email on users  (cost=0.29..8.30 rows=1 width=60)
+   Index Cond: (lower(email) = 'user42@example.com'::text)
+```
+
+`ANALYZE` sau khi tạo cũng cho planner statistics của biểu thức: `rows=50` (đoán mặc định) thành `rows=1`.
+
+- Hàm phải `IMMUTABLE`. `date(timestamptz)` không immutable vì phụ thuộc `TimeZone`, phải viết `((created_at AT TIME ZONE 'UTC')::date)`.
+- Ràng buộc unique không phân biệt hoa thường: `CREATE UNIQUE INDEX ON users (lower(email))`.
+- JSONB: `CREATE INDEX ON event_payloads ((payload->>'user_id'))`. Số thì ép kiểu trong cả index lẫn query: `(((payload->>'amount')::bigint))`.
+
+Bản 18 thêm generated column dạng virtual (mặc định). Index theo tài liệu áp cho generated column `STORED`. Muốn index trên giá trị tính toán thì dùng expression index.
+
+## 4. Operator class và LIKE
+
+Database dùng collation `en_US.utf8`:
+
+```text
+EXPLAIN SELECT * FROM users WHERE email LIKE 'user42%';
+ Seq Scan on users
+   Filter: (email ~~ 'user42%'::text)         <- dù đã có UNIQUE index trên email
+```
 
 ```sql
--- Index: LOWER(email) — query PHẢI viết LOWER(email), không phải email thường
-SELECT * FROM users WHERE LOWER(email) = 'a@b.com'; -- ✅ dùng được index
-SELECT * FROM users WHERE email = 'a@b.com';          -- ❌ không dùng được index này
-SELECT * FROM users WHERE email ILIKE 'a@b.com';      -- ❌ ILIKE không tự động dùng expression index LOWER()
+CREATE INDEX idx_users_email_pat ON users (email text_pattern_ops);
 ```
 
-## Query patterns / examples
+```text
+ Bitmap Heap Scan on users
+   Filter: (email ~~ 'user42%'::text)
+   ->  Bitmap Index Scan on idx_users_email_pat
+         Index Cond: ((email ~>=~ 'user42'::text) AND (email ~<~ 'user43'::text))
+```
 
-### Ví dụ 1 — Partial index cho "pending queue" (processing_jobs)
+`text_pattern_ops` so sánh theo byte nên đổi `LIKE 'prefix%'` thành range. Nó không phục vụ `<`, `>` theo collation thường, có thể vẫn cần cả hai index.
+
+Tìm ở giữa chuỗi cần **trigram**:
 
 ```sql
-CREATE INDEX idx_processing_jobs_active ON processing_jobs(status, scheduled_at)
-WHERE status IN ('queued', 'running');
-
-EXPLAIN ANALYZE
-SELECT id, job_type, attempts
-FROM processing_jobs
-WHERE status = 'queued' AND scheduled_at <= now()
-ORDER BY scheduled_at ASC
-LIMIT 50;
+CREATE EXTENSION pg_trgm;
+CREATE INDEX idx_users_email_trgm ON users USING gin (email gin_trgm_ops);
+EXPLAIN SELECT * FROM users WHERE email LIKE '%4242@ex%';
 ```
 
-Nếu bảng có 50 triệu job (đa số đã `succeeded`), partial index chỉ chứa vài nghìn dòng `queued`/`running` — nhỏ gọn, luôn nằm trong cache, và mỗi lần polling worker chỉ cần đọc một phần index cực nhỏ thay vì một index đầy đủ khổng lồ chứa toàn bộ lịch sử job.
-
-### Ví dụ 2 — Partial index cho soft-delete pattern
-
-```sql
-CREATE INDEX idx_accounts_active_email ON accounts(tenant_id, email)
-WHERE deleted_at IS NULL;
-
-EXPLAIN ANALYZE
-SELECT id, role FROM accounts
-WHERE tenant_id = 7 AND email = 'owner@acme.test' AND deleted_at IS NULL;
+```text
+ Bitmap Heap Scan on users
+   Recheck Cond: (email ~~ '%4242@ex%'::text)
+   ->  Bitmap Index Scan on idx_users_email_trgm
 ```
 
-Đây là pattern phổ biến: ứng dụng gần như luôn query "account còn active", hiếm khi cần tra account đã xóa mềm — partial index loại bỏ hoàn toàn các dòng `deleted_at IS NOT NULL` khỏi index, giữ kích thước nhỏ dù bảng tích lũy nhiều account đã rời đi qua nhiều năm.
+Trigram cũng phục vụ `ILIKE`, regex và tìm gần đúng (`%`). Mẫu dưới 3 ký tự gần như không lọc được gì.
 
-### Ví dụ 3 — Expression index cho JSONB key cụ thể
+## 5. Kiểu dữ liệu và hàm làm mất index
 
-```sql
-CREATE INDEX idx_activity_logs_category ON activity_logs((metadata->>'category'));
-
-EXPLAIN ANALYZE
-SELECT id, action, created_at
-FROM activity_logs
-WHERE tenant_id = 7 AND (metadata->>'category') = 'billing';
+```text
+WHERE id::text = '10'          -> Seq Scan, Filter: ((id)::text = '10')
+WHERE id = 10::numeric         -> Seq Scan, Filter: ((id)::numeric = '10')
+WHERE date(created_at AT TIME ZONE 'UTC') = '2025-03-01'   -> Seq Scan
+WHERE created_at >= '2025-03-01' AND created_at < '2025-03-02'
+                               -> Index Scan using idx_orders_created_id
 ```
 
-Nếu `metadata->>'category'` là một key được query bằng equality thường xuyên (không phải toàn bộ cấu trúc JSONB), expression index này rẻ hơn nhiều so với GIN index trên toàn bộ `metadata` — vì bạn chỉ cần tra một giá trị scalar cụ thể, không cần containment search tổng quát.
+`bigint = numeric` ép **cột** sang `numeric` nên mất index. Lỗi này hay xảy ra khi driver gửi tham số sai kiểu (decimal, string). Ngược lại `bigint = int` dùng index bình thường.
 
-⚠️ Lưu ý: nên kết hợp với `tenant_id` (`(tenant_id, (metadata->>'category'))`) nếu mọi query production đều có `tenant_id` — độc lập một mình `(metadata->>'category')` sẽ vi phạm nguyên tắc leading-column đã học ở file trước cho hệ multi-tenant.
+Viết điều kiện theo dạng **cột trần so với giá trị** (sargable).
 
-## Bảng: pattern → index shape → danger
+## 6. Lỗi thường gặp
 
-| Pattern | Index shape | Danger nếu làm sai |
-|---|---|---|
-| Chỉ cần tra cứu nhanh tập "đang active/pending" trong bảng lớn | Partial index `WHERE status IN (...)` | Predicate index không khớp predicate query thực tế → index bị bỏ qua hoàn toàn, tốn ghi vô ích |
-| Soft-delete, luôn lọc `deleted_at IS NULL` | Partial index `WHERE deleted_at IS NULL` | Quên rằng vài query nội bộ (báo cáo, audit) cần cả dòng đã xóa — query đó sẽ không dùng được index này (đúng ý, nhưng cần index khác cho case đó) |
-| Đăng nhập/tra cứu không phân biệt hoa thường | Expression index `LOWER(col)` | App code không nhất quán dùng `LOWER()` ở mọi nơi truy vấn — nửa query dùng được index, nửa không, gây hiệu năng thất thường khó chẩn đoán |
-| Query 1 key cụ thể trong JSONB | Expression index `(jsonb_col->>'key')` | Tạo cho key ít được query, trong khi key thực sự nóng (hot path) lại không có index tương ứng |
-| Báo cáo theo ngày/tháng từ timestamp | Expression index `date_trunc('day', col)` | Report thực tế lại nhóm theo giờ hoặc theo tuần — biểu thức index không khớp granularity thật cần dùng |
+❌ Partial index `WHERE status IN ('a','b')` rồi query `status = 'c' OR ...`.
+✅ Predicate của query phải nằm trong predicate index.
 
-## Trade-offs
+❌ Index `lower(email)` nhưng query `WHERE email ILIKE 'x@y.com'`.
+✅ Hai biểu thức khác nhau. Query đúng `lower(email) = lower($1)`.
 
-- ✅ Partial index giảm mạnh kích thước index khi working set thật sự nhỏ hơn nhiều so với toàn bảng — giảm chi phí ghi (chỉ update index khi dòng khớp điều kiện) và tăng khả năng toàn bộ index nằm gọn trong cache.
-- ⚠️ Partial index **cứng nhắc theo điều kiện đã khai báo** — thay đổi logic nghiệp vụ (thêm status mới, đổi ngưỡng) đòi hỏi phải `DROP`/`CREATE` lại index, không tự động thích nghi.
-- ⚠️ Expression index chỉ match khi query viết đúng biểu thức — dễ "âm thầm không được dùng" nếu một phần codebase viết biểu thức hơi khác (ví dụ `lower(trim(email))` thay vì `lower(email)`).
+❌ Predicate dùng `now()`: `WHERE created_at > now() - interval '7 days'`.
+✅ Không được (không immutable). Dùng mốc cố định và tạo lại định kỳ, hoặc partition.
 
-## Failure modes
+## 7. Câu hỏi phỏng vấn
 
-- 🔴 **Partial index predicate không khớp query thực tế**: tạo `WHERE status = 'pending'` nhưng ứng dụng thực tế luôn query `status IN ('pending', 'processing')` — planner không chứng minh được bao hàm, index bị bỏ qua hoàn toàn dù "trông có vẻ liên quan".
-- 🔴 **Expression index nhưng một phần code không dùng expression tương ứng**: nửa API dùng `LOWER(email) = ...`, nửa khác dùng `email ILIKE ...` — hiệu năng thất thường theo từng endpoint, khó debug vì "cùng bảng, cùng cột" mà có nơi nhanh nơi chậm.
-- 🔴 **Quá nhiều "clever index" không ai nhớ maintain**: nhiều partial/expression index chồng chéo được tạo bởi các đợt "tối ưu nhanh" khác nhau, không ai còn nhớ index nào phục vụ query nào — dọn dẹp trở nên rủi ro vì sợ xóa nhầm.
+> [!question]- Khi nào dùng partial index?
+> Query luôn kèm một điều kiện cố định lọc ra tập nhỏ: job `queued`, row chưa xoá, đơn `pending`. Lợi: nhỏ, ít chi phí ghi, ràng buộc unique có điều kiện.
 
-## Debugging hints
+> [!question]- Có index trên email mà `LIKE 'a%'` vẫn Seq Scan, vì sao?
+> Collation không phải `C`. Cần `text_pattern_ops` (hoặc khai báo collation `C`).
 
-- Kiểm tra predicate của partial index đã tồn tại: `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'orders';` — đọc kỹ phần `WHERE` trong `indexdef`.
-- Xác nhận expression index có được dùng: `EXPLAIN ANALYZE` phải hiện đúng `Index Cond:` chứa cùng biểu thức — nếu chỉ thấy `Filter:` áp dụng biểu thức đó, nghĩa là planner **không** dùng expression index (đang Seq Scan rồi lọc sau).
-- Trước khi tạo expression index mới, thống nhất với team **một cách viết chuẩn duy nhất** cho biểu thức đó trong toàn bộ codebase — tránh tình trạng "nửa dùng được nửa không".
+## Tham khảo
 
-## Interview lens
+- [Partial Indexes](https://www.postgresql.org/docs/current/indexes-partial.html)
+- [Indexes on Expressions](https://www.postgresql.org/docs/current/indexes-expressional.html)
+- [Operator Classes](https://www.postgresql.org/docs/current/indexes-opclass.html)
+- [pg_trgm](https://www.postgresql.org/docs/current/pgtrgm.html)
 
-**Interviewer thường hỏi**: "Bạn sẽ index thế nào cho bảng 100 triệu dòng mà 95% đã ở trạng thái hoàn tất, chỉ 5% còn active cần tra cứu liên tục?"
+---
 
-- ❌ Câu trả lời yếu: "Tạo index B-tree bình thường trên cột `status`."
-- ✅ Câu trả lời mạnh: đề xuất partial index `WHERE status IN (...)` giới hạn đúng 5% working set thật; giải thích lý do (kích thước nhỏ hơn 20 lần, chi phí ghi chỉ áp dụng khi dòng khớp điều kiện, toàn bộ index dễ nằm gọn trong cache); và lưu ý điều kiện planner cần để dùng được partial index (query phải kéo theo predicate của index).
-
-## Mini scenarios
-
-1. **Worker polling `processing_jobs`** mỗi giây để lấy job cần chạy — partial index trên `(status, scheduled_at) WHERE status IN ('queued','running')` giữ độ trễ polling ổn định dù bảng lịch sử job phình to theo thời gian.
-2. **Trang đăng nhập với email không phân biệt hoa/thường** nhưng team quên đồng bộ toàn bộ codebase dùng `LOWER()` — một microservice mới viết `email = $1` trực tiếp, âm thầm không dùng được expression index, gây Seq Scan lẻ tẻ khó phát hiện qua monitoring tổng.
-3. **Báo cáo hoạt động tenant theo `metadata->>'category'`** được thêm expression index đúng lúc feature mới ra mắt — nhưng 3 tháng sau, product đổi yêu cầu báo cáo theo `metadata->>'sub_category'`, index cũ trở thành "clever index" không ai dùng, cần audit định kỳ để phát hiện và dọn.
-
-## Key takeaways
-
-- 🧠 Partial index giải quyết đúng vấn đề "working set nhỏ hơn nhiều so với toàn bảng" — không phải mọi bảng đều cần, nhưng khi cần thì hiệu quả rất lớn.
-- 🧠 Planner chỉ dùng được partial index khi chứng minh được điều kiện query **kéo theo** điều kiện index — không phải "có liên quan là được".
-- 🧠 Expression index chỉ match khi query viết đúng y hệt biểu thức — thiếu nhất quán trong codebase là nguyên nhân phổ biến khiến expression index "không hoạt động" một cách khó hiểu.
-- 🧠 Cả hai loại index này cần được audit định kỳ — chúng dễ trở thành "clever index" không ai nhớ maintain khi logic nghiệp vụ thay đổi.
-
-## Xem tiếp / Liên kết liên quan
-
-- ➡️ [`04-gin-gist-brin-hash-when-to-use.md`](04-gin-gist-brin-hash-when-to-use.md) — khi B-tree (kể cả partial/expression) không còn đủ.
-- ⬅️ [`02-multicolumn-covering-and-order.md`](02-multicolumn-covering-and-order.md) — kết hợp partial index với leading-column đúng thứ tự.
-- 🔗 [`05-index-anti-patterns.md`](05-index-anti-patterns.md) — dọn dẹp "clever index" không còn dùng.
-- ⬅️ [README phase này](README.md)
+Trước: [Composite, covering](02-multicolumn-covering-and-order.md) · Sau: [GIN, GiST, BRIN, Hash](04-gin-gist-brin-hash-when-to-use.md)

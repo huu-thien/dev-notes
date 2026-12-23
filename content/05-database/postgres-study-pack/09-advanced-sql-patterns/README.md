@@ -1,23 +1,23 @@
-# 09 — Advanced SQL Patterns
+---
+title: "09. Advanced SQL Patterns"
+status: done
+---
 
-## 📌 Học gì ở đây?
+# 09. Advanced SQL Patterns
 
-Áp dụng các pattern SQL nâng cao vào schema nghiệp vụ thực tế: join pattern phức tạp hơn inner/left cơ bản, LATERAL cho bài toán "top N per group", JSONB dùng đúng chỗ, window function cho phân tích theo nhóm, upsert/MERGE/dedup an toàn về concurrency, và pagination/counting hiệu quả ở bảng lớn.
+Áp dụng pattern SQL nâng cao vào schema của pack. SQL cơ bản nằm ở [phần SQL](../../sql/01-overview.md).
 
-## 📋 Thứ tự đọc
+## Thứ tự đọc
 
-1. `01-join-patterns.md` — semi-join/anti-join qua `EXISTS`/`NOT EXISTS`, self-join, join có điều kiện phức tạp.
-2. `02-lateral-and-set-returning-patterns.md` — LATERAL cho "N đơn hàng gần nhất mỗi user", gọi set-returning function theo hàng.
-3. `03-jsonb-practical-usage.md` — khi nào dùng JSONB hợp lý, index GIN trên JSONB, truy vấn theo key động.
-4. `04-window-functions.md` — `ROW_NUMBER`, `RANK`, running total, so sánh với `GROUP BY`.
-5. `05-upsert-merge-dedup-patterns.md` — `INSERT ... ON CONFLICT`, `MERGE`, loại bỏ duplicate an toàn.
-6. `06-pagination-and-counting.md` — offset pagination vs keyset pagination, chi phí `COUNT(*)` chính xác trên bảng lớn.
+1. [Join pattern](01-join-patterns.md): semi-join, anti-join, self-join, bẫy `NOT IN` và nhân dòng.
+2. [LATERAL, set-returning function, CTE](02-lateral-and-set-returning-patterns.md): top N mỗi nhóm, recursive và writable CTE.
+3. [JSON và JSONB](03-jsonb-practical-usage.md): toán tử, hàm, index.
+4. [Window function](04-window-functions.md): xếp hạng, frame, gaps and islands.
+5. [Upsert, MERGE, dedup, hàng đợi](05-upsert-merge-dedup-patterns.md).
+6. [Pagination và đếm](06-pagination-and-counting.md).
+7. [Kiểu dữ liệu, mảng, aggregate, function](07-types-arrays-and-aggregates.md).
+8. [Bài thực hành: shop với JSONB](08-practice-jsonb-shop.md).
 
-## ⭐ File quan trọng nhất
+Mới với PostgreSQL thì đọc bài 7 trước. Hay gặp nhất trong code review và phỏng vấn: bài 1, 2, 5, 6.
 
-`01-join-patterns.md`, `02-lateral-and-set-returning-patterns.md` và `06-pagination-and-counting.md` — đây là nhóm pattern xuất hiện thường xuyên nhất trong code review thực tế và trong phỏng vấn.
-
-## 🔗 Điều hướng
-
-- ⬅️ Trước: [08 — Connection Management](../08-connection-management/README.md)
-- ➡️ Sau: [10 — Troubleshooting & Anti-Patterns](../10-troubleshooting-and-anti-patterns/README.md)
+⬅️ [08. Connection Management](../08-connection-management/README.md) · ➡️ [10. Troubleshooting](../10-troubleshooting-and-anti-patterns/README.md)

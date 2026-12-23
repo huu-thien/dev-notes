@@ -1,146 +1,183 @@
-# 03 — Statistics Freshness và Planner Health
+---
+title: "Statistics freshness và sức khoẻ của planner"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Statistics freshness và sức khoẻ của planner
 
-Đây là file nối chặt với `02-query-planner-and-execution/03-cardinality-estimation-and-statistics.md`. Sau file này, bạn phải nhận ra được khi nào một query "tự nhiên chậm đi" không phải do bloat, không phải do thiếu index, mà do **statistics không còn phản ánh đúng phân bố dữ liệu hiện tại**.
+> [!summary] Tóm tắt 30 giây
+> - Planner không nhìn dữ liệu thật, nó nhìn **bản chụp thống kê** do `ANALYZE` ghi.
+> - Phân bố đổi mà thống kê cũ thì ước lượng sai, chọn sai scan và join.
+> - Dấu hiệu: `rows=` ước lượng lệch xa `actual rows` trong `EXPLAIN ANALYZE`.
+> - Cột phụ thuộc nhau cần `CREATE STATISTICS`. Thêm index hay `REINDEX` không sửa được ước lượng.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: planner phụ thuộc statistics ra sao](#what-actually-happens-planner-phụ-thuộc-statistics-ra-sao)
-- [Diagram: data distribution → stats → plan choice](#diagram-data-distribution--stats--plan-choice)
-- [Case: selectivity thay đổi theo `status`](#case-selectivity-thay-đổi-theo-status)
-- [Case: selectivity thay đổi theo `next_run_at`/`created_at`](#case-selectivity-thay-đổi-theo-next_run_atcreated_at)
-- [Before/after estimate intuition](#beforeafter-estimate-intuition)
-- [Autovacuum healthy nhưng stats vẫn chưa đủ tốt](#autovacuum-healthy-nhưng-stats-vẫn-chưa-đủ-tốt)
-- [Bảng: planner symptom → likely stats issue → what to inspect → fix](#bảng-planner-symptom--likely-stats-issue--what-to-inspect--fix)
-- [Why planner health is part of maintenance](#why-planner-health-is-part-of-maintenance)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Planner phụ thuộc statistics](#1-planner-phụ-thuộc-statistics)
+- [2. Chạy thử: phân bố đảo ngược](#2-chạy-thử-phân-bố-đảo-ngược)
+- [3. Khi nào autoanalyze không kịp](#3-khi-nào-autoanalyze-không-kịp)
+- [4. Statistics target](#4-statistics-target)
+- [5. Extended statistics cho cột phụ thuộc](#5-extended-statistics-cho-cột-phụ-thuộc)
+- [6. Triệu chứng và cách kiểm tra](#6-triệu-chứng-và-cách-kiểm-tra)
+- [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
 
-## Mental model
+## 1. Planner phụ thuộc statistics
 
 ```mermaid
 flowchart LR
-    D["Phân bố dữ liệu thật (status, tenant_id, created_at, next_run_at...)"] --> S["pg_statistic (histogram, MCV, n_distinct) — chụp tại thời điểm ANALYZE gần nhất"]
-    S --> P["Planner ước lượng cardinality dựa trên S, KHÔNG dựa trên D hiện tại"]
-    P --> C["Chọn plan (Nested Loop/Hash Join, Index Scan/Seq Scan) dựa trên estimate"]
+    T["Dữ liệu thật"] -->|"ANALYZE lấy mẫu"| S["pg_statistic"]
+    S --> E["Ước lượng số dòng"]
+    E --> P["Chọn scan, join, thứ tự join"]
 ```
 
-❌ Hiểu lầm phổ biến: "Autovacuum khỏe mạnh (`n_dead_tup` thấp) thì statistics chắc chắn cũng tốt."
+Xem dạng dễ đọc qua view `pg_stats`. `reltuples` và `relpages` trong `pg_class` cũng là ước lượng. Nền tảng: [cardinality estimation](../02-query-planner-and-execution/03-cardinality-estimation-and-statistics.md).
 
-✅ Thực tế: VACUUM và ANALYZE là hai việc độc lập, trigger theo threshold khác nhau. Một bảng ít bị update/delete (VACUUM ít khi cần chạy) nhưng có phân bố giá trị logic thay đổi nhanh (ví dụ đa số dòng chuyển từ `status = 'pending'` sang `'done'` theo thời gian mà không xóa dòng nào) vẫn có thể có statistics rất lệch thực tế.
-
-## What actually happens: planner phụ thuộc statistics ra sao
-
-Mọi quyết định plan — chọn Seq Scan hay Index Scan, chọn Nested Loop hay Hash Join, chọn thứ tự join nào trước — đều dựa trên **ước lượng số dòng (cardinality estimate)** ở mỗi bước, và ước lượng này lấy từ `pg_statistic` (được `ANALYZE` ghi vào). Nếu `pg_statistic` không phản ánh đúng phân bố hiện tại, estimate sai, kéo theo lựa chọn plan sai — kể cả khi index tồn tại đúng và đủ tốt.
-
-## Diagram: data distribution → stats → plan choice
-
-```mermaid
-sequenceDiagram
-    participant Data as Dữ liệu thật (tasks.status)
-    participant Stats as pg_statistic
-    participant Planner as Planner
-    Data->>Stats: ANALYZE chụp lúc 80% status='todo', 20% 'done'
-    Note over Data: Theo thời gian, ứng dụng xử lý dần -> giờ 80% 'done', 20% 'todo'
-    Planner->>Stats: Query WHERE status='todo' -> ước lượng theo snapshot CŨ (80%) -> nghĩ trả về nhiều dòng
-    Planner->>Planner: Chọn Seq Scan vì tưởng selectivity thấp (không đáng dùng index)
-    Note over Planner: Thực tế 'todo' giờ chỉ còn 20% -> Index Scan mới là lựa chọn đúng, nhưng planner không biết
-```
-
-## Case: selectivity thay đổi theo `status`
+## 2. Chạy thử: phân bố đảo ngược
 
 ```sql
--- Ban đầu, ngay sau khi tạo bảng và ANALYZE lần đầu: đa số task 'todo'
-EXPLAIN ANALYZE SELECT * FROM tasks WHERE tenant_id = 7 AND status = 'done';
--- Planner (dựa statistics cũ): ước lượng 'done' hiếm -> chọn Index Scan trên idx_tasks_tenant_status -> ĐÚNG lúc đó
+CREATE TABLE t_stats (id int GENERATED ALWAYS AS IDENTITY, status text)
+  WITH (autovacuum_enabled = off);
+INSERT INTO t_stats (status)
+SELECT CASE WHEN g % 100 = 0 THEN 'done' ELSE 'todo' END FROM generate_series(1, 100000) g;
+CREATE INDEX ON t_stats (status);
+ANALYZE t_stats;                         -- chụp lúc 'done' chỉ chiếm 1%
 
--- 6 tháng sau, phần lớn task đã chuyển 'done', nhưng KHÔNG ANALYZE lại
-EXPLAIN ANALYZE SELECT * FROM tasks WHERE tenant_id = 7 AND status = 'done';
--- Planner VẪN dùng statistics cũ (nghĩ 'done' hiếm) -> vẫn chọn Index Scan
--- nhưng thực tế 'done' giờ chiếm đa số -> Index Scan phải fetch heap rất nhiều lần -> chậm hơn Seq Scan nhiều
+UPDATE t_stats SET status = 'done' WHERE id % 10 <> 0;   -- giờ 'done' chiếm 91%
+EXPLAIN ANALYZE SELECT * FROM t_stats WHERE status = 'done';
 ```
 
-📌 Đây là ví dụ estimate **sai theo hướng lạc quan quá mức** (nghĩ ít dòng trong khi thực tế nhiều) — hậu quả: chọn Index Scan cho một điều kiện giờ đã không còn chọn lọc, phát sinh rất nhiều random heap fetch.
+```text
+Index Scan using t_stats_status_idx on t_stats  (cost=0.29..226.73 rows=1945 width=9) (actual time=0.040..19.311 rows=91000 loops=1)
+  Index Cond: (status = 'done'::text)
+Execution Time: 23.345 ms
+```
 
-## Case: selectivity thay đổi theo `next_run_at`/`created_at`
+Ước lượng 1.945 dòng, thực tế 91.000. Sau `ANALYZE t_stats`:
+
+```text
+Seq Scan on t_stats  (cost=0.00..2278.00 rows=91060 width=9) (actual time=0.010..12.512 rows=91000 loops=1)
+  Filter: (status = 'done'::text)
+  Rows Removed by Filter: 9000
+Execution Time: 16.116 ms
+```
+
+Ở cỡ nhỏ và dữ liệu nằm hết trong cache thì chênh lệch chỉ vài ms. Sai cùng kiểu đó trên một **join** (chọn Nested Loop vì tưởng ít dòng) có thể chênh hàng trăm lần.
+
+> [!note]
+> `rows=1945` chứ không phải 1.000 (1% của 100.000) vì planner nhân tỷ lệ với số page **hiện tại** của bảng, bảng đã phình sau `UPDATE`.
 
 ```sql
--- processing_jobs.next_run_at: đa số job có next_run_at trong quá khứ gần (đã tới hạn)
--- Sau một đợt spike lớn job được lên lịch cho tương lai xa (ví dụ campaign),
--- phân bố next_run_at lệch hẳn nhưng chưa ANALYZE lại
-SELECT * FROM processing_jobs WHERE next_run_at <= now() AND status = 'pending';
--- Nếu histogram cũ không phản ánh cụm dữ liệu mới (spike ở tương lai xa),
--- planner có thể ước lượng sai số dòng thỏa `next_run_at <= now()`, dẫn tới chọn join order/scan method không tối ưu
--- cho các báo cáo tổng hợp join processing_jobs với events
+SELECT n_distinct, most_common_vals, most_common_freqs
+FROM pg_stats WHERE tablename = 't_stats' AND attname = 'status';
+-- 2 | {done,todo} | {0.9106,0.0894}
 ```
 
-## Before/after estimate intuition
+## 3. Khi nào autoanalyze không kịp
 
-| Thời điểm | `status='done'` thực tế chiếm | Estimate của planner (dựa statistics cũ) | Plan được chọn | Có tối ưu không? |
-|---|---|---|---|---|
-| Ngay sau ANALYZE lần đầu | 20% | ~20% | Index Scan | ✅ Đúng |
-| 6 tháng sau, chưa ANALYZE lại | 80% | Vẫn ~20% (statistics cũ) | Vẫn Index Scan | ❌ Sai — Seq Scan sẽ nhanh hơn ở tỷ lệ này |
-| Sau khi chạy `ANALYZE tasks;` | 80% | ~80% (statistics mới) | Seq Scan | ✅ Đúng trở lại |
+Autoanalyze kích hoạt khi số dòng thay đổi (`n_mod_since_analyze`) vượt `50 + 0.1 × reltuples`.
 
-## Autovacuum healthy nhưng stats vẫn chưa đủ tốt
+| Tình huống | Vì sao lệch | Cách làm |
+|---|---|---|
+| Vừa bulk load hoặc migrate | Worker chưa tới lượt | `ANALYZE` ở cuối job |
+| Cột thời gian luôn tăng (`created_at`, `scheduled_at`) | Giá trị mới nằm **ngoài histogram** cũ | Hạ `autovacuum_analyze_scale_factor` |
+| Bảng rất lớn | 10% của 500 triệu là 50 triệu thay đổi | Đặt scale factor riêng |
+| Partitioned table (bảng cha) | Autovacuum không analyze bảng cha | `ANALYZE` theo lịch |
+| Temporary table | Autovacuum không thấy | `ANALYZE` sau khi nạp |
+| Ngay sau `pg_upgrade` lên bản 17 trở về trước | Statistics mất | `vacuumdb --analyze-in-stages` |
+| Sau PITR, crash | Bộ đếm thay đổi bị reset | `ANALYZE` |
 
-Autoanalyze cũng có threshold riêng (tương tự autovacuum: `autoanalyze_threshold + scale_factor * n_live_tup`), tính trên **số dòng bị thay đổi** (insert/update/delete), không quan tâm **giá trị logic** đổi ra sao. Một bảng với ít thay đổi số dòng tuyệt đối nhưng thay đổi tập trung vào đúng cột hay được query lọc (`status`, `tenant_id`) vẫn có thể vượt ngưỡng chậm, khiến statistics "lạc hậu" so với tốc độ thay đổi phân bố thực tế của nghiệp vụ.
+```sql
+ALTER TABLE processing_jobs SET (autovacuum_analyze_scale_factor = 0.01);
 
-## Bảng: planner symptom → likely stats issue → what to inspect → fix direction
+SELECT relname, n_mod_since_analyze, last_analyze, last_autoanalyze
+FROM pg_stat_user_tables ORDER BY n_mod_since_analyze DESC LIMIT 10;
+```
 
-| Planner symptom | Likely stats issue | What to inspect | Fix direction |
-|---|---|---|---|
-| `EXPLAIN ANALYZE` cho thấy `rows=X` ước lượng lệch xa `actual rows` | Statistics stale hoặc `default_statistics_target` quá thấp cho cột này | So `estimated rows` (trong `EXPLAIN`, không `ANALYZE`) với `actual rows` | Chạy `ANALYZE` thủ công; tăng `default_statistics_target` riêng cho cột (`ALTER TABLE ... ALTER COLUMN ... SET STATISTICS n`) |
-| Plan đổi đột ngột không rõ lý do sau một đợt nạp/xóa dữ liệu lớn | Phân bố đổi nhanh, chưa kịp autoanalyze | `pg_stat_user_tables.last_autoanalyze` so với thời điểm nạp dữ liệu | `ANALYZE` ngay sau batch load/migration lớn, không đợi autoanalyze |
-| Join order/join method thay đổi bất thường giữa các query gần giống nhau | Correlation hoặc n_distinct ước lượng sai cho cột join | Xem `pg_stats.correlation`, `pg_stats.n_distinct` cho cột liên quan | Cân nhắc `CREATE STATISTICS` (multi-column) nếu 2 cột phụ thuộc nhau; tăng statistics target |
-| Query dùng `WHERE created_at > ...` chọn plan tệ dần theo thời gian dù dữ liệu tăng đều | Histogram bucket cũ không phản ánh vùng giá trị mới (dữ liệu càng ngày càng "trẻ" hơn histogram) | So khoảng giá trị trong `pg_stats.histogram_bounds` với giá trị `now()` | `ANALYZE` định kỳ thường xuyên hơn cho bảng có cột thời gian tăng liên tục |
+## 4. Statistics target
 
-## Why planner health is part of maintenance
+`default_statistics_target = 100` quyết định số phần tử MCV, số bucket histogram và cỡ mẫu. Cột lệch mạnh (vài tenant chiếm đa số, hàng nghìn tenant nhỏ) có thể cần cao hơn:
 
-Statistics freshness thường bị tách riêng khỏi "maintenance" trong tư duy vận hành (nghĩ maintenance chỉ là vacuum/bloat), nhưng về bản chất nó là **cùng một họ vấn đề**: cả hai đều là hệ quả của việc dữ liệu thay đổi theo thời gian mà một tiến trình nền (autovacuum/autoanalyze) phải theo kịp. Bỏ qua statistics health khi làm maintenance review là bỏ sót một nửa vấn đề — một hệ thống có thể "không bloat" nhưng vẫn chậm dần chỉ vì statistics lạc hậu.
+```sql
+ALTER TABLE activity_logs ALTER COLUMN tenant_id SET STATISTICS 500;
+ANALYZE activity_logs;
+```
 
-## Failure modes
+Target cao làm `ANALYZE` và planning tốn hơn, nên chỉ đặt cho cột thật sự ước lượng sai.
 
-- 🔴 **Thêm index khi vấn đề là stale stats**: query chậm, giả định "thiếu index" và thêm index mới — trong khi index cũ vẫn đúng, planner chỉ đang ước lượng sai selectivity nên không chọn nó (hoặc chọn nó sai chỗ).
-- 🔴 **Chỉ nhìn `actual time` mà bỏ estimate drift**: tối ưu dựa trên thời gian chạy thực tế mà không so sánh `rows estimated` vs `rows actual` trong `EXPLAIN ANALYZE` — bỏ lỡ dấu hiệu rõ ràng nhất của statistics sai.
-- 🔴 **Assume autovacuum = statistics always fine**: hai cơ chế autovacuum/autoanalyze độc lập, threshold khác nhau; "vacuum khỏe" không đảm bảo "statistics tươi".
-- 🔴 **Không tăng statistics target cho cột phân bố lệch mạnh** (ví dụ `tenant_id` có 1 tenant chiếm 90% dữ liệu) trong khi mặc định `default_statistics_target = 100` có thể không đủ chi tiết để bắt đúng long-tail.
+`n_distinct` là con số khó ước lượng nhất từ mẫu. Nếu sai rõ rệt, có thể ép:
 
-## Debugging hints
+```sql
+ALTER TABLE activity_logs ALTER COLUMN actor_id SET (n_distinct = -0.05); -- âm = tỷ lệ theo số dòng
+ANALYZE activity_logs;
+```
 
-- So sánh trực tiếp: `EXPLAIN (ANALYZE, BUFFERS) SELECT ...` — nhìn `rows=` (ước lượng, xuất hiện trước khi chạy) với `actual rows=` (đo thật) ở từng node; lệch lớn (vài lần trở lên) là dấu hiệu statistics cần refresh hoặc statistics target cần tăng.
-- Xem trực tiếp thống kê của một cột: `SELECT attname, n_distinct, correlation, most_common_vals FROM pg_stats WHERE tablename = 'tasks' AND attname = 'status';`
-- Nếu nghi ngờ 2 cột có tương quan (ví dụ `tenant_id` và `status` thường xuất hiện cùng nhau trong `WHERE`), planner mặc định coi 2 điều kiện độc lập — cân nhắc `CREATE STATISTICS` để khai báo tương quan rõ ràng.
+## 5. Extended statistics cho cột phụ thuộc
 
-## Interview lens
+Mặc định planner coi các điều kiện **độc lập** và nhân selectivity. Với `city` quyết định `country`, phép nhân cho kết quả thấp hơn thật.
 
-**Interviewer thường hỏi**: "Một query dùng đúng index nhưng chậm dần theo thời gian dù dữ liệu và code không đổi — bạn nghi ngờ điều gì đầu tiên?"
+```sql
+CREATE TABLE addr (city text, country text);
+INSERT INTO addr SELECT 'city' || (g % 100), 'country' || ((g % 100) / 10)
+FROM generate_series(1, 100000) g;
+ANALYZE addr;
+EXPLAIN SELECT * FROM addr WHERE city = 'city5' AND country = 'country0';
+-- rows=93      (thực tế 1000)
 
-- ❌ Câu trả lời yếu: "Chắc index bị bloat, chạy `REINDEX`."
-- ✅ Câu trả lời mạnh: Kiểm tra `EXPLAIN ANALYZE` xem estimate có lệch xa actual không trước — nếu phân bố dữ liệu (ví dụ tỷ lệ `status`) đã đổi đáng kể theo thời gian mà `ANALYZE` không theo kịp, planner có thể đang dùng statistics lạc hậu để quyết định scan method/join order sai, dù index vẫn hoàn toàn khỏe mạnh. `REINDEX` sẽ không giải quyết được vấn đề này vì đây không phải bloat mà là thông tin đầu vào của planner đã cũ.
+CREATE STATISTICS addr_dep (dependencies, mcv) ON city, country FROM addr;
+ANALYZE addr;      -- bắt buộc, CREATE STATISTICS chưa thu thập gì
+EXPLAIN SELECT * FROM addr WHERE city = 'city5' AND country = 'country0';
+-- rows=993
+```
 
-## Mini scenarios
+| Loại | Dùng khi |
+|---|---|
+| `dependencies` | Cột này quyết định cột kia, điều kiện `=` |
+| `ndistinct` | `GROUP BY` nhiều cột bị ước lượng sai số nhóm |
+| `mcv` | Tổ hợp giá trị phổ biến lệch |
+| Trên biểu thức (PG14+) | `WHERE lower(email) = ...` mà không muốn tạo expression index |
 
-1. **Bảng `tasks` mới tạo có 90% `status='todo'`, 6 tháng sau đảo ngược thành 90% `'done'` mà chưa từng `ANALYZE` lại thủ công** — plan chọn theo phân bố cũ trở nên sai hướng; fix bằng `ANALYZE tasks;` định kỳ hoặc giảm ngưỡng autoanalyze cho bảng này.
-2. **Sau một chiến dịch tạo hàng loạt `processing_jobs` với `next_run_at` xa trong tương lai**, báo cáo join `processing_jobs`/`events` chọn join order khác thường — kiểm tra `pg_stats.histogram_bounds` của `next_run_at` có bắt kịp cụm dữ liệu mới không.
-3. **`tenant_id` có 1 tenant lớn chiếm 90% toàn bộ `activity_logs`**, các tenant nhỏ chỉ vài chục dòng — nếu `default_statistics_target` mặc định không đủ, MCV có thể không bắt đúng tần suất tenant lớn/nhỏ; cân nhắc `ALTER TABLE activity_logs ALTER COLUMN tenant_id SET STATISTICS 500;` rồi `ANALYZE` lại.
+## 6. Triệu chứng và cách kiểm tra
 
-## Key takeaways
+| Triệu chứng | Nghi ngờ | Kiểm tra |
+|---|---|---|
+| Plan đổi đột ngột sau đợt nạp/xoá | Chưa kịp analyze | `last_autoanalyze`, `n_mod_since_analyze` |
+| Query "mới nhất" chậm dần | Giá trị mới ngoài histogram | `pg_stats.histogram_bounds` |
+| Ước lượng quá thấp với nhiều `AND` | Cột tương quan | So từng điều kiện riêng với khi gộp |
+| Join chọn Nested Loop nghìn vòng | Ước lượng phía ngoài quá thấp | `loops=` và `actual rows` |
+| `ANALYZE` rồi vẫn sai | Target thấp, `n_distinct` sai, hàm che cột | `pg_stats`, viết lại điều kiện |
 
-- 🧠 Mọi quyết định plan dựa trên statistics tại thời điểm `ANALYZE` gần nhất, không phải phân bố dữ liệu thực tế tại thời điểm chạy query.
-- 🧠 VACUUM khỏe mạnh không đảm bảo statistics tươi — hai cơ chế trigger độc lập theo threshold khác nhau.
-- 🧠 So sánh `rows estimated` vs `actual rows` trong `EXPLAIN ANALYZE` là cách nhanh nhất phát hiện statistics stale.
-- 🧠 Thêm index hoặc `REINDEX` không giải quyết được vấn đề gốc nếu nguyên nhân thực sự là statistics lạc hậu.
-- 🧠 Cột có phân bố lệch mạnh (long-tail) hoặc thay đổi nhanh theo thời gian cần `ANALYZE` chủ động thường xuyên hơn, có thể cần tăng `default_statistics_target` riêng cho cột đó.
+```sql
+EXPLAIN (ANALYZE, BUFFERS) SELECT ...;   -- so rows= với actual rows= ở TỪNG node, từ trong ra ngoài
+```
 
-## Xem tiếp / Liên kết liên quan
+`EXPLAIN ANALYZE` **chạy thật** câu lệnh. Với `UPDATE`/`DELETE` hãy bọc trong `BEGIN; ... ROLLBACK;`.
 
-- ➡️ [`04-fillfactor-hot-updates-and-write-patterns.md`](04-fillfactor-hot-updates-and-write-patterns.md) — write pattern ảnh hưởng cả bloat lẫn tần suất autoanalyze.
-- 🔗 [`02-query-planner-and-execution/03-cardinality-estimation-and-statistics.md`](../02-query-planner-and-execution/03-cardinality-estimation-and-statistics.md) — nền tảng cardinality estimation.
-- ⬅️ [README phase này](README.md)
+## 7. Lỗi thường gặp
+
+- ❌ Query chậm thì thêm index ngay. ✅ So ước lượng với thực tế trước, index mới không sửa được ước lượng sai.
+- ❌ "Autovacuum khoẻ nên statistics tươi". ✅ Vacuum và analyze có ngưỡng riêng.
+- ❌ `SET enable_seqscan = off` trên production để ép plan. ✅ Chỉ dùng để chẩn đoán, sửa gốc ở statistics.
+- ❌ Tăng `default_statistics_target` toàn server lên 10000. ✅ Đặt theo cột.
+- ❌ Tạo `CREATE STATISTICS` rồi quên `ANALYZE`.
+
+## 8. Câu hỏi phỏng vấn
+
+> [!question]- Query chậm dần dù code và index không đổi, nghi gì?
+> Phân bố dữ liệu đổi nên plan đổi hoặc plan cũ hết phù hợp, cùng với bloat. Chạy `EXPLAIN (ANALYZE, BUFFERS)`, so ước lượng với thực tế và xem số buffer.
+
+> [!question]- Vì sao hai điều kiện `AND` hay bị ước lượng thấp?
+> Planner nhân selectivity như thể độc lập. Cột tương quan thì dùng extended statistics.
+
+> [!question]- `ANALYZE` có chặn ghi không?
+> Không. Nó lấy `SHARE UPDATE EXCLUSIVE`, chỉ xung đột với DDL, `VACUUM` và `ANALYZE` khác trên bảng đó.
+
+## Tham khảo
+
+- [Statistics used by the planner](https://www.postgresql.org/docs/current/planner-stats.html)
+- [CREATE STATISTICS](https://www.postgresql.org/docs/current/sql-createstatistics.html)
+- [ANALYZE](https://www.postgresql.org/docs/current/sql-analyze.html)
+
+---
+
+⬅️ Trước: [Table bloat và index bloat](02-table-bloat-and-index-bloat.md) · ➡️ Sau: [Fillfactor và HOT](04-fillfactor-hot-updates-and-write-patterns.md)

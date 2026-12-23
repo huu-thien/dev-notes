@@ -1,202 +1,263 @@
-# 03 — Read Replicas: Consistency và Routing
+---
+title: "Read replica: consistency và routing"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Read replica: consistency và routing
 
-File này quan trọng nhất cho backend engineer trong toàn phase. Sau file này, bạn phải tự trả lời được câu hỏi cho từng endpoint/query cụ thể: "route sang replica có an toàn không, và nếu không thì vì sao?" — không dựa vào cảm tính "GET thì chắc đọc replica được".
+> [!summary] Tóm tắt 30 giây
+> - Replica **luôn có thể cũ hơn** primary. Câu hỏi đúng: "dữ liệu cũ X giây thì nghiệp vụ hỏng gì?"
+> - **Read-your-writes** và **check-then-act** (claim job, trừ kho, xác nhận thanh toán) phải về primary, trừ khi có cơ chế bù.
+> - Cơ chế bù: `RETURNING`, sticky read, so LSN, `WAIT FOR LSN` (PG19), `synchronous_commit = remote_apply`.
+> - "GET thì đọc replica" là quy tắc sai.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: read-after-write caveat](#what-actually-happens-read-after-write-caveat)
-- [Diagram: stale-read timeline](#diagram-stale-read-timeline)
-- [Replica-safe reads vs coordination-sensitive reads](#replica-safe-reads-vs-coordination-sensitive-reads)
-- [Bảng: read pattern → replica-safe? → why/caveat → safer routing idea](#bảng-read-pattern--replica-safe--whycaveat--safer-routing-idea)
-- [Diagram: routing decision tree](#diagram-routing-decision-tree)
-- [Ví dụ thực tế](#ví-dụ-thực-tế)
-- [Vì sao stale read có thể trở thành bug nghiệp vụ](#vì-sao-stale-read-có-thể-trở-thành-bug-nghiệp-vụ)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Safe HA/DR patterns](#safe-hadr-patterns)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Why this matters in production](#why-this-matters-in-production)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Stale read](#1-stale-read)
+- [2. Phân loại query đọc](#2-phân-loại-query-đọc)
+- [3. Bảo đảm read-your-writes](#3-bảo-đảm-read-your-writes)
+- [4. Claim job và trừ kho](#4-claim-job-và-trừ-kho)
+- [5. Routing ở tầng kết nối](#5-routing-ở-tầng-kết-nối)
+- [6. Lỗi thường gặp](#6-lỗi-thường-gặp)
+- [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Mental model
-
-```mermaid
-flowchart LR
-    Write["App ghi trên Primary"] --> Lag["Khoảng lag replay (file 02)"]
-    Lag --> ReadReplica["App đọc trên Replica NGAY SAU KHI ghi"]
-    ReadReplica --> Risk{"Query đọc có phụ thuộc vào chính thay đổi vừa ghi không?"}
-    Risk -->|Có| Stale["Rủi ro: đọc phải state CŨ HƠN thay đổi vừa ghi"]
-    Risk -->|Không, độc lập với ghi gần đây| Safe["An toàn tương đối cho mục đích analytics/report"]
-```
-
-❌ "Replica read là free scalability" — sai vì nó bỏ qua chính xác câu hỏi ở giữa: query đọc đó có nhạy cảm với độ mới của dữ liệu hay không.
-
-## What actually happens: read-after-write caveat
-
-Vì replica luôn ở trạng thái "đã replay tới đâu" (file 01), nếu app ghi trên primary rồi lập tức đọc lại trên replica **trước khi** WAL của thay đổi đó được replay xong, app sẽ thấy **dữ liệu cũ hơn chính thay đổi nó vừa tạo ra** — đây gọi là vi phạm **read-after-write consistency**.
-
-```sql
--- Trên Primary:
-UPDATE accounts SET email = 'new@example.com' WHERE id = 42;
--- COMMIT thành công, response trả về "profile updated" cho user
-
--- Ngay sau đó, trang profile gọi API đọc lại (route sang Replica):
-SELECT email FROM accounts WHERE id = 42;
--- Nếu replay chưa kịp tới -> trả về email CŨ -> user thấy "update không có tác dụng"
-```
-
-## Diagram: stale-read timeline
+## 1. Stale read
 
 ```mermaid
 sequenceDiagram
-    participant User as User
-    participant App as App
-    participant Primary as Primary
-    participant Replica as Replica
-    User->>App: PATCH /profile (đổi email)
-    App->>Primary: UPDATE accounts SET email=... ; COMMIT
-    Primary-->>App: 200 OK
-    App-->>User: "Cập nhật thành công"
-    User->>App: GET /profile (load lại trang)
-    App->>Replica: SELECT email FROM accounts WHERE id=42
-    Note over Replica: Replay WAL của UPDATE chưa xong
-    Replica-->>App: email CŨ
-    App-->>User: Hiển thị email CŨ ngay sau khi vừa báo "thành công"
+    participant U as User
+    participant A as App
+    participant P as Primary
+    participant R as Replica
+    U->>A: PATCH /profile (đổi email)
+    A->>P: UPDATE accounts rồi COMMIT
+    P-->>A: ok
+    A-->>U: Cập nhật thành công
+    U->>A: GET /profile
+    A->>R: SELECT email
+    Note over R: Chưa replay tới UPDATE
+    R-->>A: email cũ
+    A-->>U: Hiển thị email cũ
 ```
 
-## Replica-safe reads vs coordination-sensitive reads
+Tái hiện thật (replay trên standby bị tạm dừng):
 
-- **Replica-safe reads**: query độc lập với bất kỳ ghi gần đây nào của **chính request/user hiện tại**, và nghiệp vụ chấp nhận độ trễ vài giây tới vài phút — ví dụ dashboard tổng hợp, báo cáo `activity_logs`/`events` theo khoảng thời gian trong quá khứ.
-- **Coordination-sensitive reads**: query cần phản ánh **ngay lập tức** một thay đổi vừa xảy ra để quyết định hành động tiếp theo (check-then-act), hoặc user kỳ vọng thấy ngay kết quả hành động của chính họ (read-your-write) — đây là loại query tuyệt đối không nên route sang replica mà không có cơ chế bù trừ.
+```sql
+-- primary
+UPDATE accounts SET email = 'new@example.com' WHERE id = 42 RETURNING email;
+--  new@example.com
 
-## Bảng: read pattern → replica-safe? → why/caveat → safer routing idea
+-- replica
+SELECT email FROM accounts WHERE id = 42;
+--  old@example.com        <- stale read
 
-| Read pattern | Replica-safe? | Why / caveat | Safer routing idea |
+SELECT pg_wal_replay_resume();
+SELECT email FROM accounts WHERE id = 42;
+--  new@example.com
+```
+
+Đây là vi phạm **read-after-write consistency**. Nó hiếm lộ ra ở môi trường test (lag gần 0) và xuất hiện khi tải cao, nên rất khó tái hiện.
+
+## 2. Phân loại query đọc
+
+- **Replica-safe**: không phụ thuộc thay đổi vừa ghi của request/user đó, và nghiệp vụ chấp nhận trễ vài giây tới vài phút.
+- **Coordination-sensitive**: cần phản ánh ngay thay đổi vừa xảy ra, hoặc kết quả dùng để quyết định ghi tiếp.
+
+| Kiểu đọc | Replica an toàn? | Vì sao | Cách làm |
 |---|---|---|---|
-| User đổi profile rồi load lại trang ngay (read-your-write) | ❌ Không an toàn | Replica có thể chưa replay kịp UPDATE vừa commit | Đọc từ primary ngay sau ghi trong cùng request/session, hoặc trả lại chính giá trị vừa ghi từ response của lệnh UPDATE thay vì query lại |
-| Đọc trạng thái `orders`/`payments` để hiển thị cho user ngay sau khi thanh toán | ❌ Không an toàn nếu cần trạng thái mới nhất tuyệt đối | User có thể thấy "đang xử lý" dù đã thanh toán xong trên primary | Đọc trực tiếp từ primary cho luồng xác nhận thanh toán; dùng replica chỉ cho lịch sử đơn hàng cũ hơn |
-| Dashboard/report tổng hợp `activity_logs`/`events` theo ngày/tuần | ✅ An toàn tương đối | Không nhạy cảm với vài giây/phút lag; nghiệp vụ báo cáo chấp nhận độ trễ | Route thẳng sang replica, có thể hiển thị rõ "dữ liệu tính tới HH:mm" để đặt kỳ vọng đúng |
-| Worker đọc `processing_jobs` để **claim** job (check-then-act) | ❌ Rất nguy hiểm | Đọc trên replica có thể thấy job "chưa được claim" dù thực tế worker khác đã claim xong trên primary — dẫn tới xử lý trùng | Luôn đọc + claim (`UPDATE ... WHERE status='pending'`) trên **primary**, không bao giờ tách 2 bước qua 2 node khác nhau |
-| Kiểm tra tồn kho (`products.stock`) trước khi trừ kho | ❌ Không an toàn cho quyết định trừ kho | Số liệu tồn kho đọc từ replica có thể cũ hơn giao dịch trừ kho vừa xảy ra trên primary | Đọc để hiển thị ước lượng thì được; quyết định trừ kho thật sự phải qua transaction trên primary với điều kiện kiểm tra lại |
-| Autocomplete/search không phụ thuộc ghi gần đây | ✅ An toàn | Không có yêu cầu read-your-write, độ trễ vài giây không ảnh hưởng trải nghiệm | Route sang replica thoải mái |
-
-## Diagram: routing decision tree
+| Đổi profile rồi tải lại ngay | ❌ | Replica có thể chưa replay | `RETURNING`, hoặc đọc primary |
+| Trạng thái `orders`/`payments` ngay sau thanh toán | ❌ | User thấy "đang xử lý", bấm thanh toán lại | Đọc primary |
+| Lịch sử đơn cũ | ✅ | Ít đổi | Replica |
+| Report `activity_logs`, `events` theo ngày/tuần | ✅ | Chấp nhận trễ | Replica, ghi "số liệu tính tới HH:mm" |
+| Worker chọn job để claim | ❌ | Thấy job "pending" đã bị claim | Primary, một statement |
+| Kiểm tra `products.stock` để trừ kho | ❌ | Bán vượt | Transaction trên primary |
+| Search/autocomplete | ✅ | Trễ vài giây vô hại | Replica |
+| Kiểm tra quyền vừa bị thu hồi | ❌ | Cửa sổ bảo mật | Primary |
 
 ```mermaid
 flowchart TD
-    Q1{"Query có phụ thuộc vào thay đổi vừa ghi bởi CHÍNH request/user này không?"} -->|Có| Primary1["Route về Primary"]
-    Q1 -->|Không| Q2{"Query là một phần của check-then-act quyết định hành động tiếp theo (claim, trừ kho, xác nhận thanh toán)?"}
-    Q2 -->|Có| Primary2["Route về Primary"]
-    Q2 -->|Không| Q3{"Nghiệp vụ chấp nhận độ trễ vài giây-phút (report/dashboard/analytics)?"}
-    Q3 -->|Có| Replica["Route sang Replica"]
-    Q3 -->|Không rõ| Primary3["Mặc định an toàn: route về Primary cho tới khi xác nhận rõ"]
+    Q1{"Phụ thuộc thay đổi vừa ghi của chính user này?"} -->|Có| P1["Primary, hoặc replica có chờ LSN"]
+    Q1 -->|Không| Q2{"Dùng để quyết định ghi tiếp?"}
+    Q2 -->|Có| P2["Primary"]
+    Q2 -->|Không| Q3{"Chấp nhận trễ vài giây tới vài phút?"}
+    Q3 -->|Có| R["Replica"]
+    Q3 -->|Chưa rõ| P3["Mặc định Primary"]
 ```
 
-## Ví dụ thực tế
-
-**Case 1 — user update profile rồi đọc lại (read-your-write vi phạm):**
-
-Xem timeline ở trên. Hướng sửa an toàn: sau khi `UPDATE` thành công trên primary, trả **trực tiếp** giá trị mới từ chính response của câu lệnh (dùng `RETURNING email`) thay vì gọi thêm một query đọc riêng sang replica.
+Lịch sử đơn hàng cũ:
 
 ```sql
-UPDATE accounts SET email = 'new@example.com' WHERE id = 42
-RETURNING email; -- App dùng ngay giá trị này để hiển thị, không cần đọc lại từ đâu cả
-```
+SELECT status FROM payments WHERE order_id = 123;      -- xác nhận thanh toán: PRIMARY
 
-**Case 2 — đọc trạng thái `orders`/`payments`:**
+SELECT * FROM orders                                    -- lịch sử cũ: REPLICA
+WHERE user_id = 42 AND created_at < now() - interval '1 hour';
 
-```sql
--- Luồng xác nhận thanh toán: PHẢI đọc từ Primary
-SELECT status FROM payments WHERE order_id = 123; -- route Primary
-
--- Lịch sử đơn hàng cũ (đã hoàn tất > 1 giờ trước): an toàn route Replica
-SELECT * FROM orders WHERE user_id = 42 AND created_at < now() - interval '1 hour';
-```
-
-**Case 3 — dashboard đọc `activity_logs`/`events` (an toàn):**
-
-```sql
--- Route Replica thoải mái — báo cáo không cần chính xác tới giây
-SELECT tenant_id, count(*) FROM activity_logs
+SELECT tenant_id, count(*) FROM activity_logs           -- dashboard: REPLICA
 WHERE created_at >= now() - interval '7 days'
 GROUP BY tenant_id;
 ```
 
-**Case 4 — worker claim `processing_jobs` (phản ví dụ nguy hiểm):**
+## 3. Bảo đảm read-your-writes
+
+### Cách 1: không đọc lại
 
 ```sql
--- ❌ NGUY HIỂM: đọc job "pending" từ Replica rồi claim ở Primary bằng 2 câu lệnh tách rời qua 2 node
--- Bước 1 (Replica): SELECT id FROM processing_jobs WHERE status = 'pending' LIMIT 10;
--- Bước 2 (Primary): UPDATE processing_jobs SET status='claimed' WHERE id = ANY($1);
--- Nếu Replica lag, danh sách id ở bước 1 có thể đã được worker khác claim xong ở Primary từ trước
--- -> 2 worker cùng xử lý 1 job (duplicate work)
+UPDATE accounts SET email = $1 WHERE id = $2 RETURNING email, updated_at;
+```
 
--- ✅ AN TOÀN: đọc + claim trong CÙNG 1 transaction trên Primary
+Rẻ nhất, đủ cho phần lớn form. Không giúp được khi user tải lại trang bằng request khác.
+
+### Cách 2: sticky read
+
+Sau khi ghi, request của user đó đọc primary trong N giây. Đơn giản, nhưng N chỉ là phỏng đoán: lag vượt N thì vẫn sai.
+
+### Cách 3: so LSN
+
+Lưu vị trí WAL sau khi ghi (trong session/cookie), rồi chỉ đọc replica nào đã replay qua vị trí đó.
+
+```sql
+-- primary, SAU KHI COMMIT
+SELECT pg_current_wal_insert_lsn();                  -- ví dụ 0/1B113540
+
+-- replica
+SELECT pg_last_wal_replay_lsn() >= '0/1B113540'::pg_lsn AS fresh_enough;
+```
+
+`fresh_enough = false` thì đọc primary. Dùng `pg_current_wal_insert_lsn()` để vẫn đúng khi `synchronous_commit = off`.
+
+### Cách 4: `WAIT FOR LSN` (PostgreSQL 19)
+
+Thay vì tự poll, replica chờ tới khi replay đến LSN. Theo tài liệu, **chưa chạy thử** ở đây.
+
+```sql
+-- replica, ngoài transaction block hoặc là câu đầu tiên
+WAIT FOR LSN '0/0306EE20' WITH (TIMEOUT '200ms', NO_THROW);
+-- status: success | timeout | not in recovery
+```
+
+| Điểm cần nhớ | Chi tiết |
+|---|---|
+| `MODE` | `standby_replay` (mặc định), `standby_write`, `standby_flush`, `primary_flush` |
+| `TIMEOUT` | Không đặt là chờ vô hạn |
+| `NO_THROW` | Trả `status` thay vì ném lỗi. **Phải kiểm tra status** trước khi tin dữ liệu |
+| Giới hạn | Không chạy trong function/`DO`, không chạy khi đang giữ snapshot |
+| Failover | So LSN không kiểm tra timeline |
+
+```mermaid
+sequenceDiagram
+    participant A as App
+    participant P as Primary
+    participant R as Replica
+    A->>P: UPDATE rồi COMMIT
+    A->>P: lấy pg_current_wal_insert_lsn
+    A->>R: WAIT FOR LSN có TIMEOUT
+    alt success
+        A->>R: SELECT thấy dữ liệu mới
+    else timeout
+        A->>P: SELECT trên primary
+    end
+```
+
+### Cách 5: `synchronous_commit = remote_apply`
+
+COMMIT chỉ trả về khi các synchronous standby đã **replay** xong. Đọc trên đúng các standby đó sẽ thấy dữ liệu. Giá phải trả: latency ghi cao hơn, và ghi bị chặn khi standby chậm (xem [bài 04](04-failover-promotion-and-ha-trade-offs.md)). Bật theo từng transaction:
+
+```sql
+BEGIN;
+SET LOCAL synchronous_commit = remote_apply;
+UPDATE accounts SET email = $1 WHERE id = $2;
+COMMIT;
+```
+
+Với `ANY 1 (s1, s2)` chỉ **một** trong hai được đảm bảo, bạn không biết trước là node nào.
+
+## 4. Claim job và trừ kho
+
+❌ Đọc replica rồi ghi primary:
+
+```sql
+-- replica
+SELECT id FROM processing_jobs WHERE status = 'pending' LIMIT 10;
+-- primary
+UPDATE processing_jobs SET status = 'claimed' WHERE id = ANY($1);
+```
+
+Danh sách từ replica có thể đã bị worker khác claim. `UPDATE` không kiểm tra lại `status`, nên hai worker cùng chạy một job.
+
+✅ Đọc và claim trong **một statement trên primary**:
+
+```sql
 UPDATE processing_jobs
 SET status = 'claimed', claimed_at = now()
 WHERE id IN (
-  SELECT id FROM processing_jobs WHERE status = 'pending' ORDER BY scheduled_at
-  FOR UPDATE SKIP LOCKED LIMIT 10
+  SELECT id FROM processing_jobs
+  WHERE status = 'pending'
+  ORDER BY scheduled_at, id
+  FOR UPDATE SKIP LOCKED
+  LIMIT 2
 )
 RETURNING id;
+--  1
+--  2
 ```
 
-## Vì sao stale read có thể trở thành bug nghiệp vụ
+Trừ kho cũng vậy, đặt điều kiện ngay trong lệnh ghi:
 
-📌 Stale read không chỉ là "UX hơi khó chịu" — nó có thể trực tiếp gây **sai lệch nghiệp vụ thật**: worker xử lý trùng job (tốn tài nguyên, có thể gửi email/thông báo trùng cho user), quyết định trừ kho dựa trên số liệu cũ (bán vượt tồn kho), hoặc hiển thị trạng thái thanh toán sai khiến user thao tác lại gây double-charge. Khi thiết kế routing đọc/ghi, câu hỏi đúng không phải "route có nhanh hơn không" mà là "nếu dữ liệu này cũ hơn X giây, hậu quả nghiệp vụ là gì".
+```sql
+UPDATE products SET stock = stock - 1 WHERE id = 55 AND stock > 0 RETURNING stock;
+-- 0 dòng nghĩa là hết hàng
+```
 
-## Failure modes
+Xem thêm [upsert và race condition](../04-concurrency-and-locking/05-upserts-race-conditions-and-safe-concurrency-patterns.md).
 
-- 🔴 **Read-your-write expectation trên replica**: giả định user luôn thấy ngay kết quả hành động của chính họ khi đọc từ replica.
-- 🔴 **Route mọi GET sang replica mặc định**: coi "đọc" là một khái niệm đồng nhất, không phân biệt loại đọc nhạy cảm với độ mới hay không.
-- 🔴 **Workflow quyết định business logic bằng stale state**: check-then-act (claim job, trừ kho, xác nhận trạng thái) đọc từ replica rồi hành động dựa trên kết quả đó ở nơi khác.
-- 🔴 **Không đặt kỳ vọng rõ ràng cho end-user/nội bộ** về độ trễ của dữ liệu report/dashboard đọc từ replica — dẫn tới câu hỏi "sao số liệu không khớp" lặp lại liên tục.
+## 5. Routing ở tầng kết nối
 
-## Debugging hints
+libpq (và nhiều driver) nhận nhiều host:
 
-- Khi nghi ngờ bug "vừa update xong nhưng đọc lại vẫn thấy cũ", câu hỏi đầu tiên: request đọc đó có đi qua replica không, và lag hiện tại là bao nhiêu (`pg_stat_replication`).
-- Với worker/job processing, luôn kiểm tra: bước đọc để chọn job và bước cập nhật trạng thái "đã claim" có nằm trên cùng một node và cùng một transaction không.
-- Log rõ node nào (`primary`/`replica`) phục vụ mỗi query trong tầng data access, để khi có bug "dữ liệu không nhất quán" có thể truy vết ngay không cần đoán.
+```text
+# cho ghi
+postgresql://app@db1:5432,db2:5432/shop?target_session_attrs=read-write
+# cho đọc (PG14+), chia ngẫu nhiên (load_balance_hosts từ PG16)
+postgresql://app@db1:5432,db2:5432,db3:5432/shop?target_session_attrs=prefer-standby&load_balance_hosts=random
+```
 
-## Safe HA/DR patterns
+| Cách | Ưu | Nhược |
+|---|---|---|
+| Hai connection pool trong app (primary, replica) | Rõ ràng, quyết định theo từng use case | Lập trình viên phải chọn đúng |
+| `target_session_attrs` của driver | Không cần proxy, tự tìm primary sau failover | Chỉ kiểm tra lúc mở kết nối |
+| Proxy (HAProxy + health check, pgpool-II) | App không biết topology | Proxy phân loại SQL dễ sai với function có ghi |
 
-- ✅ Dùng `RETURNING` để trả lại giá trị vừa ghi thay vì đọc lại từ nơi khác (loại bỏ hoàn toàn rủi ro read-your-write cho trường hợp đơn giản).
-- ✅ Với luồng nghiệp vụ cần đọc-rồi-quyết định (check-then-act), luôn giữ cả đọc và ghi trong cùng transaction trên primary.
-- ✅ Với dashboard/report chấp nhận stale, hiển thị rõ mốc thời gian dữ liệu ("Số liệu tính tới HH:mm") để người dùng tự đặt kỳ vọng đúng.
-- ✅ Nếu cần route linh hoạt, cân nhắc pattern "sticky read" — trong cùng session, các đọc tiếp theo sau một ghi sẽ tạm thời ưu tiên primary trong một khoảng thời gian ngắn.
+PostgreSQL không tự chuyển `SELECT` sang replica, và PgBouncer không tách đọc/ghi. Xem [chương connection management](../08-connection-management/02-pgbouncer-session-vs-transaction-vs-statement-pooling.md).
 
-## Interview lens
+Nên ghi log node nào phục vụ mỗi query để truy vết khi có báo cáo "dữ liệu không khớp".
 
-**Interviewer thường hỏi**: "Hệ thống có read-replica, khi nào bạn route query đọc sang đó?"
+## 6. Lỗi thường gặp
 
-- ❌ Câu trả lời yếu: "Mọi query SELECT đều route sang replica để giảm tải primary."
-- ✅ Câu trả lời mạnh: Quyết định dựa trên việc query đó có phải coordination-sensitive hay không — nếu nó phụ thuộc vào một ghi gần đây (đặc biệt của chính request đó) hoặc là một phần của check-then-act quyết định hành động tiếp theo (claim job, trừ kho, xác nhận thanh toán), phải route về primary bất kể chi phí tải. Chỉ những đọc thực sự độc lập với ghi gần đây và nghiệp vụ chấp nhận độ trễ (report, dashboard, analytics) mới nên route sang replica — vì bản chất WAL-replay khiến replica luôn có một độ trễ khác 0 so với primary.
+- ❌ Route mọi `SELECT`/GET sang replica. ✅ Mặc định primary, chuyển từng query đã rà soát.
+- ❌ Thêm replica "để scale đọc" mà không audit query hiện có. ✅ Liệt kê các luồng claim, check-then-act trước.
+- ❌ Dashboard không ghi mốc thời gian dữ liệu. ✅ Hiển thị "tính tới HH:mm".
+- ❌ Sticky read theo thời gian rồi coi là đảm bảo. ✅ Cần đảm bảo thật thì dùng LSN.
+- ❌ Không có đường lui khi replica chết hoặc trễ. ✅ Loại replica vượt ngưỡng lag khỏi pool, nhưng tính xem primary có chịu nổi tải dồn về không.
 
-## Mini scenarios
+## 7. Câu hỏi phỏng vấn
 
-1. **Trang "Đơn hàng của tôi" hiển thị trạng thái `orders.status` ngay sau khi user vừa đặt hàng** — nếu route sang replica, có rủi ro hiển thị trạng thái cũ; cân nhắc route riêng cho đơn hàng "vừa tạo trong X phút gần nhất" về primary.
-2. **Team thêm read-replica để "scale đọc" nhưng không audit lại toàn bộ query hiện có trước khi route** — một số endpoint claim job vô tình bị route sang replica, gây xử lý trùng job hàng loạt trong production.
-3. **Dashboard nội bộ hiển thị `activity_logs` từ replica nhưng không ghi rõ mốc thời gian dữ liệu** — nhân viên vận hành hiểu nhầm số liệu là real-time, đưa ra quyết định dựa trên dữ liệu trễ vài phút mà không biết.
+> [!question]- Khi nào route query đọc sang replica?
+> Khi query không phụ thuộc ghi vừa xảy ra, không dùng để quyết định ghi tiếp, và nghiệp vụ chịu được trễ. Còn lại về primary, hoặc dùng cơ chế chờ LSN.
 
-## Key takeaways
+> [!question]- Làm read-your-writes với replica thế nào?
+> Theo mức tăng dần: `RETURNING`, sticky read, lưu LSN và so `pg_last_wal_replay_lsn()`, `WAIT FOR LSN` (PG19), `remote_apply`.
 
-- 🧠 Replica luôn có độ trễ khác 0 — câu hỏi đúng là "nghiệp vụ này có chịu được độ trễ đó không", không phải "replica có nhanh không".
-- 🧠 Coordination-sensitive reads (check-then-act, read-your-write) phải luôn về primary; replica-safe reads là loại độc lập với ghi gần đây và chấp nhận độ trễ.
-- 🧠 Worker claim job là ví dụ kinh điển của anti-pattern route sai — đọc và claim phải cùng transaction, cùng node (primary).
-- 🧠 Stale read có thể là bug nghiệp vụ thật (xử lý trùng, bán vượt tồn kho), không chỉ là vấn đề UX.
+> [!question]- Đọc trong `REPEATABLE READ` trên replica có nhất quán không?
+> Nhất quán trong transaction (một snapshot), nhưng snapshot đó vẫn là quá khứ so với primary. Nhất quán khác với tươi. Ngoài ra hot standby không hỗ trợ `SERIALIZABLE`.
 
-## Why this matters in production
+## Tham khảo
 
-Đây là nơi lý thuyết replication chuyển hóa trực tiếp thành hành vi ứng dụng. Một quyết định routing sai (route claim-job hoặc read-your-write sang replica) không gây lỗi ngay lập tức trong môi trường test (lag rất thấp), mà chỉ xuất hiện dưới tải cao hoặc khi lag tăng đột biến trong production — khiến nó trở thành loại bug rất khó tái hiện và dễ bị đổ oan cho nguyên nhân khác.
+- [Hot Standby](https://www.postgresql.org/docs/current/hot-standby.html)
+- [WAIT](https://www.postgresql.org/docs/19/sql-wait.html)
+- [synchronous_commit](https://www.postgresql.org/docs/current/runtime-config-wal.html#GUC-SYNCHRONOUS-COMMIT)
+- [libpq connection strings](https://www.postgresql.org/docs/current/libpq-connect.html)
 
-## Xem tiếp / Liên kết liên quan
+---
 
-- ➡️ [`04-failover-promotion-and-ha-trade-offs.md`](04-failover-promotion-and-ha-trade-offs.md) — điều gì xảy ra với routing này khi primary đổi vai trò.
-- 🔗 [`02-replication-lag-slots-and-backpressure.md`](02-replication-lag-slots-and-backpressure.md) — cơ chế lag làm nền cho mọi caveat ở file này.
-- 🔗 [`04-concurrency-and-locking/05-upserts-race-conditions-and-safe-concurrency-patterns.md`](../04-concurrency-and-locking/05-upserts-race-conditions-and-safe-concurrency-patterns.md) — `FOR UPDATE SKIP LOCKED` cho claim pattern an toàn trên primary.
-- ⬅️ [README phase này](README.md)
+⬅️ Bài trước: [Replication lag, slot và backpressure](02-replication-lag-slots-and-backpressure.md) · ➡️ Bài sau: [Failover, promotion và HA](04-failover-promotion-and-ha-trade-offs.md)

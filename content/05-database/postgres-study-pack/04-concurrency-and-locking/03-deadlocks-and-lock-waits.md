@@ -1,180 +1,158 @@
-# 03 — Deadlocks và Lock Waits
+---
+title: "Deadlock và lock wait"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Deadlock và lock wait
 
-Đây là loại sự cố production phổ biến nhất liên quan tới concurrency. Sau file này, bạn phải phân biệt được "đang chờ lock bình thường" với "deadlock", biết đọc `pg_locks`/`pg_stat_activity` để tìm ra ai đang chặn ai, và biết ứng dụng nên phản ứng thế nào khi gặp deadlock — không phải retry mù.
+> [!summary] Tóm tắt 30 giây
+> - **Lock wait**: xếp hàng, sẽ xong khi người giữ kết thúc. **Deadlock**: chờ vòng tròn, không bao giờ tự xong.
+> - Sau `deadlock_timeout` (1s), PostgreSQL phát hiện vòng và huỷ **một** transaction (`40P01`).
+> - Chữa gốc: **khoá theo một thứ tự cố định**.
+> - "Query treo" hãy nhìn `wait_event_type` và `pg_blocking_pids` trước khi xem plan.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: wait bình thường vs deadlock](#what-actually-happens-wait-bình-thường-vs-deadlock)
-- [Transaction timeline: deadlock #1 — inventory/orders](#transaction-timeline-deadlock-1--inventoryorders)
-- [Transaction timeline: deadlock #2 — tasks/payments/shipments](#transaction-timeline-deadlock-2--taskspaymentsshipments)
-- [Lock timeout vs statement timeout vs deadlock detection](#lock-timeout-vs-statement-timeout-vs-deadlock-detection)
-- [Bảng: symptom → likely cause → how to verify → fix direction](#bảng-symptom--likely-cause--how-to-verify--fix-direction)
-- [`pg_locks` và `pg_stat_activity` — nghĩ gì khi đọc](#pg_locks-và-pg_stat_activity--nghĩ-gì-khi-đọc)
-- [Safe patterns](#safe-patterns)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Chờ hay chậm](#1-chờ-hay-chậm)
+- [2. Tái hiện deadlock](#2-tái-hiện-deadlock)
+- [3. Cách tránh](#3-cách-tránh)
+- [4. Ba loại timeout](#4-ba-loại-timeout)
+- [5. Ai đang chặn ai](#5-ai-đang-chặn-ai)
+- [6. Ghi log và metric](#6-ghi-log-và-metric)
+- [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
 
-## Mental model
+## 1. Chờ hay chậm
 
-```mermaid
-flowchart LR
-    W["Wait bình thường: A giữ lock, B chờ A xong — B SẼ được tiếp tục"] --> WOK["Kết thúc khi A commit/rollback"]
-    D["Deadlock: A chờ B, B chờ A — vòng lặp khép kín"] --> DOK["Postgres BẮT BUỘC hủy 1 bên (deadlock detected)"]
-```
-
-❌ Hiểu lầm phổ biến: "Deadlock là lỗi hiếm, gặp thì retry là xong."
-
-✅ Thực tế: deadlock là **triệu chứng** của một vấn đề thiết kế — thứ tự lock không nhất quán giữa các transaction. Retry che giấu triệu chứng chứ không sửa nguyên nhân; nếu tải tăng, tần suất deadlock sẽ tăng theo cho tới khi retry cũng không cứu được throughput.
-
-## What actually happens: wait bình thường vs deadlock
-
-**Wait bình thường**: Transaction B cần lock mà Transaction A đang giữ. B đơn giản là **xếp hàng chờ**. Đây là hành vi đúng và cần thiết — không phải bug. B sẽ được tiếp tục ngay khi A commit hoặc rollback.
-
-**Deadlock**: Transaction A đang giữ lock X, chờ lock Y. Transaction B đang giữ lock Y, chờ lock X. **Không bên nào có thể tiến triển** — đây là vòng lặp khép kín (cycle) trong đồ thị chờ (wait-for graph). PostgreSQL chạy một tiến trình định kỳ (mặc định mỗi `deadlock_timeout` = 1s) để phát hiện cycle này, và khi phát hiện, **chủ động hủy (ROLLBACK) một trong hai transaction** để phá vỡ vòng lặp — báo lỗi `deadlock detected` cho transaction bị chọn hủy.
-
-⚠️ Điểm quan trọng hay bị bỏ sót: **"query chậm" nhiều khi thực ra là đang chờ lock**, không phải chậm do I/O hay plan tệ. Cách phân biệt:
-
-| Triệu chứng | Đang chờ lock | Chậm do I/O/plan tệ |
+| | Đang chờ lock | Plan tệ hoặc I/O |
 |---|---|---|
-| `pg_stat_activity.wait_event_type` | `Lock` | `IO` hoặc `NULL` (đang CPU-bound) |
-| `EXPLAIN ANALYZE` chạy riêng lẻ | Nhanh | Chậm |
-| Nhiều session cùng "đứng hình" cùng lúc | Có, đặc biệt các session động vào cùng dòng/bảng | Không nhất thiết liên quan tới nhau |
-| Hủy transaction đang giữ lock | Các session khác lập tức tiếp tục | Không thay đổi gì |
+| `wait_event_type` | `Lock` | `IO` hoặc NULL |
+| CPU database | Thấp | Cao hoặc I/O cao |
+| Chạy riêng query đó | Nhanh | Vẫn chậm |
 
-## Transaction timeline: deadlock #1 — inventory/orders
-
-```mermaid
-sequenceDiagram
-    participant A as Transaction A (order #1: mua product 501, 502)
-    participant B as Transaction B (order #2: mua product 502, 501)
-    A->>A: UPDATE products SET stock=stock-1 WHERE id=501 -> lock hàng 501
-    B->>B: UPDATE products SET stock=stock-1 WHERE id=502 -> lock hàng 502
-    A->>A: UPDATE products SET stock=stock-1 WHERE id=502 -> CHỜ (B đang giữ 502)
-    B->>B: UPDATE products SET stock=stock-1 WHERE id=501 -> CHỜ (A đang giữ 501)
-    Note over A,B: A chờ B, B chờ A -> DEADLOCK. Sau deadlock_timeout, Postgres hủy 1 bên.
-```
-
-**Nguyên nhân gốc**: A xử lý sản phẩm theo thứ tự `[501, 502]`, B xử lý theo thứ tự `[502, 501]` — thứ tự lock ngược nhau giữa 2 transaction.
-
-**Fix**: luôn sort danh sách `product_id` trong `order_items` theo `id` tăng dần trước khi lock/update — đảm bảo mọi transaction lock theo cùng một thứ tự tuyệt đối.
-
-```sql
--- An toàn: luôn cập nhật theo thứ tự product_id tăng dần
-UPDATE products SET stock = stock - oi.qty
-FROM (SELECT product_id, qty FROM order_items WHERE order_id = 9001 ORDER BY product_id) oi
-WHERE products.id = oi.product_id;
-```
-
-## Transaction timeline: deadlock #2 — tasks/payments/shipments
+## 2. Tái hiện deadlock
 
 ```mermaid
 sequenceDiagram
-    participant A as Transaction A (xử lý payment cho order #9001)
-    participant B as Transaction B (xử lý shipment cho order #9001)
-    A->>A: SELECT * FROM payments WHERE order_id=9001 FOR UPDATE -> lock payments row
-    B->>B: SELECT * FROM shipments WHERE order_id=9001 FOR UPDATE -> lock shipments row
-    A->>A: UPDATE shipments SET status='held' WHERE order_id=9001 -> CHỜ (B đang giữ shipments)
-    B->>B: UPDATE payments SET status='refund_pending' WHERE order_id=9001 -> CHỜ (A đang giữ payments)
-    Note over A,B: A giữ payments chờ shipments, B giữ shipments chờ payments -> DEADLOCK
+    participant A
+    participant DB
+    participant B
+    A->>DB: UPDATE inv 501
+    B->>DB: UPDATE inv 502
+    A->>DB: UPDATE inv 502 (chờ B)
+    B->>DB: UPDATE inv 501 (chờ A)
+    DB-->>B: ERROR 40P01
 ```
 
-**Nguyên nhân gốc**: Hai quy trình nghiệp vụ khác nhau (xử lý payment, xử lý shipment) đều động tới **cả hai bảng** nhưng theo thứ tự khác nhau, và mỗi transaction "ôm" quá nhiều bước nghiệp vụ (payment + shipment) trong một giao dịch.
+```text
+-- session B
+UPDATE inv SET stock=stock-1 WHERE id=501;
+ERROR:  40P01: deadlock detected
+DETAIL:  Process 7558 waits for ShareLock on transaction 79854; blocked by process 7550.
+         Process 7550 waits for ShareLock on transaction 79855; blocked by process 7558.
+HINT:  See server log for query details.
+CONTEXT:  while updating tuple (0,1) in relation "inv"
+COMMIT;
+ROLLBACK
+```
 
-**Fix**: tách nhỏ transaction theo đúng trách nhiệm (transaction xử lý payment chỉ động tới `payments`, phát event/queue riêng để service khác xử lý `shipments`), hoặc nếu bắt buộc phải sửa cả hai trong 1 transaction thì quy ước thứ tự cố định (luôn lock `payments` trước `shipments`, ở mọi nơi trong codebase).
+Log server ghi thêm câu lệnh của cả hai process:
 
-## Lock timeout vs statement timeout vs deadlock detection
+```text
+	Process 7558: UPDATE inv SET stock=stock-1 WHERE id=501;
+	Process 7550: UPDATE inv SET stock=stock-1 WHERE id=502;
+```
 
-| Cơ chế | Kiểm soát gì | Cấu hình | Khi nào kích hoạt |
-|---|---|---|---|
-| `deadlock_timeout` | Thời gian chờ trước khi Postgres **kiểm tra** có cycle chờ hay không | Mặc định 1s | Chỉ chạy kiểm tra cycle sau khi 1 session đã chờ lock đủ lâu — không phải interval quét toàn hệ thống liên tục |
-| `lock_timeout` | Thời gian tối đa 1 session chịu **chờ để lấy được 1 lock cụ thể** trước khi tự hủy statement | Tắt mặc định (0 = chờ vô hạn) | Áp dụng cho mọi kiểu chờ lock, kể cả khi không có deadlock thực sự — chỉ đơn giản là chờ quá lâu |
-| `statement_timeout` | Thời gian tối đa **toàn bộ statement** được phép chạy, bất kể đang chờ lock hay đang tính toán | Tắt mặc định | Áp dụng chung, không phân biệt nguyên nhân chậm |
+Session A tiếp tục và commit. Toàn bộ việc của B bị huỷ, kể cả update `502` đã làm trước đó.
 
-📌 Phân biệt quan trọng: `lock_timeout` hủy vì **chờ lock** quá lâu (dù không có deadlock); deadlock detection hủy vì phát hiện **cycle chờ lẫn nhau**, không phụ thuộc thời gian chờ tuyệt đối miễn cycle đã hình thành đủ `deadlock_timeout`.
+## 3. Cách tránh
 
-## Bảng: symptom → likely cause → how to verify → fix direction
-
-| Symptom | Likely cause | How to verify | Fix direction |
-|---|---|---|---|
-| Query "treo", CPU database thấp | Đang chờ lock | `pg_stat_activity.wait_event_type = 'Lock'` | Tìm session đang giữ lock qua `pg_locks`, xử lý theo `04-` nếu là long transaction |
-| Log xuất hiện `deadlock detected` | Hai transaction lock chéo thứ tự | Đọc chi tiết log deadlock (Postgres liệt kê rõ 2 process, 2 câu query, 2 lock đang giữ/chờ) | Chuẩn hóa thứ tự lock, rút ngắn transaction |
-| Nhiều session cùng chờ 1 session cụ thể | Session đó giữ lock quá lâu (long transaction/idle in transaction) | `pg_stat_activity` xem session đó ở trạng thái gì (`idle in transaction`?) và đã chạy bao lâu | Xem `04-long-transactions-and-idle-in-transaction.md` |
-| Throughput giảm dần khi tải tăng, không có lỗi cụ thể | Contention tăng do lock diện rộng hoặc transaction dài dưới tải cao | So sánh `pg_stat_activity` lúc tải cao vs tải thấp, đếm số session ở trạng thái `Lock` | Thu hẹp phạm vi transaction, xem lại điều kiện `WHERE` có chọn lọc không |
-
-## `pg_locks` và `pg_stat_activity` — nghĩ gì khi đọc
-
-Không cần thuộc lòng từng cột — điều quan trọng là **tư duy join 2 view này để trả lời 1 câu hỏi**: "session nào đang giữ lock mà session khác đang chờ, và câu query của cả hai là gì?"
+1. **Thứ tự cố định**, ví dụ luôn theo `id` tăng dần:
 
 ```sql
-SELECT
-    blocked.pid AS blocked_pid,
-    blocked_activity.query AS blocked_query,
-    blocking.pid AS blocking_pid,
-    blocking_activity.query AS blocking_query,
-    blocking_activity.state AS blocking_state
-FROM pg_locks blocked
-JOIN pg_stat_activity blocked_activity ON blocked.pid = blocked_activity.pid
-JOIN pg_locks blocking ON blocking.locktype = blocked.locktype
-    AND blocking.database IS NOT DISTINCT FROM blocked.database
-    AND blocking.relation IS NOT DISTINCT FROM blocked.relation
-    AND blocking.pid != blocked.pid
-    AND blocking.granted
-JOIN pg_stat_activity blocking_activity ON blocking.pid = blocking_activity.pid
-WHERE NOT blocked.granted;
+BEGIN;
+SELECT id FROM products WHERE id IN (502, 501) ORDER BY id FOR UPDATE;
+UPDATE products SET stock = stock - 1 WHERE id IN (501, 502);
+COMMIT;
 ```
 
-📌 Cột đáng chú ý nhất trong `pg_stat_activity` khi debug: `state` (`idle in transaction` là dấu hiệu cảnh báo), `wait_event_type`/`wait_event` (đang chờ gì), `query_start`/`xact_start` (đã chạy/mở transaction bao lâu).
+`UPDATE ... WHERE id IN (...)` hay `UPDATE ... FROM` **không** bảo đảm thứ tự khoá, nên cần `SELECT ... ORDER BY ... FOR UPDATE` trước.
 
-## Safe patterns
+2. Thống nhất thứ tự **giữa các bảng**: luôn `orders` rồi `payments` rồi `shipments`, ở mọi luồng code.
+3. Transaction ngắn.
+4. Lấy lock mạnh nhất ngay từ đầu, tránh nâng cấp từ `FOR SHARE` lên `FOR UPDATE` (hai transaction cùng làm là deadlock).
+5. Index cho cột foreign key.
+6. Batch insert hay upsert nhiều row: sắp theo khoá trước khi gửi.
 
-- ✅ **Stable lock ordering**: mọi transaction cần lock nhiều dòng/nhiều bảng phải theo cùng một thứ tự cố định trong toàn bộ codebase (ví dụ luôn sort theo `id`, luôn lock `payments` trước `shipments`).
-- ✅ **Shorten transaction**: gom logic thuần database vào 1 transaction ngắn, tách các bước gọi API bên ngoài/logic chậm ra khỏi transaction.
-- ✅ **Split operation**: nếu 1 transaction phải động tới nhiều bảng không liên quan nghiệp vụ chặt chẽ, cân nhắc tách thành nhiều transaction nhỏ + cơ chế outbox/event để đảm bảo eventual consistency thay vì 1 transaction ôm đồm.
-- ✅ **Retry có ý nghĩa**: khi bắt được `deadlock detected` (SQLSTATE `40P01`), retry là hợp lý **miễn là** thao tác idempotent và có backoff — không phải bắt lỗi rồi lặp vô hạn ngay lập tức.
+Vẫn phải **retry** `40P01`, vì deadlock không loại trừ được hoàn toàn. Xem [vòng retry](01-isolation-levels-and-anomalies.md#6-retry).
 
-## Failure modes
+## 4. Ba loại timeout
 
-- 🔴 **Khóa resource theo thứ tự không nhất quán**: nguyên nhân gốc của gần như mọi deadlock thực tế — 2 quy trình nghiệp vụ khác nhau chạm cùng tập bảng/dòng nhưng theo thứ tự khác nhau.
-- 🔴 **Transaction ôm quá nhiều business step**: 1 transaction vừa update payment, vừa update shipment, vừa ghi audit log, vừa gọi external API — càng nhiều thao tác trong 1 transaction, càng nhiều cơ hội xung đột thứ tự lock với transaction khác.
-- 🔴 **Catch lỗi rồi retry mù không backoff/không idempotent**: retry ngay lập tức không backoff dưới tải cao có thể khuếch đại deadlock thành "deadlock storm"; retry một thao tác không idempotent (ví dụ `INSERT` không có unique constraint) có thể tạo dữ liệu trùng khi retry thành công sau khi lần đầu đã có side-effect một phần.
-- 🔴 **Coi deadlock là lỗi hiếm nên bỏ qua**: dưới tải thấp deadlock hiếm gặp vì cửa sổ thời gian giao nhau giữa 2 transaction nhỏ; khi tải tăng, tần suất giao nhau tăng phi tuyến — hệ thống "chạy tốt nhiều tháng" có thể đột ngột deadlock dồn dập khi traffic tăng đột biến (sale, campaign).
+| Tham số | Giới hạn | Mặc định | Lỗi |
+|---|---|---|---|
+| `deadlock_timeout` | Chờ bao lâu thì **kiểm tra** vòng (không huỷ nếu không có vòng) | 1s | `40P01` |
+| `lock_timeout` | Chờ **một** lock | 0 (tắt) | `55P03` |
+| `statement_timeout` | Cả câu lệnh | 0 | `57014` |
 
-## Debugging hints
+```text
+SET statement_timeout='500ms';
+SELECT pg_sleep(2);
+ERROR:  57014: canceling statement due to statement timeout
+```
 
-- Log Postgres khi deadlock xảy ra (`log_lock_waits = on` giúp log cả trường hợp chờ lâu dù chưa phải deadlock) sẽ liệt kê rõ: 2 process, loại lock, câu query của từng bên — đọc kỹ đoạn `DETAIL:` trong log trước khi phỏng đoán.
-- Muốn biết ai đang chặn ai tại một thời điểm bất kỳ (không chỉ lúc deadlock): chạy câu join `pg_locks`/`pg_stat_activity` ở trên.
-- Muốn phân biệt "chờ lock" với "chậm do plan tệ": kiểm tra `wait_event_type` trước khi mất thời gian phân tích `EXPLAIN`.
+`lock_timeout` nên nhỏ hơn `statement_timeout`. Đặt theo role hoặc database thay vì toàn server:
 
-## Interview lens
+```sql
+ALTER ROLE api_user SET lock_timeout = '3s';
+ALTER ROLE api_user SET statement_timeout = '15s';
+```
 
-**Interviewer thường hỏi**: "Bạn debug một API bị treo đột ngột trong production như thế nào — nghi ngờ đầu tiên là gì?"
+## 5. Ai đang chặn ai
 
-- ❌ Câu trả lời yếu: "Chạy `EXPLAIN ANALYZE` xem query có chậm không."
-- ✅ Câu trả lời mạnh: Đầu tiên phân biệt "chậm do thực thi" hay "đang chờ lock" bằng `pg_stat_activity.wait_event_type`. Nếu là `Lock`, tìm session đang giữ lock (join `pg_locks`), kiểm tra session đó có phải long-running/idle in transaction không, rồi mới quyết định hủy session đó hay chờ. Chỉ khi loại trừ được nguyên nhân lock mới đi sâu vào `EXPLAIN ANALYZE`.
+```sql
+SELECT blocked.pid AS blocked_pid, blocked.wait_event_type, blocked.wait_event,
+       blocker.pid AS blocker_pid, blocker.application_name, blocker.state,
+       left(blocker.query, 45) AS blocker_last_query
+FROM pg_stat_activity blocked
+CROSS JOIN LATERAL unnest(pg_blocking_pids(blocked.pid)) AS b(pid)
+JOIN pg_stat_activity blocker ON blocker.pid = b.pid;
+```
 
-## Mini scenarios
+```text
+ blocked_pid | wait_event_type |  wait_event   | blocker_pid | application_name |        state        |              blocker_last_query
+        7788 | Lock            | transactionid |        7780 | api-checkout     | idle in transaction | SELECT stock FROM inv WHERE id=501 FOR UPDATE
+```
 
-1. **2 order cùng mua 2 sản phẩm chung nhưng thứ tự khác nhau trong giỏ hàng** — deadlock #1 ở trên; fix bằng sort `product_id` trước khi update.
-2. **Service xử lý payment và service xử lý shipment cùng update chéo bảng của nhau trong 1 transaction lớn** — deadlock #2 ở trên; fix bằng tách trách nhiệm hoặc chuẩn hóa thứ tự lock.
-3. **Sau khi tăng gấp đôi traffic dịp sale, log xuất hiện hàng loạt `deadlock detected` dù code không đổi** — dấu hiệu cửa sổ giao nhau giữa các transaction tăng do tải, không phải bug mới; cần xem lại có thể giảm phạm vi transaction hoặc chuẩn hóa thứ tự lock để giảm tần suất cycle.
+Đọc: thủ phạm **không đang chạy gì**, nó `idle in transaction`. `query` chỉ là câu **cuối cùng** nó chạy, không nhất thiết là câu đã lấy lock. Đặt `application_name` cho từng service để biết ngay ai.
 
-## Key takeaways
+```sql
+SELECT pg_cancel_backend(7780);      -- huỷ câu đang chạy (vô dụng nếu đang idle)
+SELECT pg_terminate_backend(7780);   -- đóng session, rollback
+```
 
-- 🧠 Wait bình thường và deadlock khác nhau ở chỗ: wait là hàng đợi một chiều, deadlock là vòng lặp chờ lẫn nhau — Postgres tự phát hiện và hủy 1 bên.
-- 🧠 "Query treo" thường là đang chờ lock, không phải I/O/plan tệ — kiểm tra `wait_event_type` trước khi phân tích plan.
-- 🧠 Nguyên nhân gốc của deadlock gần như luôn là thứ tự lock không nhất quán giữa các transaction khác nhau chạm cùng tập tài nguyên.
-- 🧠 `lock_timeout` (chờ lock quá lâu) khác `statement_timeout` (statement chạy quá lâu) khác deadlock detection (phát hiện cycle).
-- 🧠 Retry sau deadlock chỉ an toàn khi thao tác idempotent và có backoff — không phải bắt lỗi rồi lặp mù.
+Nếu có chuỗi chặn, đi ngược tới session đầu chuỗi (không bị ai chặn). `SELECT * FROM pg_locks WHERE NOT granted;` cho thấy lock đang chờ.
 
-## Xem tiếp / Liên kết liên quan
+## 6. Ghi log và metric
 
-- ➡️ [`04-long-transactions-and-idle-in-transaction.md`](04-long-transactions-and-idle-in-transaction.md) — vì sao session giữ lock lâu lại nguy hiểm hơn bản thân việc có lock.
-- 🔗 [`02-row-table-and-advisory-locks.md`](02-row-table-and-advisory-locks.md) — các loại lock cụ thể có thể gây ra deadlock.
-- ⬅️ [README phase này](README.md)
+```conf
+log_lock_waits = on     # log khi chờ lâu hơn deadlock_timeout
+```
+
+Mặc định tắt tới bản 18, **bật từ bản 19**. Bản 19 còn thêm view `pg_stat_lock` thống kê theo loại lock. Số deadlock: `SELECT datname, deadlocks FROM pg_stat_database;`.
+
+## 7. Câu hỏi phỏng vấn
+
+> [!question]- API treo, làm gì đầu tiên?
+> Xem `pg_stat_activity` (state, wait_event), `pg_blocking_pids`, tìm đầu chuỗi chặn, terminate nếu cần, rồi sửa nguyên nhân (transaction giữ quá lâu, DDL xếp hàng).
+
+> [!question]- Vì sao `UPDATE` một câu vẫn deadlock?
+> Một câu update nhiều row khoá từng row theo thứ tự plan quét. Hai câu quét ngược thứ tự nhau là đủ.
+
+## Tham khảo
+
+- [Deadlocks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS)
+- [Lock management parameters](https://www.postgresql.org/docs/current/runtime-config-locks.html)
+- [Statement behavior timeouts](https://www.postgresql.org/docs/current/runtime-config-client.html)
+
+---
+
+Trước: [Lock](02-row-table-and-advisory-locks.md) · Sau: [Long transaction](04-long-transactions-and-idle-in-transaction.md)

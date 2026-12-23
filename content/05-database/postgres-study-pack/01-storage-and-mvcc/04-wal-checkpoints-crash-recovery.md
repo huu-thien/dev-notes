@@ -1,207 +1,219 @@
-# 📝 WAL, Checkpoints, Crash Recovery
+---
+title: "WAL, checkpoint và crash recovery"
+status: done
+---
 
-## Mục tiêu học
+# WAL, checkpoint và crash recovery
 
-Hiểu chính xác điều gì đảm bảo dữ liệu **không mất** khi PostgreSQL bất ngờ crash (mất điện, OOM kill, kernel panic) — ngay cả khi phần lớn thay đổi vẫn còn nằm trong RAM chưa được ghi xuống data file. Sau file này, bạn phải xóa bỏ mental model "commit xong nghĩa là dữ liệu đã nằm gọn gàng trong file bảng trên đĩa" — và hiểu WAL mới thực sự là nguồn sự thật bền vững.
+> [!summary] Tóm tắt 30 giây
+> - `COMMIT` đảm bảo **WAL** đã xuống đĩa, không đảm bảo data file đã cập nhật.
+> - **Checkpoint** ghi dirty page xuống data file, giới hạn lượng WAL phải replay.
+> - Lần sửa đầu tiên của mỗi page sau checkpoint ghi **cả page** vào WAL (full-page image).
+> - WAL cũng là nền của replication, PITR và logical decoding.
 
 ## Mục lục
 
-- [Practical understanding](#practical-understanding)
-- [Mental model](#mental-model)
-- [Key mechanics](#key-mechanics)
-- [Query / update examples và điều gì xảy ra với WAL](#query--update-examples-và-điều-gì-xảy-ra-với-wal)
-- [Trade-offs](#trade-offs)
-- [Anti-patterns](#anti-patterns)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Operational implications](#operational-implications)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
+- [1. Vì sao cần WAL](#1-vì-sao-cần-wal)
+- [2. Nhìn thấy WAL record thật](#2-nhìn-thấy-wal-record-thật)
+- [3. Checkpoint](#3-checkpoint)
+- [4. Full-page write](#4-full-page-write)
+- [5. Crash recovery](#5-crash-recovery)
+- [6. Đánh đổi độ bền: synchronous_commit và fsync](#6-đánh-đổi-độ-bền-synchronous_commit-và-fsync)
+- [7. Giám sát](#7-giám-sát)
+- [8. Lỗi thường gặp](#8-lỗi-thường-gặp)
+- [9. Câu hỏi phỏng vấn](#9-câu-hỏi-phỏng-vấn)
 
-## Practical understanding
+## 1. Vì sao cần WAL
 
-Khi bạn `COMMIT` một transaction, PostgreSQL **không** đảm bảo rằng thay đổi đã được ghi vào file dữ liệu (heap/index) trên đĩa tại thời điểm đó. Điều nó đảm bảo là: **bản ghi mô tả thay đổi đó đã nằm an toàn trong WAL (Write-Ahead Log)**, đã được `fsync` xuống đĩa. Data file thật (chứa heap/index) có thể được cập nhật **muộn hơn nhiều**, thông qua tiến trình checkpoint chạy nền.
-
-Đây là lý do tên gọi "Write-Ahead": log phải được ghi **trước** khi thay đổi tương ứng được áp dụng vào data file — không phải ngược lại.
-
-## Mental model
+Một transaction sửa nhiều page nằm rải rác. Ghi và `fsync` từng page lúc commit thì chậm, và crash giữa chừng để lại dữ liệu nửa vời. Thay vào đó: ghi **tuần tự** một nhật ký mô tả thay đổi, `fsync` nhật ký, còn page ghi sau.
 
 ```mermaid
 sequenceDiagram
-    participant Tx as Transaction (UPDATE orders)
-    participant WAL as WAL trên đĩa (append-only)
-    participant Buf as Shared Buffers (RAM)
-    participant Data as Data files (heap/index trên đĩa)
-
-    Tx->>Buf: Áp dụng thay đổi vào page trong RAM (page trở thành "dirty")
-    Tx->>WAL: Ghi WAL record mô tả thay đổi
-    WAL-->>Tx: fsync hoàn tất -> COMMIT được xác nhận với client
-    Note over Buf,Data: Dirty page CHƯA được ghi xuống Data files ngay
-    Note over Buf,Data: Checkpoint (định kỳ) sẽ flush dirty page sau
-    Buf->>Data: [Sau này] Checkpoint flush dirty page xuống Data files
+    participant T as Backend
+    participant B as Shared buffers
+    participant W as pg_wal
+    participant D as Data files
+    T->>B: sửa page (dirty)
+    T->>W: thêm WAL record
+    T->>W: COMMIT record + fsync
+    W-->>T: client nhận COMMIT
+    B->>D: checkpointer / bgwriter ghi sau
 ```
 
-**Điểm mấu chốt**: tại thời điểm `COMMIT` trả về thành công cho client, dữ liệu **chắc chắn an toàn** (vì đã nằm trong WAL đã fsync) — nhưng data file vật lý của bảng `orders` có thể **chưa hề thay đổi** cho tới checkpoint tiếp theo. Nếu PostgreSQL crash ngay sau đó, khi khởi động lại, nó sẽ đọc WAL và "phát lại" (replay) đúng thay đổi đó vào data file — đây là **crash recovery**.
+Quy tắc write-ahead: page chỉ được ghi xuống data file sau khi WAL mô tả nó đã bền vững. Mỗi page lưu **LSN** (vị trí trong WAL) của thay đổi cuối cùng.
 
-## Key mechanics
+## 2. Nhìn thấy WAL record thật
 
-### WAL record chứa gì
+```sql
+SELECT pg_current_wal_lsn();          -- LSN trước
+BEGIN;
+INSERT INTO snap_p VALUES (1,1);
+UPDATE snap_p SET stock = 2 WHERE id = 1;
+DELETE FROM snap_p WHERE id = 1;
+COMMIT;
+SELECT pg_current_wal_lsn();          -- LSN sau
+```
 
-Mỗi WAL record mô tả một thay đổi vật lý ở mức thấp (VD: "page X của relation Y, tại offset Z, thay đổi thành giá trị này") — đủ chi tiết để có thể **phát lại chính xác** thay đổi đó mà không cần biết ngữ nghĩa SQL ban đầu. Đây là lý do WAL cũng là nền tảng của **replication** (replica chỉ cần nhận và áp WAL record, không cần "hiểu" SQL — xem lại [`00-overview/02-postgres-core-mental-model.md`, mục 11](../00-overview/02-postgres-core-mental-model.md#11-replication-nhân-bản-wal-sang-nơi-khác)).
-
-### Checkpoint: "chốt sổ" định kỳ
-
-Checkpoint là một tiến trình chạy định kỳ (theo thời gian `checkpoint_timeout` hoặc khi lượng WAL sinh ra vượt `max_wal_size`, tùy điều kiện nào tới trước) thực hiện: flush toàn bộ dirty page trong shared buffers xuống data file, sau đó ghi một bản ghi đặc biệt vào WAL đánh dấu "checkpoint hoàn tất tại đây". Ý nghĩa của mốc này: **mọi thay đổi trước checkpoint chắc chắn đã nằm trong data file** — khi crash recovery, PostgreSQL chỉ cần replay WAL **từ checkpoint gần nhất trở đi**, không cần replay lại từ đầu lịch sử.
+`snap_p(id int PRIMARY KEY, stock int)`. Đọc bằng `pg_waldump -p $PGDATA/pg_wal -s <trước> -e <sau>` (rút gọn cột):
 
 ```text
-Checkpoint càng THƯA (checkpoint_timeout lớn):
-  + Ít overhead I/O từ việc flush thường xuyên
-  - WAL tích lũy nhiều hơn giữa 2 checkpoint -> crash recovery mất nhiều thời gian hơn
-  - Nhiều dirty page tích lũy -> khi checkpoint xảy ra, có thể gây "spike" I/O đột ngột
-
-Checkpoint càng DÀY (checkpoint_timeout nhỏ):
-  + Crash recovery nhanh hơn (ít WAL cần replay)
-  + I/O flush trải đều hơn, ít spike
-  - Overhead flush thường xuyên hơn, có thể ảnh hưởng throughput ghi
+rmgr: Heap        len (rec/tot): 54/330, tx: 942, desc: INSERT off: 7 ... FPW
+rmgr: Btree       len (rec/tot): 53/133, tx: 942, desc: INSERT_LEAF off: 1 ... FPW
+rmgr: Heap        len (rec/tot): 71/ 71, tx: 942, desc: HOT_UPDATE old_off: 7, new_off: 8
+rmgr: Heap        len (rec/tot): 54/ 54, tx: 942, desc: DELETE off: 8, infobits: [KEYS_UPDATED]
+rmgr: Transaction len (rec/tot): 34/ 34, tx: 942, desc: COMMIT
 ```
 
-### Crash recovery: phát lại WAL từ checkpoint
+WAL ghi thay đổi **ở mức page**, không phải câu SQL. `FPW` là full-page write. Từ bản 15 có `pg_walinspect` để xem bằng SQL.
 
-Khi PostgreSQL khởi động sau một crash (không tắt sạch/`shutdown` bình thường), nó tự động vào chế độ recovery:
+## 3. Checkpoint
+
+Checkpoint ghi mọi dirty page xuống data file rồi ghi mốc vào WAL. WAL trước mốc (redo point) không còn cần cho crash recovery và có thể tái sử dụng, trừ khi replication slot, archiving hoặc `wal_keep_size` giữ lại.
+
+Kích hoạt khi một trong hai tới trước: hết `checkpoint_timeout`, hoặc WAL sắp vượt `max_wal_size`. Ngoài ra còn lệnh `CHECKPOINT`, base backup, shutdown.
+
+| Tham số | Mặc định | Ý nghĩa |
+|---|---|---|
+| `checkpoint_timeout` | 5min | Khoảng cách tối đa |
+| `max_wal_size` | 1GB | Mốc **mềm** kích hoạt checkpoint, không phải trần cứng |
+| `min_wal_size` | 80MB | Giữ sẵn để tái sử dụng |
+| `checkpoint_completion_target` | 0.9 | Trải I/O trên 90% chu kỳ (mặc định từ bản 14) |
+| `full_page_writes` | on | |
+| `wal_level` | replica | |
+| `wal_segment_size` | 16MB | |
+
+| Checkpoint | Thưa | Dày |
+|---|---|---|
+| Lượng full-page image | Ít | Nhiều |
+| Crash recovery | Lâu hơn | Nhanh hơn |
+| Đĩa cho WAL | Nhiều hơn | Ít hơn |
+
+Cấu hình thường gặp cho hệ ghi nhiều: tăng `max_wal_size` để checkpoint chủ yếu theo thời gian, rồi đo thời gian recovery.
+
+## 4. Full-page write
+
+Page PostgreSQL 8 KB thường lớn hơn đơn vị ghi nguyên tử của đĩa/OS. Crash giữa lúc ghi có thể để lại page nửa cũ nửa mới (**torn page**). Vì vậy lần sửa **đầu tiên** sau checkpoint ghi nguyên page vào WAL.
+
+```sql
+CHECKPOINT;
+-- đo LSN quanh hai update liên tiếp trên cùng page
+UPDATE vb SET v = v + 1 WHERE id = 1;
+UPDATE vb SET v = v + 1 WHERE id = 2;
+```
+
+```text
+ first_after_ckpt | second
+------------------+--------
+            13936 |    112
+```
+
+Cùng một thao tác, lần đầu tốn gấp hơn 100 lần WAL. `EXPLAIN` cũng cho biết:
+
+```sql
+EXPLAIN (ANALYZE, WAL, COSTS OFF, TIMING OFF) UPDATE vb SET v = v + 1;
+```
+
+```text
+ Update on vb (actual rows=0 loops=1)
+   WAL: records=30021 fpi=144 bytes=2841592
+```
+
+`fpi` là số full-page image. `wal_compression` (mặc định `off`) nén các image này: `pglz`, `lz4`, `zstd` (bản 15+). Từ bản 19, `on` chọn phương pháp tốt nhất có sẵn thay vì luôn `pglz`.
+
+## 5. Crash recovery
 
 ```mermaid
 flowchart TB
-    Start["PostgreSQL khởi động sau crash"] --> Find["Tìm checkpoint record gần nhất trong WAL"]
-    Find --> Replay["Replay tuần tự mọi WAL record từ checkpoint đó trở đi"]
-    Replay --> Apply["Áp dụng lại thay đổi vào data file (kể cả với transaction đã commit nhưng chưa flush)"]
-    Apply --> Rollback["Transaction chưa từng COMMIT (dở dang lúc crash) bị bỏ qua/rollback ngầm"]
-    Rollback --> Ready["Database sẵn sàng phục vụ, đúng trạng thái tại thời điểm crash"]
+    A["Khởi động, thấy không shutdown sạch"] --> B["Đọc pg_control, tìm redo point"]
+    B --> C["Replay WAL từ đó tới hết"]
+    C --> D["Ghi checkpoint, mở cho kết nối"]
 ```
 
-Vì mỗi WAL record mô tả thay đổi **vật lý cụ thể**, việc replay là xác định (deterministic) — kết quả sau replay luôn giống hệt trạng thái đúng đắn tại thời điểm crash, bất kể crash xảy ra giữa chừng một checkpoint hay ngay sau khi commit.
+PostgreSQL chỉ **redo**, không có pha undo. Transaction chưa commit lúc crash coi như aborted: tuple của nó vô hình nhờ MVCC, vacuum dọn sau.
 
-### `full_page_writes` — vì sao WAL đôi khi lớn hơn dự kiến
+Ví dụ: webhook thanh toán cập nhật `payments.status = 'succeeded'`, commit xong, server mất điện 2 giây sau. Data file còn giá trị cũ, nhưng replay WAL khôi phục đúng.
 
-Ngay sau một checkpoint, lần ghi đầu tiên vào mỗi page thường kèm theo **toàn bộ nội dung page** (không chỉ phần thay đổi) vào WAL — vì nếu crash xảy ra giữa lúc OS đang ghi dở page đó xuống đĩa (torn page), PostgreSQL cần bản sao đầy đủ của page để khôi phục chính xác thay vì chỉ áp một phần thay đổi lên page có thể đã hỏng một phần. Cơ chế này (`full_page_writes`, bật mặc định) là lý do khối lượng WAL tăng đột biến ngay sau mỗi checkpoint trên hệ thống ghi nhiều.
+Điều đó chỉ đúng nếu đĩa thật sự thực hiện `fsync`. Ổ có write cache không có nguồn dự phòng mà báo "đã ghi" thì vẫn mất dữ liệu. Data checksum (mặc định bật khi `initdb` từ bản 18) giúp **phát hiện** page hỏng, không tự sửa.
 
-## Query / update examples và điều gì xảy ra với WAL
+> [!note]
+> Crash recovery trong bài này mô tả theo tài liệu, không được mô phỏng khi kiểm chứng.
 
-Xét thao tác tạo đơn hàng (schema e-commerce), gộp nhiều bảng trong một transaction:
+## 6. Đánh đổi độ bền: synchronous_commit và fsync
+
+| `synchronous_commit` | `COMMIT` trả về khi | Crash primary có mất commit đã báo? |
+|---|---|---|
+| `on` (mặc định) | WAL fsync ở primary (và standby đồng bộ nếu có) | Không |
+| `remote_apply` | Standby đồng bộ đã replay | Không, và đọc standby thấy ngay |
+| `remote_write` | Standby đã ghi vào OS | Không (primary) |
+| `local` | Chỉ fsync ở primary | Không (primary), standby có thể thiếu |
+| `off` | Chưa fsync | **Có thể mất** vài trăm ms cuối, database vẫn nhất quán |
 
 ```sql
 BEGIN;
-INSERT INTO orders (user_id, status, total_cents) VALUES (42, 'pending', 250000);
-INSERT INTO order_items (order_id, product_id, quantity, unit_price_cents)
-VALUES (currval('orders_id_seq'), 77, 2, 125000);
-UPDATE products SET stock = stock - 2 WHERE id = 77;
+SET LOCAL synchronous_commit = off;   -- chỉ cho log không quan trọng
+INSERT INTO activity_logs (tenant_id, entity_type, entity_id, action)
+VALUES (7, 'task', 1, 'viewed');
 COMMIT;
 ```
 
-Ở mức khái niệm, quá trình này sinh ra một chuỗi WAL record tương ứng: bản ghi cho tuple mới trong `orders`, bản ghi cho tuple mới trong `order_items`, bản ghi cho tuple mới trong `products` (do UPDATE tạo tuple mới — xem lại `02-mvcc-row-versions.md`), và cuối cùng một bản ghi `COMMIT`. Chỉ khi bản ghi `COMMIT` đã được `fsync` xuống WAL, client mới nhận được xác nhận giao dịch thành công — **bất kể** 3 page tương ứng trong heap `orders`/`order_items`/`products` đã được flush xuống data file hay chưa.
+> [!warning] `fsync = off` khác hẳn
+> `synchronous_commit = off` chỉ mất các transaction gần nhất. `fsync = off` có thể **hỏng cả database** khi crash. Chỉ dùng cho dữ liệu dựng lại được.
 
-Nếu PostgreSQL crash **ngay sau khi client nhận COMMIT thành công** nhưng **trước** checkpoint tiếp theo, khi khởi động lại, cả 3 thay đổi trên sẽ được replay từ WAL — đảm bảo `orders`, `order_items`, `products` đều nhất quán đúng như tại thời điểm commit, không thiếu bảng nào.
+Commit nhiều transaction nhỏ: gộp thành batch giảm số lần fsync hiệu quả hơn mọi tham số.
 
-## Trade-offs
+## 7. Giám sát
 
-| Quyết định | Lợi ích | Cái giá |
-|---|---|---|
-| `full_page_writes = on` (mặc định) | An toàn trước torn page khi crash giữa lúc OS ghi dở | WAL tăng đột biến ngay sau mỗi checkpoint |
-| Checkpoint thưa (`checkpoint_timeout` lớn, `max_wal_size` lớn) | Giảm overhead flush thường xuyên | Crash recovery lâu hơn; I/O có thể dồn cục khi checkpoint xảy ra |
-| Checkpoint dày | Crash recovery nhanh, I/O trải đều hơn | Overhead flush thường xuyên hơn |
-| Đồng bộ WAL với disk mỗi commit (`synchronous_commit = on`, mặc định) | Đảm bảo durability tuyệt đối theo từng commit | Mỗi commit chờ fsync thật — có độ trễ tương ứng tốc độ đĩa |
-
-## Anti-patterns
-
-### Anti-pattern 1 — Nghĩ COMMIT nghĩa là data đã "nằm đẹp" trong heap file
-
-**Vì sao nhìn có vẻ ổn**: Với ứng dụng thông thường, bạn `SELECT` ngay sau `COMMIT` và luôn thấy dữ liệu mới — vì buffer cache (RAM) phục vụ đọc, không cần chờ data file thật.
-
-**Vì sao sai lệch nguy hiểm**: Dẫn tới hiểu lầm khi debug công cụ can thiệp trực tiếp vào file (backup thủ công bằng copy file trong lúc server đang chạy, không qua cơ chế `pg_basebackup`) — bản copy đó **không nhất quán** vì thiếu phần thay đổi chỉ tồn tại trong WAL/buffer.
-
-**Cách hiểu đúng**: Durability được đảm bảo bởi WAL, không phải bởi trạng thái tức thời của data file. Backup vật lý đúng cách luôn cần kết hợp base backup + WAL (xem `07-replication-and-ha/05-backup-restore-pitr.md`, sẽ mở rộng ở phần sau).
-
-### Anti-pattern 2 — Nghĩ WAL chỉ liên quan tới replication
-
-**Vì sao nhìn có vẻ ổn**: Đội vận hành thường chỉ "gặp" khái niệm WAL khi cấu hình replication, nên gắn nhầm WAL = replication.
-
-**Vì sao sai lệch nguy hiểm**: Bỏ qua vai trò WAL trong crash recovery của **chính instance đó** (không cần replica nào) — dẫn tới cấu hình sai `wal_level` hoặc dọn WAL archive quá sớm mà không nhận ra ảnh hưởng tới khả năng phục hồi cục bộ.
-
-**Cách hiểu đúng**: WAL là nền tảng durability của **mọi** instance PostgreSQL, có replication hay không. Replication chỉ là một cách sử dụng thêm của WAL (stream nó sang nơi khác).
-
-### Anti-pattern 3 — Tune checkpoint mù quáng theo "best practice" tìm được trên mạng
-
-**Vì sao nhìn có vẻ ổn**: Tăng `max_wal_size`/`checkpoint_timeout` lên rất cao vì đọc được "giảm checkpoint tăng performance".
-
-**Vì sao nguy hiểm**: Đúng một phần — giảm tần suất flush có thể tăng throughput ghi ngắn hạn, nhưng đồng thời tăng đáng kể **thời gian crash recovery** (nhiều WAL cần replay hơn) và tăng rủi ro "spike" I/O khi checkpoint cuối cùng cũng phải xảy ra.
-
-**Cách hiểu đúng**: Tune checkpoint là bài toán đánh đổi giữa throughput ghi thường ngày và thời gian phục hồi khi crash — cần đo cụ thể theo workload, không áp dụng con số chung chung.
-
-## Failure modes
-
-- **RTO (thời gian phục hồi) tăng bất ngờ sau khi tune checkpoint quá thưa** — một crash bình thường lẽ ra phục hồi trong vài giây có thể mất nhiều phút vì lượng WAL tích lũy giữa 2 checkpoint quá lớn.
-- **WAL archive đầy đĩa** khi cấu hình archiving/replication nhưng WAL không được dọn kịp (VD: replication slot bị bỏ quên — xem lại Glossary "Replication Slot") — có thể khiến toàn bộ instance primary **ngừng nhận ghi** vì hết dung lượng lưu WAL.
-- **Backup vật lý không nhất quán** nếu thực hiện bằng cách copy file trực tiếp mà không kết hợp đúng WAL tương ứng — phục hồi từ bản backup này có thể cho dữ liệu sai lệch hoặc corrupt.
-
-## Debugging hints
+Bản **16 trở về trước** dùng `pg_stat_bgwriter` (`checkpoints_timed`, `checkpoints_req`). Từ **bản 17** số liệu checkpoint chuyển sang `pg_stat_checkpointer`:
 
 ```sql
--- Xem thời điểm checkpoint gần nhất và số liệu liên quan
-SELECT * FROM pg_stat_bgwriter;
--- Chú ý: checkpoints_timed (checkpoint theo lịch) vs checkpoints_req (checkpoint bị ép vì đầy WAL)
--- Nếu checkpoints_req chiếm tỷ lệ lớn -> max_wal_size có thể đang quá nhỏ cho khối lượng ghi hiện tại
+-- bản 16
+SELECT checkpoints_timed, checkpoints_req, buffers_checkpoint FROM pg_stat_bgwriter;
 
--- Xem vị trí WAL hiện tại (LSN) để theo dõi tốc độ sinh WAL theo thời gian
-SELECT pg_current_wal_lsn();
-
--- Trên bảng ghi nhiều, theo dõi write pattern qua thời gian
-SELECT relname, n_tup_ins, n_tup_upd, n_tup_del
-FROM pg_stat_user_tables
-ORDER BY (n_tup_ins + n_tup_upd + n_tup_del) DESC
-LIMIT 10;
+-- bản 17 trở lên
+SELECT num_timed, num_requested, buffers_written FROM pg_stat_checkpointer;
 ```
 
-Nếu `checkpoints_req` (checkpoint bị ép do WAL đầy) cao hơn nhiều so với `checkpoints_timed` (checkpoint theo lịch), đây là dấu hiệu rõ ràng `max_wal_size` đang quá nhỏ so với tốc độ ghi thực tế của hệ thống — checkpoint đang bị "dồn ép" thay vì diễn ra êm theo lịch.
+```sql
+SELECT wal_records, wal_fpi, pg_size_pretty(wal_bytes) FROM pg_stat_wal;   -- bản 14+
+SELECT slot_name, active,
+       pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained
+FROM pg_replication_slots;
+```
 
-## Operational implications
+`requested` cao hơn nhiều so với `timed` là dấu hiệu `max_wal_size` nhỏ (trừ khi do lệnh thủ công hay backup). Log `checkpoints are occurring too frequently` nói cùng điều đó.
 
-- Theo dõi tỷ lệ `checkpoints_req` / `checkpoints_timed` là chỉ số vận hành quan trọng để biết cấu hình `max_wal_size` có phù hợp với workload ghi hiện tại hay không.
-- RTO (thời gian phục hồi sau crash) phụ thuộc trực tiếp vào lượng WAL cần replay — cần đo thử (không chỉ đọc tài liệu) để biết checkpoint hiện tại tạo ra RTO thực tế bao lâu.
-- Dung lượng đĩa dành cho WAL (và WAL archive nếu có) cần được giám sát riêng biệt với dung lượng data file — hết dung lượng WAL có thể khiến instance ngừng nhận ghi hoàn toàn, nghiêm trọng hơn nhiều so với hết dung lượng data thông thường.
+## 8. Lỗi thường gặp
 
-## Interview lens
+❌ Backup bằng cách copy thư mục dữ liệu khi server đang chạy.
+✅ Dùng `pg_basebackup` hoặc công cụ backup hiểu WAL. Xem [backup và PITR](../07-replication-and-ha/05-backup-base-backup-and-point-in-time-recovery.md).
 
-**Câu hỏi thường gặp**: *"Nếu PostgreSQL crash ngay sau khi COMMIT trả về thành công nhưng trước khi dữ liệu được ghi xuống file bảng, dữ liệu có bị mất không?"*
+❌ Xoá file trong `pg_wal` bằng tay khi đầy đĩa.
+✅ Database có thể không khởi động được. Tìm nguyên nhân giữ WAL: slot, `archive_command` lỗi, `wal_keep_size`.
 
-Câu trả lời có chiều sâu cần khẳng định **không mất**, và giải thích được vì sao: COMMIT chỉ được xác nhận sau khi WAL record tương ứng đã `fsync` xuống đĩa; data file (heap) có thể chưa được cập nhật tại thời điểm đó, nhưng khi PostgreSQL khởi động lại, nó tìm checkpoint gần nhất và **replay** toàn bộ WAL record từ đó trở đi — bao gồm cả transaction vừa commit — để khôi phục đúng trạng thái. Nên nhấn mạnh: đây chính là ý nghĩa của "Write-Ahead" trong tên gọi WAL.
+❌ Tắt `full_page_writes` để giảm WAL.
+✅ Chỉ an toàn khi storage đảm bảo ghi nguyên page. Hãy nén WAL hoặc giãn checkpoint.
 
-Câu trả lời **yếu** thường trả lời mơ hồ "PostgreSQL có cơ chế đảm bảo an toàn" mà không giải thích được vai trò cụ thể của WAL và checkpoint trong quá trình đó.
+❌ Nghĩ `max_wal_size` chặn được đĩa đầy.
+✅ Đặt `max_slot_wal_keep_size` và cảnh báo dung lượng.
 
-## Mini scenarios
+## 9. Câu hỏi phỏng vấn
 
-### Scenario 1 — Heavy write workload gây checkpoint dồn dập
+> [!question]- Crash ngay sau COMMIT, trước khi data file được ghi, có mất dữ liệu không?
+> Không (với `synchronous_commit` khác `off` và đĩa fsync thật). COMMIT record đã bền vững, recovery replay từ redo point.
 
-Hệ thống ghi `events`/`event_payloads` (schema event/log) với tốc độ vài nghìn insert/giây. `max_wal_size` cấu hình mặc định quá nhỏ so với tốc độ này khiến checkpoint bị ép xảy ra liên tục (`checkpoints_req` cao) thay vì theo lịch êm ả — gây spike I/O định kỳ ảnh hưởng tới latency ghi của toàn hệ thống, không chỉ bảng `events`.
+> [!question]- Vì sao WAL tăng vọt ngay sau checkpoint?
+> Full-page image cho lần sửa đầu của mỗi page. Giãn checkpoint và bật `wal_compression` làm giảm.
 
-### Scenario 2 — Crash ngay sau commit, trước khi heap page được flush
+> [!question]- PostgreSQL có undo log không?
+> Không. Phiên bản cũ nằm trong heap, abort chỉ đánh dấu XID. Vì vậy recovery chỉ redo, còn chi phí dọn dẹp dồn cho vacuum.
 
-Một transaction cập nhật `payments.status = 'succeeded'` sau khi nhận webhook từ cổng thanh toán, COMMIT thành công, và server crash 2 giây sau đó (trước checkpoint tiếp theo). Khi khởi động lại, PostgreSQL replay WAL, khôi phục đúng `payments.status = 'succeeded'` — hệ thống không mất giao dịch đã xác nhận, dù data file vật lý tại thời điểm crash vẫn còn giữ giá trị cũ.
+## Tham khảo
 
-### Scenario 3 — WAL bloat do replication slot bị bỏ quên
+- [Reliability and WAL](https://www.postgresql.org/docs/current/wal.html)
+- [WAL Configuration](https://www.postgresql.org/docs/current/wal-configuration.html)
+- [pg_waldump](https://www.postgresql.org/docs/current/pgwaldump.html), [pg_walinspect](https://www.postgresql.org/docs/current/pgwalinspect.html)
+- [PostgreSQL 17 release notes](https://www.postgresql.org/docs/17/release-17.html)
 
-Một replication slot được tạo cho một consumer thử nghiệm, sau đó consumer đó bị xóa nhưng **slot không được xóa theo**. Primary tiếp tục giữ lại toàn bộ WAL cho slot đó (vì về lý thuyết consumer có thể quay lại đọc tiếp), khiến dung lượng WAL trên đĩa tăng liên tục dù checkpoint vẫn chạy bình thường — cuối cùng gây đầy đĩa nếu không phát hiện kịp.
+---
 
-## Key takeaways
-
-- ✅ COMMIT đảm bảo WAL đã `fsync` xuống đĩa — không đảm bảo data file (heap/index) đã được cập nhật ngay lập tức.
-- ✅ Checkpoint là mốc "chốt sổ" định kỳ: mọi thay đổi trước đó chắc chắn đã nằm trong data file, giới hạn lượng WAL cần replay khi crash recovery.
-- ✅ Crash recovery là quá trình xác định: tìm checkpoint gần nhất, replay tuần tự WAL record từ đó, khôi phục đúng trạng thái tại thời điểm crash.
-- ✅ Checkpoint thưa/dày là đánh đổi giữa overhead I/O thường ngày và thời gian phục hồi (RTO) khi crash — không có cấu hình đúng tuyệt đối cho mọi workload.
-- ✅ WAL là nền tảng chung cho cả crash recovery **và** replication — không phải khái niệm chỉ tồn tại vì replication.
-
-## Xem tiếp / Liên kết liên quan
-
-- ⬅️ Trước: [03 — Visibility, Vacuum, Freeze](03-visibility-vacuum-freeze.md)
-- ➡️ Sau: [05 — Transactions & Snapshots](05-transactions-and-snapshots.md)
-- 🔗 Replication dùng WAL: [`07-replication-and-ha/`](../07-replication-and-ha/README.md) (sẽ mở rộng ở phần sau)
-- 🔗 Backup/PITR dựa trên WAL: [`07-replication-and-ha/05-backup-restore-pitr.md`](../07-replication-and-ha/README.md) (sẽ mở rộng ở phần sau)
+Trước: [Visibility, vacuum, freeze](03-visibility-vacuum-freeze.md) · Sau: [Transaction và snapshot](05-transactions-and-snapshots.md)

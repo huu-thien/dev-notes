@@ -1,43 +1,63 @@
-# 06 — Partitioning & Large Tables
+---
+title: "Partitioning và bảng lớn"
+status: done
+---
 
-## 📌 Học gì ở đây?
+# Partitioning và bảng lớn
 
-Đây là phase nối tiếp trực tiếp `05-maintenance-and-bloat/` — nhiều case ở đó (`processing_jobs` tích lũy job cũ, `events`/`activity_logs` append-heavy) đã được nêu là ứng viên cần "archival hoặc partition". Phase này trả lời chính xác: partitioning giải quyết bài toán **lifecycle dữ liệu** (retention, archival, maintenance isolation, recent-window query) — **không phải** công cụ tăng tốc mặc định cho mọi bảng lớn.
+> [!summary] Tóm tắt 30 giây
+> - Partitioning tách một bảng logic thành nhiều bảng vật lý theo **partition key**.
+> - Lợi ích rõ nhất là **vòng đời dữ liệu**: bỏ cả một partition thay vì `DELETE` hàng loạt, vacuum/reindex từng phần.
+> - Query chỉ nhanh hơn khi predicate khớp partition key (**partition pruning**). Không khớp thì có thể chậm hơn bảng thường.
+> - Nó **không** thay thế index, statistics hay việc viết query đúng.
 
-❌ Hiểu lầm phổ biến nhất: "Table lớn thì phải partition để nhanh hơn."
+## Thứ tự đọc
 
-✅ Thực tế: partitioning không tự động chữa stats tệ, query shape tệ, join design tệ, hay chọn sai index — nó chỉ thu hẹp phạm vi tìm kiếm (qua pruning) **khi và chỉ khi** query predicate khớp với partition key, và mang lại lợi ích vận hành rõ rệt nhất ở khâu retention/archival (`DROP`/`DETACH PARTITION` thay vì `DELETE` hàng loạt).
+1. [Khi nào partitioning giúp, khi nào không](01-when-partitioning-helps-and-when-it-does-not.md): chẩn đoán trước khi đổi schema, có bảng dữ liệu mẫu để chạy thử.
+2. [Range, list, hash](02-range-list-hash-partitioning.md): chọn kiểu và key, default partition, ràng buộc unique.
+3. [Partition pruning, query shape và index](03-partition-pruning-query-shape-and-index-strategy.md): phần quan trọng nhất.
+4. [Retention, archival và drop partition](04-retention-archival-and-drop-partition-patterns.md): lock, `DETACH CONCURRENTLY`, tự động hóa.
+5. [Anti-pattern và chi phí vận hành](05-partitioning-anti-patterns-and-operational-costs.md): quá nhiều partition, migrate bảng đang chạy.
 
-## 📋 Thứ tự đọc
+Ít thời gian: đọc bài 1, 3, 5.
 
-1. [`01-when-partitioning-helps-and-when-it-does-not.md`](01-when-partitioning-helps-and-when-it-does-not.md) — **file định hướng**: dấu hiệu thực sự cần partition, và khi nào vấn đề nằm ở chỗ khác.
-2. [`02-range-list-hash-partitioning.md`](02-range-list-hash-partitioning.md) — chọn đúng kiểu partition theo workload (time-based, category, hay spread load).
-3. [`03-partition-pruning-query-shape-and-index-strategy.md`](03-partition-pruning-query-shape-and-index-strategy.md) — **file xương sống**: pruning phụ thuộc chặt vào query shape, và partitioned table vẫn cần index đúng.
-4. [`04-retention-archival-and-drop-partition-patterns.md`](04-retention-archival-and-drop-partition-patterns.md) — vì sao `DROP`/`DETACH PARTITION` mạnh hơn `DELETE` hàng loạt cho retention/archival.
-5. [`05-partitioning-anti-patterns-and-operational-costs.md`](05-partitioning-anti-patterns-and-operational-costs.md) — tổng hợp anti-pattern thực chiến và chi phí vận hành.
+## Bản đồ vấn đề
 
-## ⭐ File xương sống nhất
-
-[`03-partition-pruning-query-shape-and-index-strategy.md`](03-partition-pruning-query-shape-and-index-strategy.md) — phần lớn lợi ích thực tế (hoặc thất bại) của partitioning phụ thuộc vào việc query có viết đúng để planner pruning được hay không; đây cũng là câu hỏi phỏng vấn kinh điển để phân biệt người hiểu cơ chế với người chỉ biết cú pháp `PARTITION BY`.
-
-## ⏱️ Nếu chỉ có ít thời gian, đọc gì trước?
-
-1. `01-when-partitioning-helps-and-when-it-does-not.md` — tránh quyết định partition sai ngay từ đầu.
-2. `03-partition-pruning-query-shape-and-index-strategy.md` — kỹ năng áp dụng ngay khi review query trên bảng đã partition.
-3. `05-partitioning-anti-patterns-and-operational-costs.md` — tránh các sai lầm vận hành phổ biến nhất.
-
-## 🗺️ Map nhanh: problem type → partitioning có giúp không → nếu không thì nghĩ gì trước
-
-| Problem type | Partitioning có giúp không? | Nếu không, nên nghĩ gì trước |
+| Vấn đề | Partitioning có giúp không | Nếu không, làm gì trước |
 |---|---|---|
-| Cần xóa hàng trăm triệu dòng dữ liệu cũ định kỳ (`events`, `audit_logs`) | ✅ Có — `DROP`/`DETACH PARTITION` gần như tức thời, không tạo dead tuple hàng loạt | — |
-| Query chậm do planner chọn Seq Scan dù có index | ❌ Không trực tiếp | Kiểm tra statistics freshness (`05-maintenance-and-bloat/03-`), thiết kế index (`03-indexing/`) trước |
-| Table to do dữ liệu lịch sử tích lũy nhưng query chỉ cần "cửa sổ gần đây" | ✅ Có — recent-window query pruning tới ít partition, phần lớn bảng "lạnh" không bị chạm | — |
-| Table to, update/delete rất nhiều trên cùng ít dòng (bloat) | ❌ Không trực tiếp | Đây là vấn đề autovacuum tuning/fillfactor (`05-maintenance-and-bloat/`), không phải partitioning |
-| Query không bao giờ filter theo partition key dự kiến (ví dụ chỉ filter `user_id` trong khi định partition theo `created_at`) | ❌ Không — mọi partition đều bị quét | Xem lại partition key có khớp access pattern thật không, hoặc cân nhắc index thay vì partition |
-| Cần cô lập maintenance (vacuum/reindex) cho phần dữ liệu "nóng" khỏi phần "lạnh" | ✅ Có — mỗi partition có thống kê/autovacuum riêng | — |
+| Định kỳ xóa hàng trăm triệu dòng cũ (`events`, `audit_logs`) | Có: detach/drop partition, không sinh dead tuple | |
+| Bảng to vì lịch sử, query chỉ cần cửa sổ gần đây | Có, nếu query lọc theo cột thời gian | |
+| Muốn vacuum/reindex phần nóng tách khỏi phần lạnh | Có: mỗi partition được maintenance riêng | |
+| Planner chọn sai plan | Không | [Statistics](../05-maintenance-and-bloat/03-statistics-freshness-and-planner-health.md), [index](../03-indexing/02-multicolumn-covering-and-order.md) |
+| Bloat do update dồn vào ít dòng | Không trực tiếp | [Fillfactor và HOT](../05-maintenance-and-bloat/04-fillfactor-hot-updates-and-write-patterns.md) |
+| Query chỉ lọc `user_id`, định partition theo `created_at` | Không: mọi partition bị quét | Index, hoặc chọn key khác |
 
-## 🔗 Điều hướng
+## Phiên bản và môi trường ví dụ
 
-- ⬅️ Trước: [05 — Maintenance & Bloat](../05-maintenance-and-bloat/README.md)
-- ➡️ Sau: [07 — Replication & HA](../07-replication-and-ha/README.md)
+- Kết quả chạy trong các bài lấy từ **PostgreSQL 16.15**. Số liệu thời gian phụ thuộc máy, hãy nhìn vào hình dạng plan và số buffer.
+- Bản major mới nhất là **19**. Tính năng riêng của 17, 18, 19 được ghi rõ "từ bản N" và không nằm trong phần đã chạy.
+- PostgreSQL 14 đã hết hỗ trợ từ 2026-11-12.
+
+| Từ bản | Thay đổi đáng nhớ |
+|---|---|
+| 10 | Declarative partitioning (`PARTITION BY`) |
+| 11 | Hash partitioning, default partition, index tạo ở bảng cha, runtime pruning, `UPDATE` chuyển dòng giữa partition |
+| 12 | Foreign key trỏ **tới** bảng partitioned, `ATTACH PARTITION` dùng lock nhẹ hơn |
+| 14 | `DETACH PARTITION ... CONCURRENTLY` |
+| 17 | Identity column và exclusion constraint trên bảng partitioned |
+| 18 | Foreign key `NOT VALID` trên bảng partitioned, `VACUUM`/`ANALYZE ONLY`, lập plan với nhiều partition hiệu quả hơn, cấm unlogged partitioned table |
+| 19 | `COPY TO` chạy trực tiếp trên bảng partitioned, `max_locks_per_transaction` mặc định 128 |
+
+> [!warning] Không có MERGE / SPLIT PARTITION
+> `ALTER TABLE ... MERGE PARTITIONS` và `SPLIT PARTITION` **không có** trong PostgreSQL 19. Tính năng đã được commit trong giai đoạn phát triển rồi bị revert trước khi phát hành. Muốn gộp hay tách partition, bạn tự tạo bảng mới, chuyển dữ liệu, rồi detach/attach.
+
+## Tham khảo
+
+- [PostgreSQL: Table Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html)
+- [PostgreSQL: ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html)
+- [PostgreSQL 19 release notes](https://www.postgresql.org/docs/19/release-19.html)
+
+---
+
+- Trước: [Vận hành maintenance an toàn](../05-maintenance-and-bloat/05-safe-maintenance-operations-and-anti-patterns.md)
+- Bắt đầu: [Khi nào partitioning giúp](01-when-partitioning-helps-and-when-it-does-not.md)

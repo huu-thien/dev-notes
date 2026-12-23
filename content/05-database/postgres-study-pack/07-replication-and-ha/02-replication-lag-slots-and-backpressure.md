@@ -1,181 +1,277 @@
-# 02 — Replication Lag, Slots và Backpressure
+---
+title: "Replication lag, slot và backpressure"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Replication lag, slot và backpressure
 
-Đây là file nền cho toàn bộ phần còn lại của phase. Sau file này, bạn phải trả lời được: "lag" không phải một con số duy nhất với một nguyên nhân duy nhất — nó là một **pipeline nhiều giai đoạn**, và mỗi giai đoạn có nguyên nhân riêng, cách đo riêng, hướng sửa riêng. Bạn cũng phải giải thích được vì sao replication slot vừa là công cụ bảo vệ vừa là nguồn rủi ro.
+> [!summary] Tóm tắt 30 giây
+> - Lag là một **pipeline**: send → write → flush → replay. Mỗi chặng có nguyên nhân và cách sửa riêng.
+> - **Replication slot** giữ WAL cho consumer. Consumer chết mà slot còn thì **đĩa primary đầy dần**.
+> - Đặt `max_slot_wal_keep_size` (PG13+) và `idle_replication_slot_timeout` (PG18+) làm lưới an toàn.
+> - Query dài trên standby có thể bị huỷ (`conflict with recovery`) hoặc làm replay trễ.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: 4 giai đoạn của lag](#what-actually-happens-4-giai-đoạn-của-lag)
-- [Diagram: lag pipeline](#diagram-lag-pipeline)
-- [Lag không phải một con số với một nguyên nhân](#lag-không-phải-một-con-số-với-một-nguyên-nhân)
-- [Replication slot: bảo vệ gì, gây nguy hiểm gì](#replication-slot-bảo-vệ-gì-gây-nguy-hiểm-gì)
-- [Diagram: slot giữ WAL flow](#diagram-slot-giữ-wal-flow)
-- [Bảng: symptom → likely lag source → how to verify → fix direction](#bảng-symptom--likely-lag-source--how-to-verify--fix-direction)
-- [Ví dụ thực tế](#ví-dụ-thực-tế)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Safe HA/DR patterns](#safe-hadr-patterns)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Why this matters in production](#why-this-matters-in-production)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Bốn chặng của lag](#1-bốn-chặng-của-lag)
+- [2. Đo lag đúng cách](#2-đo-lag-đúng-cách)
+- [3. Replication slot](#3-replication-slot)
+- [4. Query conflict trên standby](#4-query-conflict-trên-standby)
+- [5. Bảng triệu chứng](#5-bảng-triệu-chứng)
+- [6. Lỗi thường gặp](#6-lỗi-thường-gặp)
+- [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Mental model
+## 1. Bốn chặng của lag
 
 ```mermaid
 flowchart LR
-    Gen["WAL record được tạo trên Primary (commit)"] --> Send["send: walsender gửi qua mạng"]
-    Send --> Write["write: walreceiver ghi vào WAL cục bộ standby"]
-    Write --> Flush["flush: fsync WAL xuống đĩa standby"]
-    Flush --> Replay["replay: startup process áp dụng vào heap/index"]
-    Replay --> Visible["Visible cho query trên standby"]
+    G["WAL sinh ra trên primary"] -->|send| W["standby ghi (write)"]
+    W -->|flush| F["standby fsync"]
+    F -->|replay| R["áp dụng vào page"]
+    R --> V["query nhìn thấy"]
 ```
 
-📌 "Lag" mà người ta hay nói tới thực chất là khoảng cách giữa **Gen** và **Visible** — nhưng khoảng cách đó tích lũy từ 4 giai đoạn con (send/write/flush/replay), mỗi giai đoạn có thể là nút thắt cổ chai độc lập.
+| Chặng | So hai mốc | Nguyên nhân thường gặp |
+|---|---|---|
+| **Send** | `pg_current_wal_lsn()` và `sent_lsn` | Mạng nghẽn, `walsender` thiếu CPU/IO |
+| **Write** | `sent_lsn` và `write_lsn` | Mạng, standby ghi chậm |
+| **Flush** | `write_lsn` và `flush_lsn` | Đĩa standby fsync chậm |
+| **Replay** | `flush_lsn` và `replay_lsn` | Xung đột với query trên standby, CPU/IO đọc page. Replay do **một process** làm, trong khi primary ghi bằng nhiều backend song song |
 
-## What actually happens: 4 giai đoạn của lag
+Replay thường là chặng hay nghẽn, nhưng hãy đo trước khi kết luận. Ngoài "standby chậm" còn một nguyên nhân khác hẳn: **primary sinh WAL tăng đột biến** (bulk load, update hàng loạt, `VACUUM FULL`, tạo index lớn).
 
-PostgreSQL expose trực tiếp 4 giai đoạn này qua `pg_stat_replication` (cột `write_lag`, `flush_lag`, `replay_lag`, cùng các LSN tương ứng `sent_lsn`, `write_lsn`, `flush_lsn`, `replay_lsn`):
+## 2. Đo lag đúng cách
 
-- **Send lag** (`sent_lsn` so với `pg_current_wal_lsn()` primary): WAL sender gửi chậm — thường do mạng chậm/nghẽn hoặc walsender bị nghẽn CPU.
-- **Write lag** (`write_lsn` so với `sent_lsn`): standby nhận nhưng chưa ghi kịp vào WAL cục bộ — thường do I/O standby chậm.
-- **Flush lag** (`flush_lsn` so với `write_lsn`): standby ghi nhưng chưa fsync xong — thường do đĩa standby chậm hoặc bận.
-- **Replay lag** (`replay_lsn` so với `flush_lsn`): đây là giai đoạn hay bị nghẽn nhất trong thực tế — startup process replay chậm hơn tốc độ WAL sinh ra, thường do: query đọc dài đang giữ lock trên standby (`hot_standby_feedback`/conflict), CPU standby yếu hơn primary, hoặc replay phải chờ conflict resolution.
+### Thí nghiệm: tạm dừng replay
 
-## Diagram: lag pipeline
+Cách tái hiện lag một cách chủ động (PostgreSQL 16.15):
 
-```mermaid
-sequenceDiagram
-    participant P as Primary (sinh WAL)
-    participant Net as Network
-    participant WR as Standby: walreceiver
-    participant Disk as Standby: disk (fsync)
-    participant Replay as Standby: startup process (replay)
-    P->>Net: send_lsn (tốc độ phụ thuộc mạng/walsender)
-    Net->>WR: write_lsn (tốc độ phụ thuộc I/O nhận)
-    WR->>Disk: flush_lsn (tốc độ phụ thuộc fsync đĩa standby)
-    Disk->>Replay: replay_lsn (tốc độ phụ thuộc CPU + conflict + tốc độ đọc trang)
-    Note over Replay: Đây thường là nút thắt lớn nhất trong thực tế production
+```sql
+-- standby
+SELECT pg_wal_replay_pause();
+
+-- primary
+UPDATE accounts SET email = 'new@example.com' WHERE id = 42;
+INSERT INTO events (payload) SELECT repeat('x', 100) FROM generate_series(1, 100000);
+
+SELECT application_name,
+       pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), sent_lsn)) AS send_gap,
+       pg_size_pretty(pg_wal_lsn_diff(sent_lsn, flush_lsn))           AS flush_gap,
+       pg_size_pretty(pg_wal_lsn_diff(flush_lsn, replay_lsn))         AS replay_gap,
+       write_lag, flush_lag, replay_lag
+FROM pg_stat_replication;
 ```
 
-## Lag không phải một con số với một nguyên nhân
+```text
+ application_name | send_gap | flush_gap | replay_gap |    write_lag    |    flush_lag    |   replay_lag
+------------------+----------+-----------+------------+-----------------+-----------------+-----------------
+ standby1         | 0 bytes  | 0 bytes   | 23 MB      | 00:00:00.000192 | 00:00:00.002725 | 00:00:01.982859
+```
 
-📌 Khi dashboard giám sát chỉ hiển thị "replication lag: 45 giây", con số đó **che giấu** giai đoạn nào đang là nút thắt. Team dễ mắc anti-pattern "cứ thấy lag là đổ lỗi mạng" — trong khi phần lớn lag production nghiêm trọng nằm ở **replay lag** (CPU/conflict trên standby) hoặc **WAL generation rate quá cao trên primary** (không phải vấn đề "chậm" ở standby, mà là primary sinh WAL nhanh hơn khả năng standby xử lý).
+Đọc kết quả: WAL đã **đến nơi và đã fsync** (hai gap đầu bằng 0), chỉ replay bị kẹt. Đổ lỗi cho mạng ở đây là sai. Chạy `pg_wal_replay_resume()` để tiếp tục.
 
-## Replication slot: bảo vệ gì, gây nguy hiểm gì
+`write_lag`, `flush_lag`, `replay_lag` là thời gian từ lúc primary flush WAL tới lúc nhận được xác nhận tương ứng từ standby. Khi hệ thống rảnh, chúng trở thành `NULL` hoặc giữ giá trị cũ, không phải "lag hiện tại".
 
-Replication slot (`pg_create_physical_replication_slot`) là cơ chế để primary **nhớ** rằng có một standby (hoặc consumer WAL khác) chưa lấy hết WAL tới một LSN nào đó — và **giữ lại** WAL segment cần thiết cho tới khi consumer đó xác nhận đã lấy xong, dù WAL segment đó đáng lẽ đã có thể bị dọn theo checkpoint thông thường.
+### Bẫy `now() - pg_last_xact_replay_timestamp()`
 
-- ✅ **Bảo vệ**: standby tạm ngắt kết nối (mạng chập chờn, restart bảo trì) vẫn có thể bắt kịp sau khi kết nối lại, vì WAL cần thiết chưa bị xóa.
-- 🔴 **Nguy hiểm**: nếu standby (hoặc consumer) **dừng lấy WAL vĩnh viễn** (crash, bị xóa, quên tắt slot) nhưng slot vẫn tồn tại, primary sẽ **giữ WAL vô thời hạn** — đĩa primary phình to liên tục cho tới khi hết dung lượng, ảnh hưởng trực tiếp tới khả năng ghi của toàn bộ hệ thống, không chỉ riêng replication.
+```sql
+-- standby đã bắt kịp hoàn toàn, chỉ là primary không ghi gì trong vài giây
+SELECT now() - pg_last_xact_replay_timestamp() AS delay,
+       pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() AS caught_up;
+--       delay      | caught_up
+--  00:00:04.317621 | t
+```
 
-## Diagram: slot giữ WAL flow
+❌ Cảnh báo chỉ dựa vào `delay` sẽ báo động giả lúc ít ghi.
+
+✅ Kết hợp với so sánh LSN:
+
+```sql
+SELECT CASE
+         WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN interval '0'
+         ELSE now() - pg_last_xact_replay_timestamp()
+       END AS replay_delay;
+```
+
+Công thức này không phát hiện được trường hợp **mất kết nối** (không nhận thêm gì thì receive bằng replay). Vì vậy phải giám sát thêm từ primary (standby có còn trong `pg_stat_replication` không) và `pg_stat_wal_receiver` trên standby.
+
+## 3. Replication slot
+
+### Bảo vệ gì, nguy hiểm gì
+
+Slot là ghi nhớ bền vững trên server: "consumer này mới lấy tới LSN X". Server **không xoá WAL** từ X trở đi.
+
+- ✅ Standby restart hay đứt mạng vẫn bắt kịp được.
+- ❌ Consumer biến mất mà slot còn: `pg_wal` phình tới khi hết đĩa, primary **PANIC và ngừng phục vụ**.
+- ❌ Slot còn giữ `xmin` / `catalog_xmin` (logical slot, hoặc `hot_standby_feedback`) sẽ chặn vacuum dọn dead tuple.
 
 ```mermaid
 flowchart TD
-    Slot["Replication slot ghi nhận: consumer đã lấy tới LSN X"] --> Keep["Primary giữ mọi WAL segment >= X, KHÔNG dọn dù checkpoint đã qua"]
-    Keep --> Case1{"Consumer còn hoạt động?"}
-    Case1 -->|Có, đang bắt kịp dần| OK["An toàn — WAL được dọn ngay sau khi consumer xác nhận đã lấy"]
-    Case1 -->|Không, consumer đã chết/bị quên| Danger["Nguy hiểm — WAL tích lũy vô hạn, disk primary đầy dần"]
+    S["Slot nhớ restart_lsn"] --> K["Giữ WAL từ restart_lsn"]
+    K --> Q{"Consumer còn sống?"}
+    Q -->|Có| OK["restart_lsn tiến lên, WAL cũ được dọn"]
+    Q -->|Không| D["WAL tích luỹ, đĩa đầy dần"]
+    D --> L{"Vượt max_slot_wal_keep_size?"}
+    L -->|Có| X["Slot bị vô hiệu (lost), WAL được dọn"]
 ```
 
-## Bảng: symptom → likely lag source → how to verify → fix direction
+### Thí nghiệm: slot mồ côi
 
-| Symptom | Likely lag source | How to verify | Fix direction |
+```sql
+SELECT pg_create_physical_replication_slot('orphan', true);  -- true: giữ WAL ngay
+INSERT INTO events (payload) SELECT repeat('x', 200) FROM generate_series(1, 200000);
+CHECKPOINT;
+
+SELECT slot_name, active, restart_lsn, wal_status, safe_wal_size,
+       pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained
+FROM pg_replication_slots ORDER BY 1;
+```
+
+```text
+ slot_name | active | restart_lsn | wal_status | safe_wal_size | retained
+-----------+--------+-------------+------------+---------------+----------
+ orphan    | f      | 0/3000028   | reserved   |               | 90 MB
+ standby1  | t      | 0/89B0E70   | reserved   |               | 0 bytes
+```
+
+Đặt giới hạn rồi ghi tiếp:
+
+```sql
+ALTER SYSTEM SET max_slot_wal_keep_size = '64MB';
+SELECT pg_reload_conf();
+-- ngay lúc này orphan: wal_status = unreserved, safe_wal_size = -10161776
+INSERT INTO events (payload) SELECT repeat('x', 200) FROM generate_series(1, 400000);
+CHECKPOINT;
+```
+
+```text
+ slot_name | active | restart_lsn | wal_status | safe_wal_size | retained
+-----------+--------+-------------+------------+---------------+----------
+ orphan    | f      |             | lost       |               |
+ standby1  | t      | 0/10C4C218  | reserved   |      70991336 | 0 bytes
+
+LOG:  invalidating obsolete replication slot "orphan"
+```
+
+| `wal_status` | Ý nghĩa |
+|---|---|
+| `reserved` | WAL cần thiết nằm trong `max_wal_size` |
+| `extended` | Đã vượt `max_wal_size` nhưng còn được giữ |
+| `unreserved` | Vượt giới hạn slot, WAL có thể bị xoá ở checkpoint tới, còn cứu được |
+| `lost` | Slot hỏng. Consumer phải dựng lại |
+
+Slot đã `lost` không dùng lại được:
+
+```sql
+SELECT pg_drop_replication_slot('orphan');
+```
+
+(`DROP_REPLICATION_SLOT` là lệnh của replication protocol, không phải SQL thường.)
+
+### Hai lưới an toàn
+
+| Tham số | Từ bản | Mặc định | Giới hạn theo |
 |---|---|---|---|
-| Replica lag tăng dần, dashboard chỉ báo "lag cao" chung chung | Không rõ giai đoạn nào — cần tách nhỏ | So sánh `write_lag`/`flush_lag`/`replay_lag` riêng trong `pg_stat_replication` | Xác định đúng giai đoạn trước khi hành động, không đổ lỗi mạng theo phản xạ |
-| `replay_lag` cao, `write_lag`/`flush_lag` thấp | Standby replay chậm — thường do query dài đang giữ lock, hoặc CPU standby yếu | `SELECT * FROM pg_stat_activity` trên standby tìm long-running query; kiểm tra CPU standby | Giảm `max_standby_streaming_delay` cân nhắc, tối ưu query dài trên standby, hoặc tăng tài nguyên standby |
-| Slot tồn tại, đĩa primary tăng liên tục dù ghi bình thường | Slot inactive (consumer chết) đang giữ WAL vô hạn | `SELECT slot_name, active, restart_lsn FROM pg_replication_slots;` — slot `active = false` kèm `restart_lsn` cũ là dấu hiệu rõ | Xóa slot không dùng nữa (`pg_drop_replication_slot`), hoặc khôi phục consumer nếu vẫn cần |
-| Lag tăng đột biến trong giờ cao điểm ghi | WAL generation rate trên primary tăng vọt (batch insert lớn, bulk update) vượt khả năng standby xử lý | So sánh tốc độ tăng `pg_current_wal_lsn()` trên primary theo thời gian với tốc độ `replay_lsn` tăng trên standby | Không phải lỗi "chậm" ở standby — cân nhắc giới hạn batch size, hoặc chấp nhận lag tạm thời trong burst |
-| Long transaction trên primary làm standby chậm theo | Long transaction giữ nhiều WAL chưa commit, cũng ảnh hưởng `hot_standby_feedback` gây conflict trên standby | Kiểm tra `pg_stat_activity` trên primary tìm transaction chạy lâu | Áp dụng kỷ luật long-transaction đã học ở [`04-concurrency-and-locking/04-`](../04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md) |
+| `max_slot_wal_keep_size` | 13 | `-1` (không giới hạn) | Dung lượng WAL slot được giữ |
+| `idle_replication_slot_timeout` | 18 | `0` (tắt) | Thời gian slot không có kết nối |
 
-## Ví dụ thực tế
-
-**Case 1 — replay chậm vì long-running report query trên standby:**
-
-```sql
--- Trên standby, một query báo cáo chạy 20 phút đọc activity_logs
-SELECT tenant_id, count(*) FROM activity_logs
-WHERE created_at >= now() - interval '30 days'
-GROUP BY tenant_id;
--- Nếu hot_standby_feedback = on: primary sẽ tạm hoãn dọn dead tuple cần thiết cho query này,
--- tránh conflict nhưng có thể làm primary bloat/replay chậm dồn ứ
--- Nếu hot_standby_feedback = off: query có thể bị hủy giữa chừng do conflict WAL replay
+```ini
+max_slot_wal_keep_size        = 100GB
+idle_replication_slot_timeout = 1d      # PostgreSQL 18+, chưa chạy thử trên 16
 ```
 
-**Case 2 — slot bị bỏ quên làm phình đĩa primary:**
+Cả hai được áp dụng **tại checkpoint**, nên tác dụng không tức thời. Đổi lại việc bảo vệ primary là consumer có thể bị mất slot. Từ PG17, `pg_replication_slots` có thêm `inactive_since` và `invalidation_reason` để giám sát.
+
+`wal_keep_size` (mặc định 0) là cách khác: luôn giữ tối thiểu một lượng WAL, không cần slot, nhưng standby trễ quá mức đó thì vẫn đứt.
+
+## 4. Query conflict trên standby
+
+Primary vacuum xoá một row version, nhưng query trên standby vẫn cần nó. Replay phải chọn: **đợi** (lag tăng) hoặc **huỷ query**. `max_standby_streaming_delay` (mặc định `30s`) quyết định đợi bao lâu. Đây là tổng độ trễ cho phép khi áp dụng WAL đã nhận, không phải hạn riêng cho từng query.
+
+Tái hiện với `max_standby_streaming_delay = '3s'`:
 
 ```sql
--- Team tạo slot để thử nghiệm logical replication, sau đó xóa consumer nhưng quên xóa slot
-SELECT slot_name, slot_type, active, restart_lsn FROM pg_replication_slots;
---  slot_name      | slot_type | active | restart_lsn
---  test_logical_1 | logical   | f      | 0/1A2B3C40   <- inactive nhưng vẫn giữ WAL từ rất lâu
-
--- Disk primary tăng dần dù lượng ghi không đổi -> nguyên nhân là slot này, không phải lưu lượng ghi
-DROP_REPLICATION_SLOT test_logical_1; -- hoặc SELECT pg_drop_replication_slot('test_logical_1');
+-- standby
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT count(*) FROM jobs;          -- 10000
+SELECT pg_sleep(20);
+-- primary, trong lúc đó
+DELETE FROM jobs;
+VACUUM jobs;
 ```
 
-**Case 3 — heavy write burst làm lag tăng đột biến:**
+```text
+ERROR:  canceling statement due to conflict with recovery
+DETAIL:  User query might have needed to see row versions that must be removed.
+```
 
 ```sql
--- Batch job insert 5 triệu dòng vào events trong 1 giao dịch lớn
+SELECT confl_snapshot, confl_lock, confl_bufferpin
+FROM pg_stat_database_conflicts WHERE datname = current_database();
+--  1 | 0 | 0
+```
+
+| Lựa chọn | Được | Mất |
+|---|---|---|
+| Giữ `max_standby_streaming_delay` thấp | Standby tươi, sẵn sàng failover | Query dài bị huỷ |
+| Tăng cao hoặc `-1` | Query dài chạy xong | Replay lag lớn |
+| `hot_standby_feedback = on` | Tránh conflict do vacuum | Primary giữ dead tuple, **bloat** |
+| Standby riêng cho report | Tách hai nhu cầu | Thêm một máy |
+
+`hot_standby_feedback` không tránh được conflict do **lock** (DDL, `DROP`, `TRUNCATE`, vacuum cắt đuôi bảng). Nó cũng không làm replay chậm hơn: cái giá nằm ở [vacuum trên primary](../05-maintenance-and-bloat/README.md). Ứng dụng đọc standby nên sẵn sàng retry lỗi SQLSTATE `40001`.
+
+## 5. Bảng triệu chứng
+
+| Triệu chứng | Nghi ngờ | Kiểm chứng | Hướng sửa |
+|---|---|---|---|
+| "Lag cao" chung chung | Chưa rõ chặng | Tách `send`/`flush`/`replay` | Xác định chặng rồi mới hành động |
+| Replay gap lớn, flush gap nhỏ | Query dài trên standby, CPU/IO | `pg_stat_activity` trên standby | Tối ưu query, tách standby report, chỉnh delay |
+| Đĩa primary tăng dù ghi đều | Slot inactive | `pg_replication_slots` với `active = f` | Khôi phục consumer hoặc drop slot |
+| Lag nhảy vọt giờ batch | WAL sinh tăng đột biến | Tốc độ tăng `pg_current_wal_lsn()` | Chia batch nhỏ, chấp nhận lag ngắn |
+| Dead tuple trên primary không giảm | `hot_standby_feedback` hoặc slot giữ `xmin` | `backend_xmin` trong `pg_stat_replication`, `xmin` trong slot | Xem [long transaction](../04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md) |
+
+Một batch lớn làm lag tăng tạm thời là hệ quả bình thường:
+
+```sql
 INSERT INTO events (tenant_id, event_type, created_at, payload)
-SELECT ... FROM staging_import; -- 5 triệu dòng
--- WAL generation rate tăng vọt trong vài phút -> replay_lag tăng tạm thời trên mọi standby
--- Đây KHÔNG phải lỗi cấu hình, mà là hệ quả tất yếu của tốc độ ghi vượt khả năng replay tức thời
+SELECT tenant_id, event_type, created_at, payload FROM staging_import;  -- hàng triệu dòng
 ```
 
-## Failure modes
+**Backpressure** nghĩa là để tầng ghi chậm lại theo khả năng của standby: batch job chia lô, kiểm tra lag giữa các lô, tạm dừng khi vượt ngưỡng.
 
-- 🔴 **Tạo slot rồi quên**: slot inactive giữ WAL vô hạn, disk primary đầy dần cho tới khi ghi bị từ chối — ảnh hưởng toàn hệ thống, không chỉ replication.
-- 🔴 **Đổ lỗi mạng cho mọi loại lag**: bỏ qua khả năng nút thắt thực sự nằm ở replay (CPU/conflict) hoặc ở tốc độ sinh WAL trên chính primary.
-- 🔴 **Chỉ nhìn "replica delay" mà không nhìn WAL generation rate**: một đợt lag tăng có thể hoàn toàn bình thường (do burst ghi), không cần hành động khẩn cấp nếu standby vẫn bắt kịp sau đó.
-- 🔴 **Coi lag chỉ là vấn đề "đọc dữ liệu cũ"**: bỏ qua rủi ro disk pressure trên **primary** khi slot giữ WAL quá lâu — đây là rủi ro vận hành nghiêm trọng hơn nhiều so với việc replica trả dữ liệu cũ vài giây.
+```sql
+-- giữa hai lô của batch job, chạy trên primary
+SELECT coalesce(max(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)), 0) AS max_bytes_behind
+FROM pg_stat_replication;
+```
 
-## Debugging hints
+## 6. Lỗi thường gặp
 
-- Luôn tách riêng `write_lag`/`flush_lag`/`replay_lag` từ `pg_stat_replication` trước khi kết luận nguyên nhân.
-- Kiểm tra `pg_replication_slots.active` định kỳ (không chỉ khi có sự cố) để phát hiện slot bị bỏ quên sớm — đây nên là một alert tự động, không phải kiểm tra thủ công.
-- So sánh tốc độ tăng LSN trên primary với tốc độ replay trên standby để phân biệt "burst ghi tạm thời" với "standby thực sự không bắt kịp nổi".
+- ❌ Tạo slot để thử (logical, CDC) rồi quên. ✅ Alert slot `active = f` quá vài phút, đặt `max_slot_wal_keep_size`.
+- ❌ Cứ lag là đổ lỗi mạng. ✅ Tách chặng trước.
+- ❌ Chỉ theo dõi một con số lag tổng. ✅ Alert riêng cho từng chặng, cho dung lượng `pg_wal`, cho slot.
+- ❌ Chỉ coi lag là chuyện đọc dữ liệu cũ. ✅ Lag và slot còn là rủi ro đĩa trên **primary**.
+- ❌ Bật `hot_standby_feedback` theo phản xạ. ✅ Hiểu đánh đổi bloat trước.
 
-## Safe HA/DR patterns
+## 7. Câu hỏi phỏng vấn
 
-- ✅ Alert tự động khi slot `active = false` quá một ngưỡng thời gian ngắn (vài phút), không chờ tới khi disk gần đầy mới phát hiện.
-- ✅ Alert riêng biệt cho từng giai đoạn lag (`write_lag`, `flush_lag`, `replay_lag`) thay vì chỉ một con số lag tổng.
-- ✅ Đặt giới hạn dung lượng WAL tối đa có thể giữ cho slot (`max_slot_wal_keep_size` từ PostgreSQL 13+) để tránh disk phình vô hạn dù có bug quên xóa slot.
-- ❌ Không dùng `hot_standby_feedback = on` một cách mặc định mà không hiểu trade-off: nó tránh query conflict trên standby nhưng có thể làm primary giữ dead tuple lâu hơn (ảnh hưởng vacuum — liên hệ [`05-maintenance-and-bloat/`](../05-maintenance-and-bloat/README.md)).
+> [!question]- Replica lag 30 giây, bạn điều tra thế nào?
+> Tách send/write/flush/replay bằng LSN trong `pg_stat_replication`. Chỉ replay cao: query dài hoặc conflict trên standby, CPU/IO. Mọi chặng cùng tăng: primary sinh WAL đột biến hoặc mạng. Đồng thời xem `pg_replication_slots` để loại trừ slot bỏ quên.
 
-## Interview lens
+> [!question]- Replication slot khác `wal_keep_size` thế nào?
+> Slot giữ đúng phần consumer chưa lấy, không giới hạn nếu không đặt `max_slot_wal_keep_size`. `wal_keep_size` giữ một lượng cố định bất kể consumer.
 
-**Interviewer thường hỏi**: "Replica lag 30 giây, bạn sẽ điều tra thế nào?"
+> [!question]- Query báo cáo trên replica hay bị huỷ, sửa sao?
+> Do recovery conflict. Chọn giữa tăng `max_standby_streaming_delay` (lag), `hot_standby_feedback` (bloat), standby riêng cho report, hoặc chia nhỏ query và retry.
 
-- ❌ Câu trả lời yếu: "Kiểm tra mạng giữa primary và standby."
-- ✅ Câu trả lời mạnh: Trước tiên tách lag thành 4 giai đoạn (send/write/flush/replay) qua `pg_stat_replication` để biết chính xác nút thắt nằm ở đâu — mạng chỉ là một trong nhiều khả năng. Nếu `replay_lag` cao riêng biệt, nghi ngờ query dài trên standby hoặc CPU yếu; nếu toàn bộ 4 giai đoạn đều tăng đồng thời, nghi ngờ WAL generation rate trên primary tăng đột biến (burst ghi) chứ không phải standby "chậm". Đồng thời luôn kiểm tra `pg_replication_slots` để loại trừ khả năng slot bị bỏ quên đang gây áp lực disk trên chính primary.
+## Tham khảo
 
-## Mini scenarios
+- [pg_stat_replication](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-REPLICATION-VIEW)
+- [pg_replication_slots](https://www.postgresql.org/docs/current/view-pg-replication-slots.html)
+- [Replication configuration](https://www.postgresql.org/docs/current/runtime-config-replication.html)
+- [Handling query conflicts](https://www.postgresql.org/docs/current/hot-standby.html#HOT-STANDBY-CONFLICT)
 
-1. **Dashboard nội bộ báo "replica lag 2 phút" mỗi ngày lúc 2 giờ sáng, đúng giờ chạy batch job import `events`** — đây là burst ghi hợp lý (WAL generation rate tăng tạm thời), không cần hành động khẩn nếu lag tự giảm sau khi batch xong.
-2. **Đĩa primary tăng liên tục 5%/ngày dù lượng ghi ứng dụng không đổi** — nghi ngờ ngay slot bị bỏ quên; kiểm tra `pg_replication_slots` trước khi nghi ngờ nguyên nhân khác.
-3. **Team bật `hot_standby_feedback = on` để "tránh lỗi query bị hủy trên standby"**, sau đó phát hiện bảng `processing_jobs` trên primary bloat nhanh hơn dự kiến — nguyên nhân là feedback này trì hoãn vacuum trên primary để tránh xóa dữ liệu mà standby còn cần đọc.
+---
 
-## Key takeaways
-
-- 🧠 Lag là pipeline 4 giai đoạn (send/write/flush/replay) — mỗi giai đoạn có nguyên nhân và cách sửa riêng, không phải một con số một nguyên nhân.
-- 🧠 Replay lag (CPU/conflict trên standby) thường là nút thắt thực tế lớn nhất trong production, không phải mạng.
-- 🧠 Replication slot bảo vệ khả năng bắt kịp của standby, nhưng nếu consumer chết mà slot còn tồn tại, nó sẽ khiến **primary** phình đĩa vô hạn — rủi ro nghiêm trọng hơn cả bản thân lag.
-- 🧠 WAL generation rate tăng đột biến trên primary (burst ghi) là nguyên nhân lag hoàn toàn khác với "standby chậm" — cần phân biệt trước khi hành động.
-
-## Why this matters in production
-
-Phần lớn sự cố "replica bị lag nghiêm trọng" trong thực tế không phải do mạng — mà do slot bị bỏ quên (rủi ro disk toàn hệ thống) hoặc query dài trên standby chặn replay. Team nào chỉ theo dõi một con số lag tổng và phản xạ "đổ lỗi mạng" sẽ liên tục bỏ lỡ nguyên nhân gốc thật sự, và trong trường hợp xấu nhất (slot bị quên), có thể dẫn tới toàn bộ primary ngừng nhận ghi vì hết dung lượng đĩa — một sự cố nghiêm trọng hơn nhiều so với lag đọc vài giây.
-
-## Xem tiếp / Liên kết liên quan
-
-- ➡️ [`03-read-replicas-consistency-and-routing.md`](03-read-replicas-consistency-and-routing.md) — lag ảnh hưởng gì tới việc route query đọc.
-- 🔗 [`04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md`](../04-concurrency-and-locking/04-long-transactions-and-idle-in-transaction.md) — long transaction ảnh hưởng cả replay lag lẫn vacuum.
-- 🔗 [`05-maintenance-and-bloat/README.md`](../05-maintenance-and-bloat/README.md) — `hot_standby_feedback` và ảnh hưởng tới vacuum trên primary.
-- ⬅️ [`01-streaming-replication-and-wal-shipping.md`](01-streaming-replication-and-wal-shipping.md)
-- ⬅️ [README phase này](README.md)
+⬅️ Bài trước: [Streaming replication](01-streaming-replication-and-wal-shipping.md) · ➡️ Bài sau: [Read replica, consistency và routing](03-read-replicas-consistency-and-routing.md)

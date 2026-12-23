@@ -1,145 +1,324 @@
-# 01 — Streaming Replication và WAL Shipping
+---
+title: "Streaming replication, WAL shipping và logical replication"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Streaming replication, WAL shipping và logical replication
 
-Sau file này, bạn phải bỏ được câu trả lời "primary gửi WAL cho standby" và thay bằng một mental model chính xác: standby là một tiến trình **liên tục replay WAL** mà nó nhận được, và trạng thái bất kỳ lúc nào của standby luôn là "trạng thái đã replay tới đâu", không bao giờ là "trạng thái hiện tại của primary".
+> [!summary] Tóm tắt 30 giây
+> - Replication trong PostgreSQL là **gửi WAL rồi áp dụng lại**, không phải "so bảng rồi đồng bộ".
+> - **Physical (streaming) replication**: standby replay WAL ở mức page, giống primary cả cluster, chỉ đọc.
+> - **WAL shipping**: chuyển từng file WAL qua archive, trễ hơn nhưng không cần kết nối liên tục.
+> - **Logical replication**: giải mã WAL thành thay đổi ở mức row, chọn được bảng, subscriber ghi được, nhưng **không chuyển DDL** và có nhiều giới hạn.
+> - Trạng thái standby luôn là "đã replay tới LSN nào", không bao giờ là trạng thái tức thời của primary.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: streaming replication](#what-actually-happens-streaming-replication)
-- [Diagram: replication flow](#diagram-replication-flow)
-- [Timeline: commit trên primary → visible trên standby](#timeline-commit-trên-primary--visible-trên-standby)
-- [Streaming replication vs WAL shipping (file-based)](#streaming-replication-vs-wal-shipping-file-based)
-- [Bảng: mechanism → good for → weakness → operational implication](#bảng-mechanism--good-for--weakness--operational-implication)
-- [Vì sao replication bắt đầu từ WAL, không phải từ bảng](#vì-sao-replication-bắt-đầu-từ-wal-không-phải-từ-bảng)
-- [Vì sao trạng thái standby luôn là trạng thái đã replay](#vì-sao-trạng-thái-standby-luôn-là-trạng-thái-đã-replay)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Safe HA/DR patterns](#safe-hadr-patterns)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Why this matters in production](#why-this-matters-in-production)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Mô hình tư duy](#1-mô-hình-tư-duy)
+- [2. Streaming replication hoạt động ra sao](#2-streaming-replication-hoạt-động-ra-sao)
+- [3. Dựng standby từ đầu](#3-dựng-standby-từ-đầu)
+- [4. WAL shipping và cascading](#4-wal-shipping-và-cascading)
+- [5. Logical replication](#5-logical-replication)
+- [6. Có gì mới ở PostgreSQL 17, 18, 19](#6-có-gì-mới-ở-postgresql-17-18-19)
+- [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Mental model
+## 1. Mô hình tư duy
+
+Mọi thay đổi dữ liệu trong PostgreSQL được ghi vào **WAL (Write-Ahead Log)** trước khi ghi vào data file (xem [WAL, checkpoint và crash recovery](../01-storage-and-mvcc/04-wal-checkpoints-crash-recovery.md)). Replication tận dụng đúng luồng log đó.
 
 ```mermaid
 flowchart LR
-    Tx["Transaction COMMIT trên primary"] --> WAL["WAL record ghi vào WAL buffer, rồi fsync xuống đĩa (WAL durable)"]
-    WAL --> Send["WAL sender process gửi WAL record cho standby (streaming)"]
-    Send --> Recv["WAL receiver trên standby nhận, ghi vào WAL cục bộ"]
-    Recv --> Replay["Startup process trên standby replay WAL record vào heap/index"]
-    Replay --> Visible["Dữ liệu trở nên visible cho query trên standby"]
+    Tx["COMMIT trên primary"] --> WAL["WAL được fsync trên primary"]
+    WAL --> Send["walsender gửi WAL"]
+    Send --> Recv["walreceiver trên standby ghi và fsync"]
+    Recv --> Replay["startup process replay vào page"]
+    Replay --> Visible["Query trên standby nhìn thấy"]
 ```
 
-📌 Đây chính là 4 khoảng cách (send → write → flush → replay) sẽ được đo cụ thể trong file 02. Ở file này, điều quan trọng nhất là nắm được: **standby không nhận "kết quả query"**, nó nhận **byte-stream các thay đổi vật lý** (WAL record) và tự áp dụng lại từng thay đổi đó theo đúng thứ tự.
+Standby **không nhận câu SQL** và không nhận "kết quả query". Nó nhận chuỗi byte mô tả thay đổi vật lý trên page và áp dụng lại đúng thứ tự.
 
-## What actually happens: streaming replication
+Bốn khái niệm hay bị gộp làm một:
 
-Streaming replication (mặc định từ PostgreSQL 9.x trở đi) hoạt động qua kết nối TCP liên tục giữa `walsender` (process trên primary) và `walreceiver` (process trên standby):
+| Mục tiêu | Câu hỏi | Công cụ chính |
+|---|---|---|
+| **High Availability** | Primary chết thì phục vụ tiếp thế nào | Standby và failover |
+| **Read scaling** | Giảm tải đọc | Read replica |
+| **Disaster recovery** | Mất cả site hoặc mất dữ liệu thì sao | Standby ở xa, backup |
+| **Backup / PITR** | Quay về trước lúc xoá nhầm | Base backup và WAL archive |
 
-1. Mỗi transaction commit trên primary tạo ra WAL record, được ghi vào WAL segment trên đĩa (đã học ở [`01-storage-and-mvcc/04-wal-checkpoints-crash-recovery.md`](../01-storage-and-mvcc/04-wal-checkpoints-crash-recovery.md)).
-2. `walsender` đọc WAL segment ngay khi nó được ghi và **stream** từng record sang standby qua kết nối replication — không chờ WAL segment đầy (16MB mặc định) như WAL archiving file-based.
-3. `walreceiver` trên standby nhận record, ghi vào WAL cục bộ của standby.
-4. Startup process trên standby **replay** (redo) từng WAL record — chính là cơ chế crash recovery/redo đã học ở phase 2, chỉ khác là chạy liên tục thay vì chỉ chạy một lần lúc khởi động sau crash.
-5. Sau khi replay xong một record, thay đổi đó mới **visible** cho query chạy trên standby.
+## 2. Streaming replication hoạt động ra sao
 
-## Diagram: replication flow
+Streaming replication (có từ PostgreSQL 9.0) dùng một kết nối liên tục giữa hai process:
+
+1. Transaction trên primary sinh WAL record. WAL được sinh và gửi **ngay trong lúc transaction đang chạy**, không đợi COMMIT.
+2. `walsender` trên primary đọc WAL đã flush và stream sang standby, không đợi file segment (mặc định 16 MB) đầy.
+3. `walreceiver` trên standby ghi vào `pg_wal` của nó rồi fsync.
+4. `startup` process **replay** record. Đây chính là cơ chế redo của crash recovery, chỉ khác là chạy mãi.
+5. Transaction chỉ hiện ra cho query trên standby khi **commit record** của nó được replay.
 
 ```mermaid
 sequenceDiagram
-    participant App as App (ghi orders)
-    participant Primary as Primary
-    participant WALP as WAL (primary, đã fsync)
-    participant Standby as Standby (walreceiver + startup process)
-    App->>Primary: INSERT INTO orders (...) ; COMMIT
-    Primary->>WALP: Ghi + fsync WAL record (durable)
-    Primary-->>App: Commit acknowledged
-    Primary->>Standby: Stream WAL record (walsender -> walreceiver)
-    Standby->>Standby: Replay WAL record vào heap/index cục bộ
-    Note over Standby: Dòng orders mới chỉ visible SAU bước replay này
+    participant App
+    participant P as Primary
+    participant S as Standby
+    App->>P: INSERT INTO orders rồi COMMIT
+    P->>P: fsync WAL
+    P-->>App: commit thành công (chế độ async)
+    P->>S: stream WAL
+    S->>S: ghi, fsync, replay
+    Note over S: Dòng mới chỉ hiện ra sau bước replay
 ```
 
-## Timeline: commit trên primary → visible trên standby
+Ở chế độ mặc định (**bất đồng bộ**) primary không đợi standby. Chế độ đồng bộ xem [failover và HA](04-failover-promotion-and-ha-trade-offs.md).
+
+## 3. Dựng standby từ đầu
+
+Các bước dưới đây đã chạy trên PostgreSQL 16.15, hai instance trên cùng một máy (port 55431 và 55432, unix socket ở `$B/sock`).
+
+```bash
+# Primary
+initdb -D $B/p1 -k -U postgres --auth=trust     # -k: bật data checksums (mặc định từ PG18)
+# postgresql.conf: port = 55431, wal_level = logical
+pg_ctl -D $B/p1 -l $B/p1.log -w start
+
+# Standby: chụp base backup và tạo luôn replication slot
+pg_basebackup -h $B/sock -p 55431 -D $B/s1 -c fast -R -C -S standby1 -X stream
+# sửa port = 55432, thêm application_name=standby1 vào primary_conninfo
+pg_ctl -D $B/s1 -l $B/s1.log -w start
+```
+
+| Tuỳ chọn | Ý nghĩa |
+|---|---|
+| `-R` | Tạo file `standby.signal` và ghi `primary_conninfo` vào `postgresql.auto.conf` |
+| `-C -S standby1` | Tạo replication slot tên `standby1` và dùng nó |
+| `-X stream` | Lấy kèm WAL sinh ra trong lúc copy |
+| `-c fast` | Checkpoint ngay. Mặc định là `spread`, có thể khiến lệnh trông như bị treo vài phút |
+
+> [!note]
+> Từ PostgreSQL 12 không còn `recovery.conf`. Standby được nhận diện bằng file `standby.signal`, tham số nằm trong `postgresql.conf` / `postgresql.auto.conf`.
+
+Môi trường thật cần thêm: một role có thuộc tính `REPLICATION` (xác thực `scram-sha-256`, MD5 đã deprecated từ PG18), dòng `replication` trong `pg_hba.conf`, và TLS.
+
+Kiểm tra từ primary:
+
+```sql
+SELECT application_name, state, sent_lsn, write_lsn, flush_lsn, replay_lsn,
+       write_lag, flush_lag, replay_lag, sync_state
+FROM pg_stat_replication;
+```
+
+```text
+application_name | standby1
+state            | streaming
+sent_lsn         | 0/303D668
+write_lsn        | 0/303D668
+flush_lsn        | 0/303D668
+replay_lsn       | 0/303D668
+write_lag        | 00:00:00.000585
+flush_lag        | 00:00:00.003048
+replay_lag       | 00:00:00.007564
+sync_state       | async
+```
+
+Và từ standby:
+
+```sql
+SELECT pg_is_in_recovery(), pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn();
+--  t | 0/303D668 | 0/303D668
+
+UPDATE accounts SET email = 'x';
+-- ERROR:  cannot execute UPDATE in a read-only transaction
+```
+
+## 4. WAL shipping và cascading
+
+**WAL shipping** (file-based): primary đẩy từng segment đã đóng vào kho lưu trữ bằng `archive_command` (hoặc `archive_library`), standby kéo về bằng `restore_command`.
+
+```ini
+# primary
+archive_mode    = on
+archive_command = 'test ! -f /wal_archive/%f && cp %p /wal_archive/%f'
+archive_timeout = 60s        # ép chuyển segment khi ít ghi
+
+# standby (kèm file standby.signal)
+restore_command = 'cp /wal_archive/%f %p'
+```
+
+**Cascading replication**: standby làm nguồn cho standby khác, giảm số `walsender` trên primary.
 
 ```mermaid
-sequenceDiagram
-    participant T as Thời điểm
-    Note over T: t0 — App commit UPDATE accounts SET email=... trên Primary
-    Note over T: t0+Δwrite — WAL record rời primary, đến walreceiver trên standby
-    Note over T: t0+Δflush — Standby fsync WAL record xuống đĩa cục bộ
-    Note over T: t0+Δreplay — Startup process replay xong, dòng accounts mới visible trên standby
-    Note over T: Nếu app đọc accounts từ standby TRƯỚC t0+Δreplay -> thấy email CŨ
+flowchart LR
+    P["Primary"] --> S1["Standby 1"]
+    S1 --> S2["Standby 2 (cascade)"]
+    P --> A[("WAL archive")]
+    A --> DR["Standby DR ở xa"]
 ```
 
-## Streaming replication vs WAL shipping (file-based)
-
-| Mechanism | Good for | Weakness | Operational implication |
+| Cơ chế | Hợp với | Điểm yếu | Vận hành |
 |---|---|---|---|
-| Streaming replication (WAL sender/receiver, TCP liên tục) | Lag thấp (thường vài ms đến vài giây), phù hợp HA/read-replica thời gian gần thực | Cần kết nối mạng ổn định liên tục giữa primary-standby | Cần `wal_level = replica` (hoặc cao hơn), replication slot hoặc `wal_keep_size` để giữ đủ WAL cho standby bắt kịp |
-| WAL shipping (file-based, `archive_command` + `restore_command`) | Không cần kết nối trực tiếp liên tục, phù hợp DR site ở xa hoặc chuyển WAL qua object storage | Lag cao hơn nhiều (theo chu kỳ archive segment, có thể vài phút) | Không phù hợp cho HA cần failover nhanh, thường dùng kết hợp cho PITR (xem file 05) |
-| Cascading replication (standby của standby) | Giảm tải walsender trên primary khi có nhiều standby | Thêm một tầng lag (standby con trễ hơn standby cha) | Cần theo dõi lag ở từng tầng riêng, không chỉ tầng đầu |
+| Streaming | HA, read replica, lag thấp | Cần mạng ổn định liên tục | Cần slot hoặc `wal_keep_size` để không mất WAL |
+| WAL shipping | DR ở xa, đi qua object storage, PITR | Lag theo chu kỳ segment (có thể vài phút) | Không hợp failover nhanh |
+| Cascading | Nhiều standby, đỡ tải primary | Cộng dồn lag, **luôn bất đồng bộ** | Theo dõi lag ở từng tầng |
 
-## Vì sao replication bắt đầu từ WAL, không phải từ bảng
+Hai cách kết hợp được: khi streaming đứt và WAL trên primary đã bị dọn, standby có `restore_command` vẫn lấy được từ archive.
 
-📌 PostgreSQL replication vật lý (physical replication) không "so sánh bảng nguồn với bảng đích" như một số công cụ ETL — nó chỉ đơn thuần phát lại (replay) đúng những gì đã xảy ra trên primary, ở đúng mức byte/page vật lý. Đây là lý do:
+## 5. Logical replication
 
-- Standby là **byte-for-byte** giống primary ở mức đã replay tới — không có khái niệm "đồng bộ lại từ query" hay "so khớp dữ liệu".
-- Standby **không thể** ghi độc lập (read-only) — vì nó chỉ replay đúng những gì primary đã làm, không có "câu chuyện riêng" để dung hòa.
-- Bất kỳ điều gì primary làm (kể cả `DROP TABLE`, `DELETE` nhầm, corruption do bug ứng dụng ghi sai dữ liệu) đều được replay y hệt sang standby — đây chính là lý do replication **không phải** backup (chi tiết ở file 05).
+### Khác physical thế nào
 
-## Vì sao trạng thái standby luôn là trạng thái đã replay
+Logical replication giải mã WAL thành các thao tác `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE` trên **row**, gửi theo mô hình **publication** (bên phát) và **subscription** (bên nhận).
 
-Không có khái niệm "standby đã đồng bộ 100% real-time" trong streaming replication — luôn tồn tại một độ trễ giữa lúc WAL record được tạo trên primary và lúc nó được replay xong trên standby, dù độ trễ đó có thể chỉ vài mili-giây trong điều kiện lý tưởng. Mọi truy vấn chạy trên standby đọc **snapshot tại thời điểm đã replay**, không phải "thời điểm hiện tại của primary".
+| | Physical | Logical |
+|---|---|---|
+| Đơn vị | Cả cluster | Từng bảng (có thể lọc row, cột) |
+| Phiên bản hai bên | Cùng major | Khác major được (dùng để upgrade) |
+| Bên nhận ghi được | Không | Có |
+| DDL | Theo cả | **Không** |
+| Sequence | Theo cả | Không theo liên tục (PG19 đồng bộ theo lệnh) |
+| Dùng cho | HA, DR, read replica | Upgrade ít downtime, tách dữ liệu, CDC, gộp nhiều nguồn |
 
-## Failure modes
+```mermaid
+flowchart LR
+    W["WAL trên publisher"] --> D["walsender giải mã bằng pgoutput"]
+    D --> Sub["apply worker trên subscriber"]
+    Slot["logical replication slot"] -.giữ vị trí.-> D
+```
 
-- 🔴 **Nghĩ replica đồng bộ tuyệt đối theo real-time**: dẫn tới thiết kế query đọc-ghi phụ thuộc lẫn nhau mà không kiểm tra lag — gây bug đọc dữ liệu cũ (chi tiết case cụ thể ở file 03).
-- 🔴 **Nhầm replication với backup**: xóa nhầm `DELETE FROM orders` trên primary sẽ replay y hệt sang mọi standby trong vài mili-giây — không có "phiên bản cũ" nào để cứu từ replica.
-- 🔴 **Nghĩ standby là mirror tuyệt đối không độ trễ**: dù trong điều kiện mạng tốt lag rất thấp, vẫn luôn có một khoảng thời gian khác 0 giữa write và replay — không được thiết kế hệ thống giả định lag = 0.
-- 🔴 **Không cấu hình đủ WAL retention (`wal_keep_size`/replication slot)** khi standby tạm ngắt kết nối: nếu WAL cần thiết đã bị primary dọn trước khi standby kịp lấy, standby sẽ rơi vào trạng thái không thể bắt kịp và cần rebuild từ base backup mới.
+### Ví dụ chạy được
 
-## Debugging hints
+`wal_level = logical` trên publisher (trước PG19 phải restart). Tạo bảng **giống nhau ở cả hai bên** trước.
 
-- Kiểm tra trạng thái kết nối replication từ phía primary: `SELECT * FROM pg_stat_replication;` — cho biết standby nào đang kết nối, LSN đã gửi/ghi/flush/replay tới đâu.
-- Kiểm tra từ phía standby: `SELECT pg_is_in_recovery();` (trả về `true` nếu đang ở chế độ standby), và `SELECT pg_last_wal_replay_lsn();` để biết đã replay tới LSN nào.
-- So sánh `pg_current_wal_lsn()` trên primary với `pg_last_wal_replay_lsn()` trên standby để có con số lag cụ thể theo LSN (chi tiết đo lag bằng thời gian ở file 02).
+```sql
+-- cả hai bên
+CREATE TABLE orders (id bigserial PRIMARY KEY, status text NOT NULL);
+CREATE TABLE audit  (msg text);
 
-## Safe HA/DR patterns
+-- publisher
+INSERT INTO orders (status) VALUES ('new'), ('paid'), ('new');
+CREATE PUBLICATION pub_orders FOR TABLE orders, audit;
 
-- ✅ Luôn cấu hình `wal_level = replica` trở lên và replication slot (hoặc `wal_keep_size` đủ lớn) để standby không bao giờ "mất dấu" WAL cần thiết.
-- ✅ Theo dõi `pg_stat_replication` liên tục (không chỉ kiểm tra thủ công khi có sự cố) để phát hiện standby rớt kết nối sớm.
-- ✅ Với DR site ở xa, cân nhắc kết hợp streaming replication (cho standby gần, lag thấp) với WAL shipping/archiving (cho site xa hoặc mục đích PITR).
-- ❌ Không dùng streaming replication một mình như "backup" — luôn cần chiến lược backup/PITR độc lập (file 05).
+-- subscriber
+CREATE SUBSCRIPTION sub_orders
+  CONNECTION 'host=... port=55432 user=postgres dbname=be_pg2_repl'
+  PUBLICATION pub_orders;
+-- NOTICE:  created replication slot "sub_orders" on publisher
 
-## Interview lens
+SELECT * FROM orders ORDER BY id;   -- 3 dòng đã được copy ban đầu
+SELECT srrelid::regclass, srsubstate FROM pg_subscription_rel;
+--  orders | r
+--  audit  | r        (r = ready)
+```
 
-**Interviewer thường hỏi**: "Giải thích cách PostgreSQL replication hoạt động."
+### Ba cái bẫy đã chạy ra lỗi thật
 
-- ❌ Câu trả lời yếu: "Primary gửi dữ liệu cho standby qua mạng."
-- ✅ Câu trả lời mạnh: Replication vật lý dựa hoàn toàn trên WAL — mỗi transaction commit sinh ra WAL record đã fsync durable trên primary, sau đó được stream (hoặc shipped theo file) sang standby, nơi startup process replay lại từng record theo đúng cơ chế redo dùng cho crash recovery. Vì vậy trạng thái standby luôn là "trạng thái đã replay tới một LSN nào đó", không bao giờ là bản sao tức thời của primary — đây là nguồn gốc của mọi caveat về lag và read consistency.
+**Sequence không đi theo.** Publisher có `orders_id_seq.last_value = 3`, subscriber vẫn là `1, is_called = f`:
 
-## Mini scenarios
+```sql
+-- subscriber
+INSERT INTO orders (status) VALUES ('local');
+-- ERROR:  duplicate key value violates unique constraint "orders_pkey"
+-- DETAIL:  Key (id)=(1) already exists.
+```
 
-1. **App ghi `INSERT INTO orders` trên primary, ngay lập tức gọi API đọc `orders` route sang read-replica** — nếu API đọc chạy trước khi WAL record của INSERT được replay xong trên replica, response trả về "không tìm thấy order" dù ghi đã thành công.
-2. **Standby mất kết nối mạng 10 phút rồi kết nối lại** — nếu WAL cần thiết (từ lúc mất kết nối) vẫn còn giữ (nhờ slot/`wal_keep_size`), standby tự động bắt kịp bằng cách nhận và replay phần WAL bị thiếu; nếu WAL đã bị dọn, standby cần rebuild từ base backup mới.
-3. **Team dùng WAL shipping (archive_command) cho DR site ở khu vực địa lý khác** — chấp nhận lag cao hơn (vài phút) đổi lấy việc không cần duy trì kết nối trực tiếp liên tục, phù hợp cho disaster recovery hơn là failover nhanh.
+**Bảng không có replica identity không UPDATE/DELETE được** (lỗi xảy ra ở **publisher**):
 
-## Key takeaways
+```sql
+UPDATE audit SET msg = 'b';
+-- ERROR:  cannot update table "audit" because it does not have a replica identity and publishes updates
 
-- 🧠 Replication vật lý sao chép **WAL record** (thay đổi vật lý), không sao chép "kết quả query" — chỉ đơn thuần replay lại đúng những gì primary đã làm.
-- 🧠 Trạng thái standby luôn là "đã replay tới đâu" — không bao giờ là bản sao tức thời của primary, dù lag có thể rất nhỏ.
-- 🧠 Streaming replication (lag thấp, cần kết nối liên tục) và WAL shipping (lag cao hơn, không cần kết nối liên tục) phục vụ mục đích khác nhau — không phải lựa chọn "cái nào tốt hơn" tuyệt đối.
-- 🧠 Vì replay lại y hệt mọi thay đổi (kể cả lỗi), replication không bao giờ là chiến lược backup.
+ALTER TABLE audit REPLICA IDENTITY FULL;   -- tốt hơn: thêm PRIMARY KEY
+UPDATE audit SET msg = 'b';                -- UPDATE 1
+```
 
-## Why this matters in production
+**DDL không được replicate.**
 
-Mọi bug "đọc dữ liệu cũ ngay sau khi ghi" mà backend engineer gặp phải khi hệ thống có read-replica đều bắt nguồn từ chính cơ chế này — không phải bug PostgreSQL, mà là hệ quả tất yếu của kiến trúc WAL-based replication. Hiểu đúng mental model này là điều kiện tiên quyết để thiết kế routing đọc/ghi an toàn (file 03) và để không hoảng loạn khi thấy `pg_stat_replication` báo lag khác 0 — lag khác 0 là bình thường, vấn đề là lag đó có phù hợp với yêu cầu nghiệp vụ hay không.
+```sql
+-- publisher
+ALTER TABLE orders ADD COLUMN note text;
+INSERT INTO orders (status, note) VALUES ('new', 'hi');
+```
 
-## Xem tiếp / Liên kết liên quan
+```text
+ERROR:  logical replication target relation "public.orders" is missing replicated column: "note"
+```
 
-- ➡️ [`02-replication-lag-slots-and-backpressure.md`](02-replication-lag-slots-and-backpressure.md) — đo lag cụ thể, slot bảo vệ và gây rủi ro gì.
-- 🔗 [`01-storage-and-mvcc/04-wal-checkpoints-crash-recovery.md`](../01-storage-and-mvcc/04-wal-checkpoints-crash-recovery.md) — cơ chế WAL/redo nền tảng mà replay trên standby tái sử dụng.
-- ⬅️ [README phase này](README.md)
+Apply worker lỗi rồi thử lại liên tục, slot trở thành `active = f` và **giữ WAL ngày một nhiều**. Sửa bằng cách `ALTER TABLE orders ADD COLUMN note text;` trên subscriber, replication tự chạy tiếp.
+
+Thứ tự an toàn: thêm cột thì làm ở **subscriber trước**, xoá cột thì làm ở **publisher trước**.
+
+### Xử lý conflict
+
+Nếu subscriber đã có sẵn `id = 100`, publisher insert `id = 100` sẽ làm luồng apply dừng hẳn, mọi transaction sau (kể cả `id = 101` vô hại) đều bị chặn:
+
+```text
+ERROR:  duplicate key value violates unique constraint "orders_pkey"
+DETAIL:  Key (id)=(100) already exists.
+CONTEXT:  processing remote data for replication origin "pg_16399" during message type "INSERT"
+          for replication target relation "public.orders" in transaction 776, finished at 0/1B16A448
+```
+
+```sql
+-- Cách 1: xoá/sửa dòng gây trùng trên subscriber
+-- Cách 2: bỏ qua CẢ transaction lỗi (PG15+), dùng LSN trong log
+ALTER SUBSCRIPTION sub_orders SKIP (lsn = '0/1B16A448');
+SELECT id, status FROM orders WHERE id >= 100 ORDER BY 1;
+--  100 | sub only         (bản của subscriber được giữ)
+--  101 | after conflict
+```
+
+> [!warning]
+> `SKIP` bỏ toàn bộ transaction từ publisher, gồm cả những thay đổi không xung đột trong đó. Theo dõi `pg_stat_subscription_stats` để phát hiện apply lỗi sớm.
+
+### Giới hạn cần nhớ
+
+Theo tài liệu PostgreSQL 19: không replicate schema/DDL, không replicate thay đổi sequence liên tục, không replicate large object, chỉ replicate **table** (kể cả partitioned), không view/materialized view/foreign table. `TRUNCATE` được hỗ trợ nhưng lỗi nếu có foreign key trỏ tới bảng ngoài subscription.
+
+## 6. Có gì mới ở PostgreSQL 17, 18, 19
+
+Phần này dựa trên release notes, **chưa chạy thử** (môi trường kiểm chứng là 16.15).
+
+| Bản | Thay đổi |
+|---|---|
+| 17 | **Failover logical slot** (`failover = true`, `sync_replication_slots`). `pg_createsubscriber` biến physical standby thành logical replica. `pg_upgrade` giữ lại logical slot và subscription (khi cluster cũ từ 17) |
+| 18 | `streaming` của subscription mặc định thành `parallel`. Log và đếm conflict trong `pg_stat_subscription_stats`. Replicate được generated column. `max_active_replication_origins`. `idle_replication_slot_timeout` |
+| 19 | Đồng bộ **sequence** (`FOR ALL SEQUENCES`, `ALTER SUBSCRIPTION ... REFRESH SEQUENCES`). `FOR ALL TABLES EXCEPT (TABLE ...)`. Bật logical không cần restart khi `wal_level = replica` (xem `effective_wal_level`). Cột `sync_error_count` đổi tên thành `sync_table_error_count` |
+
+```sql
+-- PostgreSQL 19
+CREATE PUBLICATION pub_all FOR ALL TABLES EXCEPT (TABLE audit), ALL SEQUENCES;
+-- trên subscriber, ngay trước khi switchover
+ALTER SUBSCRIPTION sub_all REFRESH SEQUENCES;
+```
+
+## 7. Lỗi thường gặp
+
+- ❌ Nghĩ replica đồng bộ tức thời với primary. ✅ Luôn giả định lag khác 0 và thiết kế [routing đọc](03-read-replicas-consistency-and-routing.md) theo đó.
+- ❌ Coi replica là backup. `DELETE` nhầm được replay y hệt sang mọi standby. ✅ Backup và [PITR](05-backup-base-backup-and-point-in-time-recovery.md) độc lập.
+- ❌ Standby đứt mạng lâu mà không có slot hay `wal_keep_size`, WAL bị dọn, phải dựng lại. ✅ Dùng slot kèm `max_slot_wal_keep_size`.
+- ❌ Dùng logical replication cho HA mà quên DDL, sequence, large object. ✅ HA dùng physical.
+- ❌ Bảng publish không có primary key. ✅ Thêm PK trước khi publish.
+
+## 8. Câu hỏi phỏng vấn
+
+> [!question]- PostgreSQL replication hoạt động thế nào?
+> Physical replication dựa trên WAL: primary stream (hoặc ship theo file) WAL record, standby ghi, fsync rồi replay bằng đúng cơ chế redo của crash recovery. Vì vậy standby luôn ở trạng thái "đã replay tới một LSN", đó là nguồn gốc của mọi caveat về lag.
+
+> [!question]- Khi nào chọn logical thay vì physical?
+> Khi cần chọn lọc bảng, khác major version (upgrade ít downtime), bên nhận cần ghi hoặc có index riêng, hoặc làm CDC. Đổi lại phải tự quản DDL, sequence, conflict.
+
+> [!question]- Standby mất kết nối 10 phút thì sao?
+> Nếu WAL từ lúc đứt còn giữ (slot, `wal_keep_size` hoặc archive) thì standby tự bắt kịp. Nếu đã mất, phải dựng lại bằng base backup mới.
+
+## Tham khảo
+
+- [Log-Shipping Standby Servers](https://www.postgresql.org/docs/current/warm-standby.html)
+- [Logical Replication](https://www.postgresql.org/docs/current/logical-replication.html)
+- [Restrictions](https://www.postgresql.org/docs/current/logical-replication-restrictions.html)
+- [pg_basebackup](https://www.postgresql.org/docs/current/app-pgbasebackup.html)
+- [Release 19](https://www.postgresql.org/docs/release/19.0/) · [Release 18](https://www.postgresql.org/docs/release/18.0/) · [Release 17](https://www.postgresql.org/docs/release/17.0/)
+
+---
+
+⬅️ Bài trước: [Anti-pattern partitioning](../06-partitioning-and-large-tables/05-partitioning-anti-patterns-and-operational-costs.md) · ➡️ Bài sau: [Replication lag, slot và backpressure](02-replication-lag-slots-and-backpressure.md)

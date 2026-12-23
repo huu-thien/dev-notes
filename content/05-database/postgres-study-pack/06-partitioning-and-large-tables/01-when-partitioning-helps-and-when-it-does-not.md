@@ -1,161 +1,252 @@
-# 01 — When Partitioning Helps (và khi nào không)
+---
+title: "Khi nào partitioning giúp, khi nào không"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Khi nào partitioning giúp, khi nào không
 
-Sau file này, bạn phải trả lời được câu hỏi quan trọng nhất trước khi động tới `PARTITION BY`: "vấn đề tôi đang cố giải quyết có thực sự là vấn đề partitioning giải quyết được không?" Phần lớn thiệt hại vận hành liên quan tới partitioning không đến từ việc dùng sai cú pháp, mà từ việc partition một bảng để giải quyết một vấn đề mà partitioning không hề chạm tới.
+> [!summary] Tóm tắt 30 giây
+> - Kích thước bảng **không** phải tiêu chí. Hỏi: dữ liệu có vòng đời theo một trục nào không, và query/retention/maintenance có đi đúng trục đó không?
+> - Lợi ích thật: retention rẻ, maintenance tách theo phần, pruning cho query đúng dạng, thao tác nhỏ hơn trên bảng rất lớn.
+> - Partitioning không sửa statistics cũ, thiếu index, join kém hay query viết sai.
+> - Query không lọc theo partition key phải hỏi **mọi** partition, nên có thể chậm hơn bảng thường.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What partitioning really buys you](#what-partitioning-really-buys-you)
-- [Big table is not the same as partition candidate](#big-table-is-not-the-same-as-partition-candidate)
-- [Partitioning as lifecycle design, not just speed trick](#partitioning-as-lifecycle-design-not-just-speed-trick)
-- [Practical examples](#practical-examples)
-- [Phản ví dụ: partitioned nhưng vẫn chậm](#phản-ví-dụ-partitioned-nhưng-vẫn-chậm)
-- [Bảng: workload pattern → partitioning helps? → why/why not → better first move](#bảng-workload-pattern--partitioning-helps--whywhy-not--better-first-move)
-- [Diagram: problem → candidate solution flow](#diagram-problem--candidate-solution-flow)
-- [Trade-offs](#trade-offs)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Partitioning là gì](#1-partitioning-là-gì)
+- [2. Bốn lợi ích thật](#2-bốn-lợi-ích-thật)
+- [3. Dữ liệu mẫu để chạy thử](#3-dữ-liệu-mẫu-để-chạy-thử)
+- [4. Ba thí nghiệm: nhanh hơn, chậm hơn, không đổi](#4-ba-thí-nghiệm-nhanh-hơn-chậm-hơn-không-đổi)
+- [5. Quy trình quyết định](#5-quy-trình-quyết-định)
+- [6. Bảng tra theo workload](#6-bảng-tra-theo-workload)
+- [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
 
-## Mental model
+## 1. Partitioning là gì
 
-❌ Hiểu lầm phổ biến: "Table lớn thì phải partition."
-
-✅ Thực tế: kích thước bảng **không phải** tiêu chí quyết định. Câu hỏi đúng là: "dữ liệu này có vòng đời (lifecycle) rõ ràng theo một trục nào đó (thời gian, tenant, category) mà ứng dụng thường xuyên truy vấn/xóa/archival theo đúng trục đó không?" Nếu câu trả lời là không, partitioning chỉ thêm độ phức tạp mà không mang lại lợi ích tương xứng.
+Bảng cha (**partitioned table**) không chứa dòng nào. Nó giữ định nghĩa cột và **partition key**. Dữ liệu nằm trong các **partition**, mỗi cái là một bảng thật, có file, index, statistics và autovacuum riêng.
 
 ```mermaid
 flowchart TD
-    A["Table lớn"] --> Q{"Có lifecycle rõ ràng theo 1 trục (thời gian/tenant/category)?"}
-    Q -->|Không| B["Partitioning khó mang lại lợi ích — xem lại index/stats/query trước (05-maintenance-and-bloat/, 03-indexing/)"]
-    Q -->|Có| Q2{"Query/retention/maintenance có thực sự truy cập theo đúng trục đó?"}
-    Q2 -->|Không| B
-    Q2 -->|Có| C["Ứng viên hợp lý cho partitioning"]
+    Q["INSERT / SELECT trên events"] --> P["events: bảng cha, không chứa dữ liệu"]
+    P --> A["events_2026_01<br/>heap + index riêng"]
+    P --> B["events_2026_02<br/>heap + index riêng"]
+    P --> C["events_2026_12<br/>heap + index riêng"]
 ```
 
-## What partitioning really buys you
+PostgreSQL tự định tuyến dòng khi ghi, và khi đọc thì cố loại các partition không thể chứa dữ liệu cần tìm (**partition pruning**).
 
-Partitioning trong PostgreSQL chủ yếu mang lại **4 lợi ích vận hành**, không phải "tăng tốc query nói chung":
+> [!note]
+> Không thể biến bảng thường thành bảng partitioned bằng một lệnh `ALTER`. Phải tạo bảng cha mới rồi gắn bảng cũ vào hoặc chuyển dữ liệu (xem [bài 5](05-partitioning-anti-patterns-and-operational-costs.md)). Vì vậy nên nghĩ về nó **trước** khi bảng khổng lồ.
 
-1. **Data lifecycle & retention**: xóa dữ liệu cũ bằng `DROP`/`DETACH PARTITION` (gần như tức thời, không tạo dead tuple hàng loạt) thay vì `DELETE` hàng loạt (xem `04-`).
-2. **Maintenance isolation**: mỗi partition có `pg_stat_user_tables`, autovacuum, statistics riêng — phần dữ liệu "nóng" (partition mới) được maintenance độc lập với phần "lạnh" (partition cũ, ít khi động tới).
-3. **Pruning cho query đúng shape**: nếu query lọc theo đúng partition key, planner chỉ cần đụng tới các partition liên quan, bỏ qua hoàn toàn phần còn lại (xem `03-`).
-4. **Operational safety cho bảng cực lớn**: thao tác như `VACUUM`, `REINDEX`, backup có thể thực hiện theo từng partition, giảm rủi ro một thao tác khổng lồ trên toàn bộ dữ liệu.
+## 2. Bốn lợi ích thật
 
-📌 Chú ý: partitioning **KHÔNG** tự động cải thiện: statistics kém, query shape kém (không filter theo partition key), thiết kế join kém, hay việc chọn sai index. Đây là 4 vấn đề độc lập, cần giải quyết bằng chính công cụ tương ứng (`02-query-planner-and-execution/`, `03-indexing/`, `05-maintenance-and-bloat/`).
+| Lợi ích | Cơ chế | Điều kiện để có |
+|---|---|---|
+| **Retention rẻ** | `DETACH`/`DROP` cả partition, không xóa từng dòng | Ranh giới partition khớp với ranh giới dữ liệu cần bỏ |
+| **Maintenance tách phần** | Vacuum, analyze, reindex từng partition; phần lạnh gần như không phải đụng lại | Có phần nóng và phần lạnh rõ ràng |
+| **Pruning** | Bỏ qua partition không khớp predicate | Query lọc trực tiếp trên partition key |
+| **Thao tác nhỏ hơn** | Reindex, nạp dữ liệu, đổi tablespace theo từng mảnh; index của phần nóng nhỏ, dễ nằm trong cache | Bảng đủ lớn |
 
-## Big table is not the same as partition candidate
+Docs chính thức đưa một quy tắc ước lượng: lợi ích thường chỉ đáng khi bảng lớn hơn bộ nhớ vật lý của database server. Đây là gợi ý, không phải ngưỡng cứng: bảng nhỏ hơn nhưng phải xóa dữ liệu quá hạn liên tục vẫn có thể đáng.
 
-Một bảng có 500 triệu dòng **hoạt động ổn định** — autovacuum theo kịp, statistics tươi, index đúng, query luôn nhanh — **không cần partition** chỉ vì nó lớn. Ngược lại, một bảng 5 triệu dòng nhưng có chính sách xóa dữ liệu quá hạn 90 ngày hàng tuần (tạo hàng trăm ngàn dead tuple mỗi lần) có thể hưởng lợi rõ rệt từ partition theo thời gian, dù kích thước tuyệt đối nhỏ hơn nhiều.
+- Bảng 500 triệu dòng ổn định (autovacuum theo kịp, statistics tươi, index đúng, query nhanh) **không cần** partition chỉ vì nó lớn.
+- Bảng 50 triệu dòng phải xóa dữ liệu quá 90 ngày mỗi tuần, mỗi lần hàng triệu dead tuple, có thể lợi rõ rệt.
 
-## Partitioning as lifecycle design, not just speed trick
+Câu hỏi thiết kế đúng là: **dữ liệu sinh ra và mất đi theo quy luật nào**, và ứng dụng có thao tác hàng loạt theo đúng quy luật đó không? Đó là quyết định về vòng đời, ảnh hưởng tới retention, backup và cách cả team viết query.
 
-Câu hỏi đúng để thiết kế partition không phải "làm sao cho query nhanh hơn" mà là "**dữ liệu sinh ra và mất đi theo quy luật nào**, và ứng dụng có cần thao tác hàng loạt theo đúng quy luật đó không?" Ví dụ: `events` sinh ra liên tục theo thời gian và cần giữ 6 tháng theo compliance — đây là bài toán lifecycle rõ ràng, partition theo `created_at` là quyết định thiết kế (không phải chỉ để tăng tốc), có ảnh hưởng tới cả retention policy, backup strategy, và query pattern của toàn bộ team.
+## 3. Dữ liệu mẫu để chạy thử
 
-## Practical examples
-
-### `events` — append-heavy, cần giữ 6 tháng
+Dùng bảng `events` của pack ([schema chuẩn](../00-overview/02-postgres-core-mental-model.md)), rút gọn và thêm `tenant_id`. Có hai bản giống nhau: `events_plain` (thường) và `events` (partition theo tháng của `occurred_at`). 1,2 triệu dòng trải đều năm 2026. Chạy bằng `psql` (cần `\gexec`).
 
 ```sql
--- events sinh ra hàng triệu dòng/ngày, retention policy: giữ 6 tháng, sau đó archival/xóa
--- Query chủ yếu: dashboard 7 ngày gần nhất, điều tra sự cố trong 1 khoảng thời gian cụ thể
--- -> lifecycle rõ ràng theo created_at -> ứng viên tốt cho range partition theo tháng
-SELECT * FROM events WHERE created_at >= now() - interval '7 days' AND event_type = 'payment_failed';
+SET timezone = 'UTC';
+
+CREATE TABLE events_plain (
+    id          bigint      NOT NULL,
+    tenant_id   int         NOT NULL,
+    event_type  text        NOT NULL,
+    source      text        NOT NULL,
+    occurred_at timestamptz NOT NULL
+);
+
+INSERT INTO events_plain
+SELECT g,
+       1 + (g % 100),
+       CASE WHEN g % 50 = 0 THEN 'payment.failed'
+            WHEN g % 3  = 0 THEN 'order.created'
+            ELSE 'user.signed_up' END,
+       'svc-' || (g % 5),
+       timestamptz '2026-01-01' + g * interval '26 seconds'
+FROM generate_series(1, 1200000) g;
+
+ALTER TABLE events_plain ADD PRIMARY KEY (id);
+CREATE INDEX ON events_plain (occurred_at);
+
+CREATE TABLE events (LIKE events_plain) PARTITION BY RANGE (occurred_at);
+
+-- Sinh 12 lệnh CREATE TABLE rồi chạy luôn
+SELECT format('CREATE TABLE events_%s PARTITION OF events FOR VALUES FROM (%L) TO (%L)',
+              to_char(m, 'YYYY_MM'), m, m + interval '1 month')
+FROM generate_series(timestamptz '2026-01-01', '2026-12-01', '1 month') m \gexec
+
+INSERT INTO events SELECT * FROM events_plain;
+ALTER TABLE events ADD PRIMARY KEY (id, occurred_at);   -- bắt buộc chứa partition key
+CREATE INDEX ON events (occurred_at);
+VACUUM ANALYZE events_plain;
+VACUUM ANALYZE events;
 ```
 
-### `orders` — cần báo cáo/retention theo năm tài chính
+Kiểm tra cây partition và dung lượng:
 
 ```sql
--- orders cần giữ dữ liệu vô thời hạn cho audit, nhưng báo cáo vận hành hàng ngày chỉ cần 90 ngày gần nhất
--- Việc archival dữ liệu cũ sang "cold" storage vẫn giữ được audit trail mà không ảnh hưởng query vận hành hàng ngày
-SELECT status, count(*) FROM orders WHERE created_at >= date_trunc('month', now()) GROUP BY status;
+SELECT relid, parentrelid, isleaf, level, pg_size_pretty(pg_total_relation_size(relid))
+FROM pg_partition_tree('events') LIMIT 4;
 ```
 
-## Phản ví dụ: partitioned nhưng vẫn chậm
+```text
+     relid      | parentrelid | isleaf | level | pg_size_pretty
+----------------+-------------+--------+-------+----------------
+ events         |             | f      |     0 | 0 bytes
+ events_2026_01 | events      | t      |     1 | 13 MB
+ events_2026_02 | events      | t      |     1 | 11 MB
+ events_2026_03 | events      | t      |     1 | 13 MB
+```
+
+Tổng cộng: bản partitioned 147 MB, bản thường 136 MB. Partitioning không làm dữ liệu nhỏ đi.
+
+## 4. Ba thí nghiệm: nhanh hơn, chậm hơn, không đổi
+
+### 4.1 Cửa sổ gần đây: lợi một chút
 
 ```sql
--- activity_logs được partition theo created_at (range, theo tháng)
--- Nhưng dashboard nội bộ lại query theo tenant_id, KHÔNG kèm điều kiện created_at:
-SELECT count(*) FROM activity_logs WHERE tenant_id = 42;
--- Planner KHÔNG thể pruning theo tenant_id (partition key là created_at, không liên quan tenant_id)
--- -> phải quét TẤT CẢ partition -> chậm hơn cả khi chưa partition (thêm overhead routing qua nhiều partition)
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
+SELECT count(*) FROM events          -- rồi thay bằng events_plain
+WHERE occurred_at >= '2026-12-01' AND event_type = 'payment.failed';
 ```
 
-📌 Đây là minh chứng rõ nhất cho nguyên tắc: **partitioning chỉ có ích khi query shape khớp với partition key** — partition sai trục so với access pattern thực tế có thể làm mọi thứ chậm hơn, không nhanh hơn.
+```text
+-- events_plain
+ Aggregate
+   Buffers: shared hit=32 read=1029 written=1
+   ->  Index Scan using events_plain_occurred_at_idx on events_plain (rows=1802)
 
-## Bảng: workload pattern → partitioning helps? → why/why not → better first move
+-- events
+ Aggregate
+   Buffers: shared hit=812
+   ->  Seq Scan on events_2026_12 events (rows=1802)
+```
 
-| Workload pattern | Partitioning helps? | Why / why not | Better first move if not |
+(Đã lược bớt dòng.) Pruning chỉ còn một partition, đọc 812 buffer thay vì 1061. Khác biệt **khiêm tốn**, vì bảng thường đã có index đúng. Đừng so thời gian ở đây: một bên đọc từ đĩa, một bên đã nằm trong cache.
+
+### 4.2 Tra theo id: chậm hơn
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) SELECT * FROM events WHERE id = 500000;
+```
+
+```text
+-- events_plain: 1 index, 4 buffer
+ Index Scan using events_plain_pkey on events_plain
+   Buffers: shared read=4
+
+-- events: 12 index, 37 buffer
+ Append
+   Buffers: shared hit=37
+   ->  Index Scan using events_2026_01_pkey on events_2026_01 events_1 (rows=0)
+   ->  Index Scan using events_2026_02_pkey on events_2026_02 events_2 (rows=0)
+   ... (tương tự cho 03 tới 11)
+   ->  Index Scan using events_2026_12_pkey on events_2026_12 events_12 (rows=0)
+```
+
+`id` không phải partition key, nên không biết dòng nằm ở đâu: phải dò index của cả 12 partition. Với 1000 partition, đây là 1000 lần dò.
+
+### 4.3 Lọc theo tenant, không kèm thời gian
+
+```sql
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) SELECT count(*) FROM events WHERE tenant_id = 42;
+```
+
+```text
+ ->  Parallel Append
+       ->  Parallel Seq Scan on events_2026_07 events_7
+       ->  Parallel Seq Scan on events_2026_10 events_10
+       ... đủ cả 12 partition
+```
+
+Không pruning gì: partition key là `occurred_at`, predicate là `tenant_id`. Thiếu index trên `tenant_id` thì cả bảng thường lẫn bảng partitioned đều phải quét hết. Partition sai trục so với access pattern không giúp gì, chỉ thêm chi phí.
+
+## 5. Quy trình quyết định
+
+```mermaid
+flowchart TD
+    P["Bảng hoặc query có vấn đề"] --> T1{"Planner chọn sai plan?"}
+    T1 -->|Có| S1["Kiểm tra statistics, ANALYZE"]
+    T1 -->|Không| T2{"Bloat, vacuum không theo kịp?"}
+    T2 -->|Có| S2["Chỉnh autovacuum, fillfactor, tìm transaction treo"]
+    T2 -->|Không| T3{"Thiếu index đúng cho query?"}
+    T3 -->|Có| S3["Thiết kế lại index"]
+    T3 -->|Không| T4{"Có vòng đời rõ theo một trục?<br/>Query chính có lọc theo trục đó?"}
+    T4 -->|Có| S4["Partitioning phù hợp"]
+    T4 -->|Không| S5["Chưa xác định được vấn đề, điều tra thêm"]
+```
+
+Trước khi quyết định, thu thập bằng chứng:
+
+- Liệt kê **tất cả** query chạm vào bảng, không chỉ query chính. Dùng `pg_stat_statements` trong một đến hai tuần (đủ chu kỳ báo cáo).
+- Xem ứng dụng đã có job "xóa dữ liệu cũ hơn X ngày" chưa. Đây là dấu hiệu mạnh cho range theo thời gian.
+- `EXPLAIN (ANALYZE, BUFFERS)` query đang chậm, xem thời gian thật sự mất ở đâu.
+
+## 6. Bảng tra theo workload
+
+| Workload | Partition? | Lý do | Nên làm gì |
 |---|---|---|---|
-| `events`/`audit_logs` retention 6-12 tháng, query chủ yếu recent-window | ✅ Có | Query và retention đều theo trục thời gian — pruning + drop partition đều hiệu quả | — |
-| Table 500 triệu dòng, autovacuum/index/stats đều khỏe, query luôn nhanh | ❌ Không cần | Không có vấn đề vận hành nào partitioning giải quyết thêm | Giữ nguyên, chỉ theo dõi định kỳ |
-| Query chậm do planner chọn sai plan (stats stale) | ❌ Không | Partitioning không refresh statistics hộ bạn | `ANALYZE` + xem lại `05-maintenance-and-bloat/03-` |
-| Query luôn filter `user_id`, dự định partition theo `created_at` | ❌ Không (trực tiếp) | Pruning không hoạt động vì predicate không khớp partition key | Xem lại partition key có nên là `user_id`/hash, hoặc dùng index thay vì partition |
-| Cần xóa 200 triệu dòng dữ liệu quá hạn mỗi tháng | ✅ Có | `DROP`/`DETACH PARTITION` tránh tạo dead tuple hàng loạt, tránh `DELETE` chậm và gây bloat | — |
-| Bảng nhỏ (dưới vài triệu dòng), ít thay đổi | ❌ Không cần | Chi phí vận hành (DDL, index management) vượt xa lợi ích | Giữ đơn giản |
+| `events`/`audit_logs` giữ 6-12 tháng, query chủ yếu gần đây | Có | Query và retention cùng trục thời gian | Range theo tháng |
+| `orders` giữ mãi để audit, vận hành chỉ cần 90 ngày | Cân nhắc | Archival theo thời gian giữ bảng nóng nhỏ | Range, detach phần cũ sang schema archive. Chú ý FK và unique |
+| 500 triệu dòng, mọi thứ khỏe | Không | Không có vấn đề để giải | Theo dõi định kỳ |
+| Query chậm do statistics cũ | Không | Partition không làm mới statistics | `ANALYZE` |
+| Luôn lọc `user_id`, định partition theo `created_at` | Không | Predicate không khớp key | Index, hoặc hash theo `user_id` nếu có lý do khác |
+| Xóa 200 triệu dòng quá hạn mỗi tháng | Có | Tránh `DELETE` hàng loạt và bloat | Range khớp retention |
+| Vài triệu dòng, ít thay đổi | Không | Chi phí DDL và vận hành lớn hơn lợi ích | Giữ đơn giản |
 
-## Diagram: problem → candidate solution flow
+Cái giá phải trả khi chọn "Có":
 
-```mermaid
-flowchart TD
-    P["Query/table đang có vấn đề"] --> T1{"Vấn đề là planner chọn sai plan?"}
-    T1 -->|Có| S1["Kiểm tra statistics freshness trước (05-maintenance-and-bloat/03-)"]
-    T1 -->|Không| T2{"Vấn đề là bloat/vacuum không theo kịp?"}
-    T2 -->|Có| S2["Tune autovacuum/fillfactor trước (05-maintenance-and-bloat/)"]
-    T2 -->|Không| T3{"Vấn đề là thiếu index đúng cho query shape?"}
-    T3 -->|Có| S3["Thiết kế lại index trước (03-indexing/)"]
-    T3 -->|Không| T4{"Vấn đề là lifecycle: retention/archival/maintenance isolation theo 1 trục rõ ràng?"}
-    T4 -->|Có| S4["Partitioning là công cụ phù hợp — tiếp tục đọc 02-, 03-"]
-    T4 -->|Không| S5["Chưa xác định được vấn đề — điều tra thêm trước khi đổi schema"]
-```
+- Phải tạo partition tương lai trước khi cần.
+- `PRIMARY KEY`/`UNIQUE` phải chứa partition key.
+- Mọi query mới phải được review xem có lọc theo key không.
+- Số object (bảng, index) nhân lên theo số partition.
 
-## Trade-offs
+## 7. Lỗi thường gặp
 
-- ✅ Lifecycle rõ ràng + query shape khớp partition key: giảm rõ rệt chi phí retention/maintenance, pruning hiệu quả cho query recent-window.
-- ⚠️ DDL/operational complexity tăng: mỗi partition là 1 table vật lý riêng, cần quản lý tạo mới định kỳ (ví dụ tự động tạo partition tháng tiếp theo trước khi hết hạn partition hiện tại).
-- ⚠️ Query routing complexity: mọi query cần được review để đảm bảo predicate khớp partition key — nếu không, hiệu năng có thể **tệ hơn** bảng không partition.
-- ⚠️ Index management complexity: mỗi partition cần index riêng (xem `03-`) — dễ bị bỏ sót khi thêm partition mới nếu không tự động hóa.
+❌ "Bảng to nên partition cho nhanh." → ✅ Chẩn đoán trước, partition khi có vòng đời và query khớp trục.
 
-## Failure modes
+❌ Partition bảng nhỏ "phòng khi tương lai lớn". → ✅ Trả chi phí khi có số liệu tăng trưởng và retention cụ thể.
 
-- 🔴 Partition một bảng chỉ vì "nó lớn" mà không xác định được lifecycle/access pattern rõ ràng theo trục nào.
-- 🔴 Chọn partition key không khớp với cách ứng dụng thực sự query (ví dụ partition theo `created_at` nhưng dashboard luôn lọc theo `tenant_id`).
-- 🔴 Kỳ vọng partitioning tự sửa vấn đề stats/index/query design — ba vấn đề này độc lập hoàn toàn với việc có partition hay không.
-- 🔴 Partition một bảng nhỏ, ổn định "phòng khi tương lai lớn" — trả chi phí vận hành ngay hôm nay cho một lợi ích chưa chắc cần tới.
+❌ Chọn key theo cảm tính "log thì phải theo thời gian". → ✅ Chọn theo query và retention thật.
 
-## Debugging hints
+❌ Kỳ vọng partition chữa plan sai do statistics cũ. → ✅ Sửa statistics. Bảng partitioned còn cần `ANALYZE` thủ công ở bảng cha ([bài 5](05-partitioning-anti-patterns-and-operational-costs.md)).
 
-- Trước khi partition, liệt kê **tất cả** query pattern thực tế chạm vào bảng (không chỉ query "chính") và kiểm tra chúng có chung 1 trục filter/predicate không.
-- Nếu không chắc access pattern, thu thập log query thực tế (qua `pg_stat_statements`) trong ít nhất 1-2 tuần trước khi quyết định partition key.
-- Kiểm tra retention policy hiện có (nếu có) — nếu ứng dụng đã có logic "xóa dữ liệu quá X ngày", đây là dấu hiệu mạnh cho thấy partitioning theo thời gian sẽ khớp với lifecycle thật.
+## 8. Câu hỏi phỏng vấn
 
-## Interview lens
+> [!question]- Một bảng 1 tỷ dòng, bạn có partition nó không?
+> Chưa đủ thông tin. Cần biết: dữ liệu có hết hạn theo trục nào không, query chính lọc theo cột gì, vấn đề hiện tại là gì (plan sai, thiếu index, bloat, hay retention). Partition khi vấn đề là vòng đời hoặc maintenance ở quy mô lớn và query khớp key.
 
-**Interviewer thường hỏi**: "Một bảng 1 tỷ dòng, bạn có partition nó không?"
+> [!question]- Sau khi partition theo tháng, tra theo id chậm đi. Vì sao?
+> `id` không phải partition key nên planner không loại được partition nào, phải dò index ở từng partition. Cách giảm: kèm điều kiện thời gian trong query, hoặc dùng id mang thông tin thời gian (ví dụ UUIDv7, `uuidv7()` có từ PostgreSQL 18) và partition theo chính cột đó, hoặc chấp nhận chi phí nếu số partition ít.
 
-- ❌ Câu trả lời yếu: "Có, 1 tỷ dòng là quá lớn, cần partition ngay."
-- ✅ Câu trả lời mạnh: Kích thước không phải tiêu chí quyết định — cần hỏi trước: dữ liệu này có lifecycle rõ ràng theo trục nào không (thời gian, tenant), query/retention/maintenance có thực sự truy cập theo đúng trục đó không, và các vấn đề hiện tại (nếu có) có phải do stats/index/query design trước hay không. Chỉ khi xác nhận có lifecycle rõ ràng và query shape khớp, partitioning mới là lựa chọn đúng — nếu không, nó chỉ thêm độ phức tạp vận hành mà không giải quyết gì.
+> [!question]- Partitioning khác sharding thế nào?
+> Partitioning chia bảng **trong một** instance: chung CPU, RAM, WAL, nên không tăng năng lực ghi của máy. Sharding chia dữ liệu ra **nhiều** instance, đổi lại phải xử lý routing, transaction và join xuyên node.
 
-## Mini scenarios
+> [!question]- Partitioning có tự làm query nhanh hơn không?
+> Không. Nó chỉ giúp khi pruning loại được phần lớn dữ liệu mà index chưa loại tốt, hoặc khi phần nóng và index của nó nằm gọn trong cache. Với truy vấn điểm đã có index tốt, nó thường ngang hoặc kém hơn.
 
-1. **`events` sinh 10 triệu dòng/ngày, retention 6 tháng, dashboard chủ yếu xem 7 ngày gần nhất** — ứng viên tốt: range partition theo tháng, query recent-window pruning hiệu quả, retention dùng `DROP PARTITION`.
-2. **`activity_logs` partition theo `created_at` nhưng dashboard nội bộ luôn query theo `tenant_id` không kèm thời gian** — phản ví dụ: partitioning không giúp gì cho query pattern thật, cần xem lại có nên partition theo `tenant_id` hoặc composite, hoặc dùng index thay vì partition.
-3. **`orders` 5 triệu dòng, autovacuum khỏe, statistics tươi, mọi query đều nhanh** — không có lý do partition; nếu ai đó đề xuất "partition cho chắc", đây là chi phí vận hành không cần thiết.
+## Tham khảo
 
-## Key takeaways
+- [Table Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html)
+- [Partitioning best practices](https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-BEST-PRACTICES)
+- [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html)
 
-- 🧠 Kích thước bảng không phải tiêu chí quyết định partition — lifecycle rõ ràng theo 1 trục + query shape khớp trục đó mới là điều kiện cần.
-- 🧠 Partitioning mang lại 4 lợi ích cụ thể: retention/lifecycle, maintenance isolation, pruning cho query đúng shape, operational safety cho thao tác trên bảng cực lớn.
-- 🧠 Partitioning không tự sửa statistics kém, query shape kém, hay index sai — đây là 3 vấn đề độc lập cần công cụ riêng.
-- 🧠 Partition key không khớp với access pattern thật có thể làm hiệu năng **tệ hơn**, không tốt hơn.
-- 🧠 Luôn liệt kê toàn bộ query pattern thực tế trước khi chọn partition key, không chỉ dựa vào 1 query "chính".
+---
 
-## Xem tiếp / Liên kết liên quan
-
-- ➡️ [`02-range-list-hash-partitioning.md`](02-range-list-hash-partitioning.md) — chọn đúng kiểu partition theo workload đã xác định ở file này.
-- 🔗 [`05-maintenance-and-bloat/README.md`](../05-maintenance-and-bloat/README.md) — nhiều vấn đề "table to" thực ra là vấn đề maintenance, không phải partitioning.
-- ⬅️ [README phase này](README.md)
+- Trước: [Vận hành maintenance an toàn](../05-maintenance-and-bloat/05-safe-maintenance-operations-and-anti-patterns.md)
+- Tiếp: [Range, list, hash partitioning](02-range-list-hash-partitioning.md)

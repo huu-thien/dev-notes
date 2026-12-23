@@ -1,205 +1,372 @@
-# 04 — Failover, Promotion và HA Trade-offs
+---
+title: "Failover, promotion và đánh đổi của HA"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Failover, promotion và đánh đổi của HA
 
-Sau file này, bạn phải hiểu HA không phải "công tắc an toàn miễn phí" — mỗi lựa chọn (sync/async, timeout promotion, retry policy) đều đánh đổi giữa durability, write latency, và độ phức tạp app phải xử lý sau khi failover xảy ra.
+> [!summary] Tóm tắt 30 giây
+> - **Failover** = phát hiện + fencing + promote + đổi routing. Mỗi bước tốn thời gian (RTO).
+> - Async có thể mất giao dịch đã commit (RPO > 0). Sync giảm rủi ro nhưng tăng latency và có thể **chặn ghi**.
+> - PostgreSQL có `pg_promote()` nhưng **không tự failover**: cần Patroni, operator hoặc dịch vụ managed.
+> - Primary cũ sống lại mà không bị fence là **split-brain**. Đưa nó về bằng `pg_rewind`.
+> - App phải tự xử lý kết nối cũ, retry và idempotency.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Mental model](#mental-model)
-- [What actually happens: failover/promotion là gì](#what-actually-happens-failoverpromotion-là-gì)
-- [Diagram: failover sequence](#diagram-failover-sequence)
-- [RPO/RTO ở mức thực chiến](#rporto-ở-mức-thực-chiến)
-- [Sync vs async replication trade-off](#sync-vs-async-replication-trade-off)
-- [Diagram: async vs sync flow](#diagram-async-vs-sync-flow)
-- [Bảng: HA choice/pattern → benefit → cost → where it hurts](#bảng-ha-choicepattern--benefit--cost--where-it-hurts)
-- [Failover-safe application behavior](#failover-safe-application-behavior)
-- [Ví dụ thực tế](#ví-dụ-thực-tế)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Safe HA/DR patterns](#safe-hadr-patterns)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Why this matters in production](#why-this-matters-in-production)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Promotion và failover](#1-promotion-và-failover)
+- [2. RPO và RTO](#2-rpo-và-rto)
+- [3. Synchronous replication và quorum](#3-synchronous-replication-và-quorum)
+- [4. Thực hành: promote, split-brain, pg_rewind](#4-thực-hành-promote-split-brain-pg_rewind)
+- [5. Công cụ HA](#5-công-cụ-ha)
+- [6. Logical slot sau failover](#6-logical-slot-sau-failover)
+- [7. Ứng dụng phải làm gì](#7-ứng-dụng-phải-làm-gì)
+- [8. Lỗi thường gặp](#8-lỗi-thường-gặp)
+- [9. Câu hỏi phỏng vấn](#9-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Mental model
+## 1. Promotion và failover
 
-```mermaid
-flowchart LR
-    Down["Primary ngừng phản hồi"] --> Detect["Hệ thống giám sát phát hiện (sau một khoảng timeout)"]
-    Detect --> Promote["Một standby được PROMOTE thành Primary mới"]
-    Promote --> Reroute["App/connection pool/DNS route lại về Primary mới"]
-    Reroute --> Resume["Ghi tiếp tục — nhưng có thể mất vài giao dịch gần nhất chưa kịp replicate (async)"]
-```
+**Promotion** biến một standby thành primary (`pg_ctl promote` hoặc `SELECT pg_promote()`):
 
-❌ "HA là công tắc an toàn miễn phí" — sai vì mỗi bước trong sơ đồ trên đều có chi phí: thời gian phát hiện (không tức thời), khả năng mất dữ liệu (tùy sync/async), và app phải tự xử lý việc route lại + retry an toàn.
+1. Dừng nhận WAL từ primary cũ.
+2. Replay hết WAL đã có.
+3. Mở **timeline mới** (đánh số để phân biệt lịch sử trước và sau mỗi lần promote) và nhận ghi.
 
-## What actually happens: failover/promotion là gì
-
-**Promotion** là hành động chuyển một standby từ chế độ "chỉ đọc, đang replay WAL" sang chế độ "primary — chấp nhận ghi mới, không còn replay từ node khác nữa". Về bản chất kỹ thuật:
-
-1. Standby dừng chờ WAL mới từ primary cũ.
-2. Standby hoàn tất replay toàn bộ WAL đã nhận được (tới điểm cuối cùng nó có).
-3. Standby mở một **timeline mới** (PostgreSQL đánh số timeline để phân biệt "lịch sử" trước và sau mỗi lần promotion) và bắt đầu chấp nhận ghi.
-
-**Failover** là quy trình vận hành tổng thể bao quanh promotion: phát hiện primary chết → chọn standby nào để promote → thực hiện promotion → cập nhật routing (DNS, connection pool, service discovery) để app kết nối tới primary mới.
-
-## Diagram: failover sequence
+**Failover** là quy trình bao quanh:
 
 ```mermaid
 sequenceDiagram
-    participant App as App
-    participant OldP as Primary cũ (chết)
-    participant Standby as Standby được chọn
-    participant Monitor as Giám sát/orchestrator
-    App->>OldP: Ghi/đọc bình thường
-    OldP--xApp: Ngừng phản hồi
-    Monitor->>Monitor: Phát hiện sau timeout (health check thất bại liên tiếp)
-    Monitor->>Standby: Ra lệnh promote
-    Standby->>Standby: Hoàn tất replay WAL còn lại, mở timeline mới
-    Monitor->>App: Cập nhật routing (DNS/connection pool) trỏ về Standby (nay là Primary mới)
-    App->>Standby: Kết nối lại, tiếp tục ghi
-    Note over App,Standby: Giao dịch commit trên Primary cũ SAU điểm replicate cuối cùng có thể đã MẤT (nếu async)
+    participant App
+    participant Old as Primary cũ
+    participant S as Standby
+    participant M as Orchestrator
+    App->>Old: đọc ghi bình thường
+    Old--xApp: ngừng phản hồi
+    M->>M: health check thất bại quá ngưỡng
+    M->>Old: fencing (tắt, cô lập)
+    M->>S: promote
+    S->>S: replay hết WAL, mở timeline mới
+    M->>App: đổi routing sang S
+    App->>S: kết nối lại
+    Note over App,S: Commit chưa kịp sang S trên primary cũ có thể đã mất
 ```
 
-## RPO/RTO ở mức thực chiến
+**Switchover** là đổi vai trò có chủ đích (bảo trì): dừng ghi, đợi standby bắt kịp, rồi promote. Không mất dữ liệu.
 
-- **RPO (Recovery Point Objective)** — "chấp nhận mất tối đa bao nhiêu dữ liệu (tính theo thời gian) khi có sự cố". Với async replication, RPO thực tế = lag replay tại thời điểm primary chết (có thể vài trăm mili-giây tới vài giây, hoặc hơn nếu đang có lag bất thường).
-- **RTO (Recovery Time Objective)** — "chấp nhận hệ thống ngừng phục vụ ghi tối đa bao lâu". RTO thực tế = thời gian phát hiện sự cố + thời gian promotion + thời gian cập nhật routing — không phải tức thời, và mỗi bước đều có chi phí thời gian riêng cần đo đạc thực tế (không giả định).
+## 2. RPO và RTO
 
-📌 RPO và RTO không phải khái niệm trừu tượng để ghi trong tài liệu — chúng là **con số cụ thể phải đo được** bằng cách diễn tập failover thật (xem phần Safe HA/DR patterns).
+| | Định nghĩa | Phụ thuộc vào |
+|---|---|---|
+| **RPO** (Recovery Point Objective) | Chấp nhận mất tối đa bao nhiêu dữ liệu | Phần WAL **chưa tới** standby được promote (send/flush lag). WAL đã nhận nhưng chưa replay **không mất**, chỉ làm promote lâu hơn |
+| **RTO** (Recovery Time Objective) | Chấp nhận ngừng ghi tối đa bao lâu | Phát hiện + fencing + replay còn lại + promote + đổi routing |
 
-## Sync vs async replication trade-off
+Đó là con số **phải đo bằng diễn tập**, không phải ghi trong tài liệu.
 
-```sql
--- Async (mặc định): primary commit ngay khi WAL fsync cục bộ, KHÔNG chờ standby xác nhận
--- Write latency thấp, nhưng RPO > 0 nếu primary chết trước khi standby kịp nhận WAL này
+## 3. Synchronous replication và quorum
 
--- Sync: primary commit CHỜ standby xác nhận đã nhận (hoặc flush/replay tùy synchronous_commit level)
-ALTER SYSTEM SET synchronous_standby_names = 'standby_1';
-ALTER SYSTEM SET synchronous_commit = 'on'; -- chờ standby ghi WAL (write), chưa chắc chờ replay xong
--- Write latency tăng thêm đúng bằng round-trip network + thời gian standby xác nhận
+### Hai tham số
+
+- `synchronous_standby_names` (trên primary): chờ **ai**. Rỗng nghĩa là không có sync replication.
+- `synchronous_commit`: chờ **tới mức nào**. Đổi được theo session/transaction.
+
+| `synchronous_commit` | COMMIT trả về khi | Mất dữ liệu khi |
+|---|---|---|
+| `off` | Chưa cần fsync cục bộ | Primary crash (mất vài trăm ms gần nhất, DB vẫn nhất quán) |
+| `local` | WAL đã fsync trên primary | Mất primary |
+| `remote_write` | Standby đã nhận và ghi ra OS, chưa fsync | Cả primary mất và OS standby crash |
+| `on` (mặc định) | Standby đã **fsync** | Mất cả hai đĩa |
+| `remote_apply` | Standby đã replay, query thấy được | Như `on` |
+
+Khi `synchronous_standby_names` rỗng, `on` chỉ đợi fsync cục bộ (async).
+
+### FIRST và ANY
+
+```ini
+synchronous_standby_names = 'standby1'                        # tương đương FIRST 1
+synchronous_standby_names = 'FIRST 1 (standby1, standby2)'    # theo ưu tiên
+synchronous_standby_names = 'ANY 1 (standby1, standby2)'      # quorum
 ```
 
-## Diagram: async vs sync flow
+Tên là `application_name` trong `primary_conninfo` của standby. Kết quả thật:
+
+```text
+FIRST 1 (standby1, standby2)          ANY 1 (standby1, standby2)
+ standby1 | 1 | sync                   standby1 | 1 | quorum
+ standby2 | 2 | potential              standby2 | 1 | quorum
+```
+
+(cột: `application_name | sync_priority | sync_state`)
 
 ```mermaid
 flowchart LR
-    subgraph Async
-    A1["Primary commit"] --> A2["Trả kết quả cho App NGAY"]
-    A2 --> A3["WAL gửi sang standby SAU đó"]
-    end
-    subgraph Sync
-    S1["Primary commit"] --> S2["CHỜ standby xác nhận đã nhận WAL"]
-    S2 --> S3["Trả kết quả cho App SAU KHI standby xác nhận"]
-    end
+    P["Primary chờ ANY 1"] --> S1["standby1"]
+    P --> S2["standby2"]
+    S1 -->|ack đến trước| OK["COMMIT trả về"]
+    S2 -.ack đến sau.-> OK
 ```
 
-## Bảng: HA choice/pattern → benefit → cost → where it hurts
+### Ba hành vi phải biết (đã chạy thử)
 
-| HA choice/pattern | Benefit | Cost | Where it hurts |
+**`on` không đợi replay, `remote_apply` thì có.** Tạm dừng replay trên standby đồng bộ:
+
+```sql
+SET synchronous_commit = on;
+INSERT INTO events (payload) VALUES ('commit on');            -- xong (255 ms)
+
+SET synchronous_commit = remote_apply;
+SET statement_timeout = '2s';
+INSERT INTO events (payload) VALUES ('commit remote_apply');  -- TREO quá 2 giây
+```
+
+**`statement_timeout` không cắt được thời gian chờ đồng bộ.** Câu trên vẫn đứng ở `wait_event = SyncRep` cho tới khi bị `pg_cancel_backend()`:
+
+```text
+WARNING:  canceling wait for synchronous replication due to user request
+DETAIL:  The transaction has already committed locally, but might not have been replicated to the standby.
+INSERT 0 1
+Time: 5877.947 ms (00:05.878)
+```
+
+Huỷ chờ **không rollback**: dữ liệu đã commit trên primary, và lệnh vẫn báo thành công kèm `WARNING`.
+
+**Standby đồng bộ chết thì ghi bị treo**, PostgreSQL không tự hạ xuống async:
+
+```sql
+-- standby1 đã tắt
+INSERT INTO events (payload) VALUES ('waiting');   -- treo
+
+-- session khác
+SELECT wait_event_type, wait_event FROM pg_stat_activity WHERE wait_event = 'SyncRep';
+--  IPC | SyncRep
+SELECT count(*) FROM events WHERE payload = 'waiting';
+--  0        <- chưa ai thấy, kể cả trên primary
+
+SET synchronous_commit = local;
+INSERT INTO events (payload) VALUES ('local only');   -- xong ngay
+```
+
+Khi standby quay lại, câu treo tự hoàn tất. Vì vậy cần **nhiều ứng viên hơn số phải chờ** (`ANY 1` trên 2 standby trở lên). Nếu số standby khoẻ xuống dưới quorum, ghi bị chặn cho tới khi bạn (hoặc công cụ HA) sửa `synchronous_standby_names`.
+
+Ngoài ra: cascading standby luôn async, và read-only transaction không phải chờ.
+
+### Chọn mức nào
+
+| Lựa chọn | Được | Mất | Đau ở đâu |
 |---|---|---|---|
-| Async replication (mặc định) | Write latency thấp, không phụ thuộc tình trạng mạng tới standby | RPO > 0 — có thể mất vài giao dịch gần nhất khi failover | Giao dịch tài chính nhạy cảm (`payments`) mất dữ liệu dù hiếm khi xảy ra vẫn là rủi ro nghiêm trọng |
-| Synchronous replication (1 standby) | RPO ~ 0 cho standby đó — dữ liệu đã commit chắc chắn có mặt ở standby trước khi trả kết quả | Write latency tăng theo round-trip mạng; nếu standby đó chết, ghi có thể bị chặn (tùy cấu hình) | Ứng dụng cần latency ghi thấp/ổn định sẽ chịu ảnh hưởng trực tiếp, đặc biệt dưới tải cao |
-| Quorum synchronous (nhiều standby, chờ N trong M) | Cân bằng giữa durability và không phụ thuộc 1 standby duy nhất | Cấu hình phức tạp hơn, vẫn tăng latency dù ít hơn sync 1-standby thuần | Cần đủ số lượng standby khỏe mạnh — giảm xuống dưới quorum sẽ chặn ghi hoặc rơi về hành vi async tùy cấu hình |
-| Automatic failover (orchestrator tự động promote) | RTO thấp hơn, không cần con người can thiệp | Rủi ro promote nhầm do false positive (network partition ngắn hạn bị hiểu nhầm là primary chết) | Split-brain nếu orchestrator và ứng dụng không đồng thuận primary nào là "thật" |
-| Manual failover (con người quyết định promote) | Giảm rủi ro promote nhầm | RTO cao hơn (phụ thuộc thời gian phản ứng con người) | Không phù hợp cho SLA yêu cầu RTO rất thấp |
+| Async | Latency thấp, không phụ thuộc standby | RPO > 0 | Giao dịch tiền mất dù hiếm vẫn nghiêm trọng |
+| Sync 1 standby | Commit đã báo thì có ở standby | Thêm round-trip, standby chết thì ghi treo | Availability |
+| Quorum `ANY k` | Chịu được standby chậm/chết | Cần thêm node | Cấu hình, chi phí |
+| Automatic failover | RTO thấp | Promote nhầm khi network partition | Split-brain nếu fencing yếu |
+| Manual failover | Ít promote nhầm | RTO theo tốc độ con người | SLA chặt |
 
-## Failover-safe application behavior
-
-📌 Failover không phải "chuyện của infra" — app buộc phải xử lý đúng các tình huống sau:
-
-- **Stale connection**: connection pool có thể vẫn giữ kết nối tới primary cũ (đã chết hoặc đã trở thành standby) sau failover — cần cấu hình timeout/health-check ở tầng pool để loại bỏ kết nối cũ nhanh, không phải chờ TCP timeout mặc định (có thể rất lâu).
-- **Retry sau failover có thể gây duplicate side-effect**: nếu request ghi đang "treo" đúng lúc failover xảy ra, app không biết chắc request đó đã commit trên primary cũ hay chưa trước khi nó chết — retry mù quáng có thể ghi trùng nếu thao tác không idempotent.
-- **Old primary có thể quay lại (nếu không xử lý đúng)**: nếu primary cũ khởi động lại sau sự cố mạng tạm thời mà chưa được cấu hình lại thành standby của primary mới, nó có thể tiếp tục nhận ghi độc lập — dẫn tới **split-brain** (2 node cùng nhận ghi, dữ liệu phân kỳ không thể tự động hợp nhất).
-
-## Ví dụ thực tế
-
-**Case 1 — async failover mất một ít recent writes:**
+Bật sync **đúng chỗ**, không cần toàn hệ thống:
 
 ```sql
--- t0: Primary commit thành công, trả 200 OK cho app
+BEGIN;
+SET LOCAL synchronous_commit = on;       -- thanh toán
 INSERT INTO payments (order_id, status, provider_ref) VALUES (789, 'succeeded', 'ch_abc123');
--- t0+50ms: Primary sập trước khi WAL của INSERT này kịp gửi sang standby
--- -> Sau failover, standby (nay là primary mới) KHÔNG có dòng payments này
--- -> App đã báo "thanh toán thành công" cho user nhưng dữ liệu đã mất trên primary mới
+COMMIT;
+
+SET synchronous_commit = local;          -- log ít quan trọng
 ```
 
-Hướng giảm thiểu: với giao dịch cực nhạy cảm (`payments`), cân nhắc synchronous replication cho riêng luồng này, hoặc thiết kế reconciliation với payment provider (webhook xác nhận lại) để phát hiện và bù đắp trường hợp mất dữ liệu hiếm gặp này.
+Để sync toàn bộ traffic trên đường mạng xa hoặc không ổn định sẽ làm latency ghi tăng và kéo throughput xuống.
 
-**Case 2 — sync replication tăng write latency:**
+## 4. Thực hành: promote, split-brain, pg_rewind
 
-```sql
--- Bật synchronous_commit cho toàn bộ traffic ghi
--- Mọi INSERT/UPDATE/DELETE giờ chờ thêm round-trip network + xác nhận từ standby
--- Dưới tải cao, tổng write latency tăng đáng kể, có thể ảnh hưởng throughput toàn hệ thống
--- nếu round-trip network primary<->standby không ổn định
+Đã chạy trên 16.15. `p1` (55431) là primary, `s1` (55432) là standby.
+
+```bash
+pg_ctl -D $B/p1 -m immediate stop            # giả lập primary chết
+psql -p 55432 -c "SELECT pg_promote(true, 60)"   # t
 ```
 
-**Case 3 — app retry sau failover gây duplicate side-effect nếu không idempotent:**
+```sql
+SELECT pg_is_in_recovery();                              -- f
+SELECT substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8);  -- 00000002 (timeline 2)
+INSERT INTO payments (note) VALUES ('on new primary') RETURNING *;
+--  34 | on new primary
+```
+
+Id nhảy từ 1 lên 34 vì sequence được ghi WAL trước một đoạn: sau failover **đừng giả định id liên tục**.
+
+Giờ cố ý bật lại primary cũ mà không fence:
+
+```text
+-- old (55431)                        -- new (55432)
+  1 | before failover                   1 | before failover
+ 34 | written to OLD primary           34 | on new primary
+```
+
+Cả hai đều nhận ghi, cùng id `34` khác nội dung. Đây là **split-brain**. PostgreSQL không tự hợp nhất được.
+
+### pg_rewind
+
+`pg_rewind` đưa primary cũ về điểm phân kỳ rồi chép các block khác biệt từ primary mới, không cần copy lại toàn bộ.
+
+Điều kiện: `wal_log_hints = on` **hoặc** data checksums (PG18 bật mặc định khi `initdb`), `full_page_writes = on`, target tắt sạch, và còn đủ WAL tới điểm phân kỳ (hoặc dùng `-c` để lấy từ archive).
+
+```bash
+pg_ctl -D $B/p1 stop
+pg_rewind -D $B/p1 --source-server="host=$B/sock port=55432 user=postgres dbname=postgres" -R -P
+```
+
+```text
+pg_rewind: servers diverged at WAL location 0/1B13AB88 on timeline 1
+pg_rewind: rewinding from last common checkpoint at 0/11000060 on timeline 1
+pg_rewind: need to copy 499 MB (total source directory size is 552 MB)
+pg_rewind: Done!
+```
+
+(Cluster thử quá nhỏ, phần lớn dung lượng là WAL nên tỉ lệ copy cao. Với database lớn, phần tiết kiệm mới rõ.)
+
+> [!warning] pg_rewind chép cả file cấu hình từ nguồn
+> Sau lệnh trên, `postgresql.conf` của node cũ mang `port` của node mới, và `postgresql.auto.conf` còn `primary_slot_name = 'standby1'`. Luôn rà lại cấu hình trước khi start.
+
+```bash
+# sửa port, tạo slot mới trên primary mới rồi trỏ primary_slot_name vào đó
+pg_ctl -D $B/p1 start
+```
 
 ```sql
--- App gửi request "trừ 1 đơn vị tồn kho" đúng lúc failover xảy ra, không rõ đã ghi thành công chưa
-UPDATE products SET stock = stock - 1 WHERE id = 55; -- KHÔNG idempotent, retry mù = trừ kho 2 lần
+SELECT pg_is_in_recovery();   -- t
+SELECT * FROM payments;
+--   1 | before failover
+--  34 | on new primary          <- dòng ghi nhầm trên primary cũ đã bị bỏ
+```
 
--- Thiết kế idempotent hơn: dùng idempotency key, kiểm tra đã xử lý chưa trước khi trừ
+Dữ liệu ghi trên nhánh cũ **mất**. Cần thì trích ra trước khi rewind. Nếu `pg_rewind` lỗi giữa chừng, coi data directory đó đã hỏng và làm base backup mới.
+
+## 5. Công cụ HA
+
+PostgreSQL cung cấp replication và promote, không cung cấp phát hiện lỗi, bầu chọn, fencing.
+
+| Công cụ | Cách làm | Ghi chú |
+|---|---|---|
+| **Patroni** | Agent trên mỗi node, bầu leader qua DCS (etcd, Consul, ZooKeeper, Kubernetes) | Phổ biến nhất. 4.1.6 công bố tương thích PostgreSQL 19, 5.0.0 ra ngày 16/12/2026 (có breaking change với strict sync mode) |
+| **CloudNativePG** | Kubernetes operator | Kèm backup, không dùng Patroni |
+| **repmgr** | Quản lý replication và failover bằng `repmgrd` | Cần tự lo fencing/witness kỹ |
+| **pg_auto_failover** | Monitor node riêng điều khiển | Gọn cho cụm nhỏ |
+| Managed (RDS, Cloud SQL, Azure...) | Nhà cung cấp lo | Vẫn phải xử lý phía app |
+
+```mermaid
+flowchart TD
+    DCS[("etcd: khoá leader có TTL")]
+    A["Node A: Patroni + Postgres"] <--> DCS
+    B["Node B: Patroni + Postgres"] <--> DCS
+    HA["HAProxy hỏi REST API của Patroni"] --> A
+    HA --> B
+```
+
+Ý tưởng chống split-brain của Patroni: chỉ node giữ **khoá leader** mới được làm primary, mất khoá (không gia hạn được) thì tự hạ vai trò. Dùng thêm watchdog để phòng trường hợp chính Patroni bị treo. DCS cần số node lẻ (thường 3).
+
+```yaml
+# Trích cấu hình Patroni (ví dụ, chưa chạy thử ở đây)
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    maximum_lag_on_failover: 1048576   # byte, replica trễ hơn thì không được bầu
+    synchronous_mode: quorum           # hoặc true, false
+    synchronous_mode_strict: false     # true: thà chặn ghi còn hơn về async
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+```
+
+Khác với PostgreSQL thuần, Patroni ở `synchronous_mode` **tự hạ xuống chạy một mình** khi không còn standby đồng bộ, trừ khi bật `synchronous_mode_strict`.
+
+## 6. Logical slot sau failover
+
+Trước PG17, logical slot chỉ tồn tại trên primary: promote xong, subscriber và công cụ CDC mất vị trí. Từ **PG17** slot có thể được đồng bộ sang standby (theo tài liệu, chưa chạy thử):
+
+```ini
+# standby
+sync_replication_slots = on
+primary_slot_name      = 'standby_physical_slot'
+hot_standby_feedback   = on
+primary_conninfo       = 'host=primary user=replicator dbname=appdb'   # bắt buộc có dbname
+```
+
+```ini
+# primary
+synchronized_standby_slots = 'standby_physical_slot'
+```
+
+```sql
+-- subscriber
+CREATE SUBSCRIPTION sub1 CONNECTION '...' PUBLICATION pub1 WITH (failover = true);
+-- standby: kiểm tra trước khi promote
+SELECT slot_name, synced AND NOT temporary AND invalidation_reason IS NULL AS failover_ready
+FROM pg_replication_slots;
+```
+
+`synchronized_standby_slots` giữ subscriber không chạy trước standby. Hệ quả: standby đó chết thì logical replication cũng đứng.
+
+## 7. Ứng dụng phải làm gì
+
+1. **Kết nối cũ**: pool còn giữ socket tới primary cũ. Đặt `connect_timeout`, TCP keepalive, health check, đừng chờ TCP timeout mặc định. Xem [timeout và failover ở tầng kết nối](../08-connection-management/05-failover-timeouts-and-connection-management-anti-patterns.md).
+2. **Commit không rõ kết quả**: mất kết nối đúng lúc COMMIT thì không biết đã ghi chưa.
+3. **Retry phải idempotent**.
+
+❌ Retry mù trừ kho hai lần:
+
+```sql
+UPDATE products SET stock = stock - 1 WHERE id = 55;
+```
+
+❌ Kiểm tra bằng `NOT EXISTS` rồi mới insert key cũng sai: hai request đồng thời đều thấy "chưa có".
+
+✅ Chiếm key trước, chỉ trừ kho nếu chiếm được, trong cùng một statement:
+
+```sql
+WITH claim AS (
+  INSERT INTO processed_requests (idempotency_key) VALUES ('req-xyz')
+  ON CONFLICT DO NOTHING
+  RETURNING 1
+)
 UPDATE products SET stock = stock - 1
-WHERE id = 55 AND NOT EXISTS (
-  SELECT 1 FROM processed_requests WHERE idempotency_key = 'req-xyz'
-);
-INSERT INTO processed_requests (idempotency_key) VALUES ('req-xyz') ON CONFLICT DO NOTHING;
+WHERE id = 55 AND EXISTS (SELECT 1 FROM claim);
+-- lần 1: UPDATE 1
+-- lần 2: UPDATE 0      -> stock từ 10 còn 9, không phải 8
 ```
 
-## Failure modes
+`idempotency_key` phải là `PRIMARY KEY`/`UNIQUE`.
 
-- 🔴 **Assume failover is transparent**: nghĩ app không cần thay đổi gì, connection pool/driver sẽ "tự động" xử lý mọi thứ mượt mà.
-- 🔴 **Ignore retry/idempotency after promotion**: retry request ghi sau failover mà không kiểm tra idempotency, gây duplicate side-effect (trừ kho 2 lần, gửi email 2 lần).
-- 🔴 **Synchronous replication everywhere without latency budget**: bật sync cho toàn bộ traffic mà không đánh giá write latency budget thực tế của ứng dụng, gây regression hiệu năng diện rộng.
-- 🔴 **Replica promotion plan chưa từng diễn tập**: RPO/RTO chỉ là số lý thuyết trên giấy, chưa từng đo bằng diễn tập failover thật — khi sự cố thật xảy ra, thời gian phục hồi thực tế thường lâu hơn nhiều so với con số kỳ vọng.
+Với async, app có thể đã trả "thanh toán thành công" mà dòng `payments` không còn trên primary mới. Ngoài sync cho luồng đó, hãy có đối soát (webhook, reconciliation) với payment provider. Idempotency key lưu trong cùng database cũng mất theo cùng giao dịch, nên phía gọi ra ngoài cần key được bên nhận ghi nhớ.
 
-## Debugging hints
+## 8. Lỗi thường gặp
 
-- Sau bất kỳ sự kiện failover nào (kể cả diễn tập), kiểm tra `pg_stat_replication`/log trên primary mới để xác nhận không có node nào khác vẫn đang cố ghi độc lập (dấu hiệu split-brain).
-- Đo RTO thực tế bằng cách ghi lại đúng 3 mốc thời gian: lúc primary ngừng phản hồi, lúc promotion hoàn tất, lúc app bắt đầu ghi thành công trở lại.
-- Rà soát log ứng dụng quanh thời điểm failover để tìm các request bị timeout/retry — đây là nơi dễ phát hiện duplicate side-effect nhất.
+- ❌ Cho rằng failover trong suốt với app. ✅ Kiểm thử retry, timeout.
+- ❌ Primary cũ tự khởi động lại thành primary. ✅ Fencing (STONITH, watchdog), rồi rewind.
+- ❌ Sync một standby duy nhất. ✅ Ít nhất hai ứng viên.
+- ❌ Bật sync toàn hệ thống mà không đo latency. ✅ Chọn theo transaction.
+- ❌ Timeout phát hiện quá ngắn, chập mạng là promote. ✅ Cân giữa RTO và false positive.
+- ❌ Kế hoạch failover chưa diễn tập. ✅ Diễn tập định kỳ, ghi 3 mốc: primary ngừng, promote xong, app ghi lại được. Rà log quanh thời điểm đó tìm request retry.
 
-## Safe HA/DR patterns
+## 9. Câu hỏi phỏng vấn
 
-- ✅ Diễn tập failover định kỳ (không chỉ đọc tài liệu) để có con số RPO/RTO thực tế, không phải con số lý thuyết.
-- ✅ Thiết kế idempotency key cho mọi thao tác ghi quan trọng, đặc biệt các thao tác có thể bị retry sau sự cố.
-- ✅ Cấu hình timeout kết nối/health-check tầng connection pool đủ ngắn để loại bỏ kết nối tới node cũ nhanh sau failover.
-- ✅ Với dữ liệu cực nhạy cảm với mất mát, cân nhắc synchronous replication có mục tiêu (không phải toàn hệ thống) kèm đánh giá latency budget rõ ràng.
-- ❌ Không để primary cũ có khả năng tự khởi động lại như một primary độc lập mà chưa qua bước cấu hình lại thành standby (STONITH/fencing hoặc cơ chế tương đương để tránh split-brain).
+> [!question]- Sync an toàn hơn async, sao không dùng cho mọi thứ?
+> Mỗi commit thêm round-trip và xác nhận của standby, standby hỏng có thể chặn ghi. Sync chỉ giảm RPO, không xoá nhu cầu retry/idempotency. Chọn theo độ nhạy của dữ liệu và ngân sách latency.
 
-## Interview lens
+> [!question]- Split-brain là gì, tránh thế nào?
+> Hai node cùng nhận ghi nên dữ liệu phân kỳ. Tránh bằng quorum ở DCS, lease có TTL, fencing, watchdog. Đưa node cũ về bằng `pg_rewind` hoặc base backup mới.
 
-**Interviewer thường hỏi**: "Sync replication luôn an toàn hơn async, vậy sao không dùng sync cho mọi thứ?"
+> [!question]- `pg_cancel_backend` một COMMIT đang chờ sync thì sao?
+> Transaction **đã commit** cục bộ, chỉ bỏ chờ. Client nhận `WARNING`, dữ liệu có thể chưa sang standby.
 
-- ❌ Câu trả lời yếu: "Sync chậm hơn nên người ta ít dùng."
-- ✅ Câu trả lời mạnh: Sync replication đổi write latency (chờ standby xác nhận mỗi lần commit) lấy RPO gần 0 cho standby đó — đây là trade-off có ý nghĩa cho dữ liệu cực nhạy cảm (giao dịch tài chính), nhưng áp dụng cho toàn bộ traffic sẽ tăng latency ghi hệ thống, đặc biệt nhạy với chất lượng mạng giữa các node. HA không phải "chọn cái an toàn nhất luôn đúng" — phải cân bằng với latency budget thực tế và mức độ nhạy cảm dữ liệu, đồng thời app vẫn phải tự xử lý retry/idempotency vì không loại HA nào loại bỏ hoàn toàn khả năng mất dữ liệu hoặc trùng lặp thao tác khi failover xảy ra.
+> [!question]- Standby trễ replay 1 GB, promote có mất 1 GB đó không?
+> Không, nếu WAL đã nằm trên standby: nó replay hết rồi mới nhận ghi, chỉ làm RTO dài. Mất là phần chưa kịp gửi tới.
 
-## Mini scenarios
+## Tham khảo
 
-1. **Team dùng async replication cho toàn hệ thống, kể cả bảng `payments`** — sau một lần failover thật, phát hiện mất 2 giao dịch thanh toán đã báo thành công cho user nhưng không có trên primary mới; phải dựa vào webhook đối soát với payment provider để phát hiện và bù đắp thủ công.
-2. **Orchestrator tự động promote sau 5 giây mất kết nối** — một lần network partition ngắn (do bảo trì switch mạng) khiến orchestrator promote nhầm trong khi primary cũ vẫn sống, gây split-brain trong vài phút cho tới khi phát hiện và fencing thủ công.
-3. **App retry request ghi 3 lần liên tiếp ngay sau failover vì timeout**, thao tác trừ kho không có idempotency key — dẫn tới trừ kho 3 lần cho 1 đơn hàng, phải hoàn tác thủ công sau sự cố.
+- [Failover](https://www.postgresql.org/docs/current/warm-standby-failover.html)
+- [Synchronous Replication](https://www.postgresql.org/docs/current/warm-standby.html#SYNCHRONOUS-REPLICATION)
+- [pg_rewind](https://www.postgresql.org/docs/current/app-pgrewind.html)
+- [Replication Slot Synchronization](https://www.postgresql.org/docs/current/logicaldecoding-explanation.html)
+- [Patroni: replication modes](https://patroni.github.io/latest/replication_modes.html) · [release notes](https://patroni.github.io/latest/releases.html)
 
-## Key takeaways
+---
 
-- 🧠 Failover = phát hiện + promotion + re-routing — mỗi bước có chi phí thời gian thật, RTO không phải con số lý thuyết cho tới khi được diễn tập đo đạc.
-- 🧠 Async replication có RPO > 0 luôn tồn tại; sync replication giảm RPO nhưng tăng write latency — không có lựa chọn nào miễn phí.
-- 🧠 App phải tự xử lý stale connection, retry-idempotency, và khả năng primary cũ "sống lại" gây split-brain — HA không phải chuyện thuần infra.
-- 🧠 RPO/RTO chỉ có ý nghĩa khi được đo bằng diễn tập thật, không phải ghi trong tài liệu rồi không kiểm chứng.
-
-## Why this matters in production
-
-Sự cố failover thật luôn xảy ra vào thời điểm tệ nhất, và đây chính xác là lúc mọi giả định chưa kiểm chứng (RTO lý thuyết, "driver tự động xử lý được", "retry chắc không sao") bị phơi bày. Backend engineer hiểu đúng trade-off HA sẽ thiết kế idempotency và retry policy **trước khi** cần tới, thay vì phát hiện lỗ hổng ngay giữa một sự cố production thật.
-
-## Xem tiếp / Liên kết liên quan
-
-- ➡️ [`05-backup-base-backup-and-point-in-time-recovery.md`](05-backup-base-backup-and-point-in-time-recovery.md) — HA không thay thế backup; điều gì xảy ra khi lỗi đã replicate.
-- 🔗 [`03-read-replicas-consistency-and-routing.md`](03-read-replicas-consistency-and-routing.md) — routing đọc/ghi cần điều chỉnh gì sau failover.
-- 🔗 [`04-concurrency-and-locking/05-upserts-race-conditions-and-safe-concurrency-patterns.md`](../04-concurrency-and-locking/05-upserts-race-conditions-and-safe-concurrency-patterns.md) — idempotency pattern áp dụng trực tiếp cho retry sau failover.
-- ⬅️ [README phase này](README.md)
+⬅️ Bài trước: [Read replica, consistency và routing](03-read-replicas-consistency-and-routing.md) · ➡️ Bài sau: [Backup, base backup và PITR](05-backup-base-backup-and-point-in-time-recovery.md)

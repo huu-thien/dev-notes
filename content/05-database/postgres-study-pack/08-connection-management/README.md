@@ -1,44 +1,62 @@
+---
+title: "08 — Connection Management"
+status: done
+---
+
 # 08 — Connection Management
 
-## 🎯 Mục tiêu học
+> [!summary] Tóm tắt 30 giây
+> - Mỗi connection PostgreSQL là một process. Mở mới thì đắt, mở quá nhiều thì database chậm.
+> - Pooling giới hạn số backend thật. PgBouncer transaction pooling tiết kiệm nhất nhưng đổi ngữ nghĩa session.
+> - Pool size tính theo năng lực database. Request dư nên chờ ở pool, có timeout.
+> - Failover cần timeout theo tầng, retry có jitter và idempotency.
+> - Phiên bản tham chiếu: PostgreSQL 19 (minor mới của các nhánh cũ: 18.7, 17.12, 16.16, 15.20, bản 14 đã hết hỗ trợ), PgBouncer 1.26.2.
 
-Sau phase này bạn phải bỏ được suy nghĩ "connection chỉ là một socket TCP nên rất rẻ" và thay bằng mental model chính xác: mỗi PostgreSQL connection là một **OS process riêng** với chi phí bộ nhớ/CPU/context-switch thật. Bạn phải phân biệt được 5 khái niệm hay bị gộp lẫn: app concurrency, active DB work, open idle connections, queued requests, và database bị saturated — và biết chính xác pooling giải quyết cái nào, không giải quyết cái nào.
+## Thứ tự đọc
 
-## 📌 Vì sao connection management thường bị đánh giá thấp
+| Bài | Trả lời câu hỏi |
+|---|---|
+| [01. Vì sao connection đắt](01-why-connections-are-expensive-in-postgres.md) | Một connection tốn gì, vì sao nhiều hơn lại chậm hơn |
+| [02. PgBouncer và các chế độ pooling](02-pgbouncer-session-vs-transaction-vs-statement-pooling.md) | Pooling hoạt động ra sao, cài và cấu hình thế nào |
+| [03. Pool sizing, queueing, backpressure](03-pool-sizing-queueing-and-backpressure.md) | Pool bao nhiêu, request đang xếp hàng ở đâu |
+| [04. Prepared statement và session state](04-prepared-statements-session-state-and-pooling-caveats.md) | Tính năng nào vỡ dưới transaction pooling |
+| [05. Failover, timeout, anti-pattern](05-failover-timeouts-and-connection-management-anti-patterns.md) | Đặt timeout và retry thế nào cho an toàn |
 
-- "Cứ tăng `max_connections`" là phản xạ phổ biến khi gặp lỗi "too many connections" — mà không hiểu điều đó có thể khiến database **chậm hơn**, không phải nhanh hơn.
-- "Lắp PgBouncer vào là xong" bỏ qua việc transaction pooling **phá vỡ ngầm** nhiều giả định của ứng dụng (session state, prepared statement, advisory lock) mà không có lỗi rõ ràng lúc test, chỉ lộ ra dưới tải thật.
-- "Pool to hơn luôn an toàn hơn" ngược lại với thực tế: pool quá to có thể **che giấu** tình trạng quá tải cho tới khi database sụp hoàn toàn thay vì báo lỗi sớm và có kiểm soát.
-- "Failover là chuyện infra" bỏ qua việc client/app phải tự xử lý stale connection, retry an toàn, và outcome không chắc chắn (đã commit hay chưa) sau khi promotion xảy ra.
+```mermaid
+flowchart LR
+    A["01 Chi phí"] --> B["02 Pooling"]
+    B --> C["03 Sizing"]
+    B --> D["04 Session state"]
+    C --> E["05 Failover và timeout"]
+    D --> E
+```
 
-## 📋 Thứ tự đọc khuyến nghị
+Ít thời gian thì đọc bài 01 và 02 trước. Bài 02 là xương sống: cách gán server connection quyết định mọi điều ở bài 03 đến 05.
 
-1. [`01-why-connections-are-expensive-in-postgres.md`](01-why-connections-are-expensive-in-postgres.md) — nền tảng: backend-per-connection model, chi phí thật của mỗi connection.
-2. [`02-pgbouncer-session-vs-transaction-vs-statement-pooling.md`](02-pgbouncer-session-vs-transaction-vs-statement-pooling.md) — 3 chế độ pooling khác nhau ở đâu, mode nào phù hợp app nào.
-3. [`03-pool-sizing-queueing-and-backpressure.md`](03-pool-sizing-queueing-and-backpressure.md) — pool size theo concurrency budget, queue nằm ở đâu.
-4. [`04-prepared-statements-session-state-and-pooling-caveats.md`](04-prepared-statements-session-state-and-pooling-caveats.md) — feature nào "vỡ" khi qua transaction pooling.
-5. [`05-failover-timeouts-and-connection-management-anti-patterns.md`](05-failover-timeouts-and-connection-management-anti-patterns.md) — timeout layering, retry an toàn, stale connection sau failover.
+## Tra nhanh theo triệu chứng
 
-## ⭐ File xương sống
-
-[`02-pgbouncer-session-vs-transaction-vs-statement-pooling.md`](02-pgbouncer-session-vs-transaction-vs-statement-pooling.md) — mọi caveat về session state (file 04), mọi quyết định sizing (file 03), và mọi hành vi sau failover (file 05) đều bắt nguồn từ việc hiểu đúng cơ chế gán server connection của từng pooling mode.
-
-## ⏱️ Nếu chỉ có ít thời gian
-
-Đọc `01-why-connections-are-expensive-in-postgres.md` và `02-pgbouncer-session-vs-transaction-vs-statement-pooling.md` trước — đây là cặp bài học nền tảng nhất, giải thích vì sao pooling tồn tại và tại sao không phải mode nào cũng "chỉ có lợi".
-
-## 🗺️ Map: symptom → likely connection/pool issue → what to investigate first
-
-| Symptom | Likely connection/pool issue | What to investigate first |
+| Triệu chứng | Khả năng | Xem đầu tiên |
 |---|---|---|
-| Lỗi "too many connections" liên tục | `max_connections` bị chạm trần do connection churn hoặc thiếu pooling | Đếm connection thực tế đang mở (`pg_stat_activity`), phân biệt active vs idle |
-| Database chậm hẳn dưới tải cao dù CPU/disk còn dư | Quá nhiều active backend cùng lúc gây contention (không phải thiếu tài nguyên) | Số lượng backend đang `active` (không phải `idle`) trong `pg_stat_activity` |
-| App timeout khi gọi DB nhưng DB có vẻ "rảnh" | Request đang xếp hàng ở tầng pool (pool acquire timeout), chưa chạm tới DB | Log/metric của pool (PgBouncer `SHOW POOLS`) — cột `cl_waiting` |
-| Query chạy đúng trên connection trực tiếp nhưng lỗi lạ khi qua PgBouncer | Transaction pooling phá vỡ session state (prepared statement, temp table, `SET`) | Kiểm tra pooling mode đang dùng và feature nào app đang lệ thuộc session |
-| Sau failover, hàng loạt request lỗi rồi dồn dập retry | Stale connection tới primary cũ + retry storm không kiểm soát | Log lỗi kết nối quanh thời điểm failover, chính sách retry/backoff hiện tại |
-| Tăng pool size nhưng vẫn chậm, đôi khi tệ hơn | Nút thắt thật là query chậm hoặc DB đã saturated, pool to chỉ dồn thêm tải | `pg_stat_activity` xem query nào đang chạy lâu, CPU/IO trên DB server |
+| `too many clients already` | Churn hoặc thiếu pooling | `pg_stat_activity`, tách `active` và `idle`, [bài 01](01-why-connections-are-expensive-in-postgres.md) |
+| Chậm khi tải cao | Quá nhiều backend active | Số `active` so với số core, [bài 01](01-why-connections-are-expensive-in-postgres.md) |
+| Timeout mà database có vẻ rảnh | Đang xếp hàng ở pool | `SHOW POOLS`, cột `cl_waiting`, [bài 03](03-pool-sizing-queueing-and-backpressure.md) |
+| Chạy đúng khi nối thẳng, lỗi lạ qua PgBouncer | Session state dưới transaction pooling | [Bài 04](04-prepared-statements-session-state-and-pooling-caveats.md) |
+| Sau failover lỗi hàng loạt rồi retry dồn dập | Connection cũ và retry storm | [Bài 05](05-failover-timeouts-and-connection-management-anti-patterns.md) |
+| Tăng pool vẫn chậm | Database đã bão hoà hoặc query chậm | [Bài 03](03-pool-sizing-queueing-and-backpressure.md) |
 
-## 🔗 Điều hướng
+## Quan niệm cần bỏ
 
-- ⬅️ Trước: [07 — Replication & HA](../07-replication-and-ha/README.md)
-- ➡️ Sau: [09 — Advanced SQL Patterns](../09-advanced-sql-patterns/README.md) — sẽ mở rộng ở phần sau.
+- ❌ "Cứ tăng `max_connections`". ✅ Trần cao không thêm CPU, có thể làm chậm hơn.
+- ❌ "Lắp PgBouncer là xong". ✅ Transaction pooling yêu cầu ứng dụng không dựa vào session.
+- ❌ "Pool to thì an toàn". ✅ Pool to che quá tải cho tới khi database sụp.
+- ❌ "Failover là việc của hạ tầng". ✅ Ứng dụng phải xử lý connection cũ, retry và kết quả không xác định.
+
+## Tham khảo
+
+- [PostgreSQL: Connections and Authentication](https://www.postgresql.org/docs/current/runtime-config-connection.html)
+- [PostgreSQL: Versioning Policy](https://www.postgresql.org/support/versioning/)
+- [PgBouncer](https://www.pgbouncer.org/)
+
+---
+
+⬅️ Chương trước: [07 — Replication & HA](../07-replication-and-ha/README.md) · ➡️ Chương sau: [09 — Advanced SQL Patterns](../09-advanced-sql-patterns/README.md)

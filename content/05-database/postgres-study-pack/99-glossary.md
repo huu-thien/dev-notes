@@ -1,4 +1,9 @@
-# 📖 Glossary
+---
+title: "Glossary PostgreSQL"
+status: done
+---
+
+# Glossary
 
 Thuật ngữ chuẩn hóa dùng xuyên suốt pack. Khi viết lesson, **luôn dùng đúng English term** trong bảng này (không dịch sang tiếng Việt tùy ý, không đặt tên khác cho cùng khái niệm) để giữ nhất quán khi tra cứu và khi trả lời phỏng vấn bằng thuật ngữ chuẩn ngành.
 
@@ -13,9 +18,9 @@ Quy tắc chung: mô tả tiếng Việt phải ngắn, đúng bản chất kỹ
 | **Page** (block) | Đơn vị lưu trữ vật lý cố định (mặc định 8KB) trong heap hoặc index. | Dùng khi giải thích I/O, fillfactor, bloat. |
 | **WAL** (Write-Ahead Log) | Log ghi lại mọi thay đổi trước khi áp dụng vào data file, dùng cho crash recovery và replication. | Luôn viết tắt `WAL`. |
 | **Checkpoint** | Điểm PostgreSQL đảm bảo mọi thay đổi trước đó đã được flush xuống disk, giới hạn thời gian crash recovery. | Không nhầm với transaction commit. |
-| **Vacuum** | Tiến trình dọn dead tuple, cập nhật visibility map, và trả lại không gian có thể tái sử dụng. | Phân biệt `VACUUM` thường với `VACUUM FULL`. |
+| **Vacuum** | Thao tác dọn dead tuple để không gian được tái sử dụng và cập nhật visibility map. Nhìn chung không trả đĩa cho hệ điều hành. | Phân biệt `VACUUM` thường với `VACUUM FULL`. |
 | **Autovacuum** | Tiến trình nền tự động chạy `VACUUM`/`ANALYZE` dựa trên ngưỡng cấu hình. | Luôn nói rõ threshold nào kích hoạt khi giải thích behavior. |
-| **Freeze** | Đánh dấu tuple là "đã cũ, luôn visible" bằng cách gán `FrozenTransactionId`, để tránh transaction ID wraparound. | Gắn liền với khái niệm `xid wraparound`. |
+| **Freeze** | Đánh dấu tuple đủ cũ là luôn visible (từ PostgreSQL 9.4 bằng cờ trong tuple header, giữ nguyên `xmin`) để tránh transaction ID wraparound. | Gắn liền với khái niệm `xid wraparound`. |
 | **XID** (Transaction ID) | Số định danh tăng dần cho mỗi transaction, dùng để xác định visibility. | Luôn viết `XID`, không viết "transaction number". |
 | **Snapshot** | Trạng thái "ai đang chạy, ai đã commit" tại một thời điểm, dùng để quyết định visibility cho một transaction. | Không nhầm snapshot với backup. |
 | **Planner** (query planner/optimizer) | Thành phần chọn execution plan tối ưu (chi phí thấp nhất ước tính) cho một query. | Dùng "planner" khi nói về quyết định plan, "executor" khi nói về việc chạy plan. |
@@ -34,7 +39,7 @@ Quy tắc chung: mô tả tiếng Việt phải ngắn, đúng bản chất kỹ
 | **Replication Slot** | Cơ chế đảm bảo primary giữ lại WAL cần thiết cho đến khi replica/consumer đã nhận. | Cảnh báo: slot bị bỏ quên (orphaned) có thể làm đầy disk vì WAL không được xóa. |
 | **PITR** (Point-in-Time Recovery) | Khôi phục database về một thời điểm cụ thể trong quá khứ bằng base backup + replay WAL. | Luôn gắn với khái niệm base backup + WAL archive. |
 | **PgBouncer** | Connection pooler đứng giữa application và PostgreSQL, giảm chi phí tạo connection thật. | Viết đúng tên riêng `PgBouncer`. |
-| **Transaction Pooling** | Chế độ PgBouncer trả server connection về pool ngay sau khi transaction kết thúc (không giữ theo session). | Cảnh báo: không tương thích với session-level state (`SET`, prepared statement, advisory lock giữ xuyên transaction). |
+| **Transaction Pooling** | Chế độ PgBouncer trả server connection về pool ngay khi transaction kết thúc. | Cảnh báo: session state không an toàn (`SET`, advisory lock theo session, `LISTEN`, temp table, `PREPARE` bằng SQL). Protocol-level prepared statement dùng được từ PgBouncer 1.21 khi `max_prepared_statements` > 0. |
 | **Session Pooling** | Chế độ PgBouncer giữ server connection cho client trong suốt session. | An toàn nhất về tương thích, nhưng kém hiệu quả share connection nhất. |
 | **JSONB** | Kiểu dữ liệu JSON dạng binary, có thể index và query hiệu quả hơn JSON dạng text. | Không dùng JSONB để né việc thiết kế schema quan hệ khi dữ liệu có cấu trúc rõ ràng. |
 | **LATERAL** | Cho phép subquery ở vế phải tham chiếu đến cột của row bên trái trong cùng câu lệnh (correlated inline). | Dùng khi cần "top N per group" hoặc gọi set-returning function theo từng row. |
@@ -58,19 +63,11 @@ Quy tắc chung: mô tả tiếng Việt phải ngắn, đúng bản chất kỹ
 | **full_page_writes** | Tham số (mặc định bật) khiến PostgreSQL ghi toàn bộ nội dung page vào WAL trong lần ghi đầu tiên sau mỗi checkpoint, để phục hồi an toàn trước torn page. | Dùng khi giải thích vì sao khối lượng WAL tăng đột biến ngay sau checkpoint. |
 | **Write Skew** | Loại anomaly xảy ra dưới `REPEATABLE READ`/`SERIALIZABLE` khi hai transaction đọc dữ liệu chồng lấn, cùng ghi dựa trên dữ liệu đã đọc, dẫn tới kết quả không nhất quán dù mỗi transaction riêng lẻ hợp lệ. | Luôn gắn với ngữ cảnh cần xử lý bằng retry logic hoặc lock tường minh. |
 | **Idle in Transaction** | Trạng thái một transaction đã `BEGIN` nhưng không thực thi câu lệnh nào, thường do ứng dụng quên `COMMIT`/`ROLLBACK` hoặc đang chờ I/O bên ngoài giữa transaction. | Luôn liên hệ với rủi ro chặn vacuum và giữ lock không cần thiết. |
-| **Selectivity** | Tỷ lệ (0.0–1.0) số dòng còn lại sau khi áp dụng một điều kiện `WHERE`/`JOIN`, do planner ước lượng từ `pg_statistic`. | Luôn gắn với "estimate", không phải số đo thật; selectivity sai là nguyên nhân gốc của nhiều plan tệ. |
 | **MCV (Most Common Values)** | Danh sách giá trị xuất hiện thường xuyên nhất của một cột, kèm tần suất, được lưu trong `pg_stats`. | Dùng khi giải thích cách planner ước lượng selectivity cho điều kiện bằng (`col = value`). |
 | **Correlation (thống kê)** | Chỉ số (-1 đến 1) đo mức tương quan giữa thứ tự vật lý của dữ liệu trên đĩa và thứ tự giá trị logic của một cột, lưu trong `pg_stats`. | Không nhầm với "correlated subquery"; luôn gắn với chi phí Index Scan (correlation cao → ít random I/O). |
-| **Nested Loop** | Chiến lược join: với mỗi dòng của outer side, tra cứu inner side một lần (thường qua index). | Luôn nêu điều kiện tối ưu: outer nhỏ + inner có index tốt; nêu rủi ro khi outer bị ước lượng thấp hơn thực tế. |
-| **Hash Join** | Chiến lược join: build hash table từ bên nhỏ hơn, sau đó probe từng dòng bên lớn hơn vào hash table. | Luôn gắn với yêu cầu `work_mem` đủ lớn cho build side; `Batches > 1` là dấu hiệu tràn đĩa. |
-| **Merge Join** | Chiến lược join: duyệt song song hai input đã sắp sẵn theo cột join, ghép khi giá trị khớp nhau. | Chỉ rẻ khi cả hai input đã sort sẵn (qua index hoặc Sort node có sẵn từ bước khác). |
 | **Materialize (node)** | Node trong plan cache lại kết quả một nhánh (thường bên trong Nested Loop hoặc CTE) để tránh tính lại nhiều lần. | Không nhầm với MVCC/heap; đây là tối ưu CPU đổi lấy chi phí bộ nhớ. |
-| **LATERAL** | Từ khóa cho phép subquery/set-returning function trong `FROM` tham chiếu cột của bảng đứng trước nó trong cùng câu SQL. | Luôn gắn với pattern "top-N per group"/"latest row per parent", không phải cú pháp trang trí. |
 | **Left-prefix rule** | Nguyên tắc composite index B-tree chỉ hữu ích khi query dùng được tiền tố liên tục từ cột đầu tiên của index. | Luôn gắn với việc giải thích vì sao thứ tự cột trong index quan trọng hơn việc "có đủ cột". |
-| **Covering index** | Index chứa đủ mọi cột mà một query cần, cho phép executor trả kết quả hoàn toàn từ index (Index Only Scan) mà không cần ghé heap. | Luôn nhắc kèm điều kiện visibility map phải đủ tốt thì Index Only Scan mới thực sự "only". |
 | **Heap Fetch** | Hành động executor phải quay lại heap để đọc thêm dữ liệu (cột không nằm trong index, hoặc do visibility map chưa xác nhận) sau khi đã tra index. | Là nguồn chi phí random I/O chính của Index Scan thông thường; số liệu `Heap Fetches:` trong EXPLAIN xác nhận Index Only Scan có thực sự "only" hay không. |
-| **Partial Index** | Index chỉ chứa các dòng thỏa mãn một điều kiện `WHERE` cố định được khai báo cùng lúc tạo index. | Chỉ được planner dùng khi điều kiện query kéo theo (implies) điều kiện của index, không phải "có liên quan là được". |
-| **Expression Index** | Index trên kết quả của một biểu thức (ví dụ `LOWER(email)`) thay vì trên giá trị cột gốc. | Chỉ match khi query viết đúng y hệt biểu thức đã index. |
 | **BRIN (Block Range Index)** | Loại index chỉ lưu tóm tắt (min/max) cho mỗi nhóm trang vật lý, hiệu quả khi dữ liệu tương quan vật lý tốt với thứ tự insert. | Luôn gắn với append-only workload và chỉ số `correlation` trong `pg_stats`. |
 | **GIN (Generalized Inverted Index)** | Loại index ánh xạ "phần tử/key → danh sách dòng chứa nó", phù hợp cho containment JSONB/array và full-text search. | Luôn nhắc chi phí ghi cao hơn B-tree và khái niệm GIN pending list. |
 | **Deadlock** | Tình huống hai (hoặc nhiều) transaction chờ lock lẫn nhau theo một vòng khép kín (cycle), khiến không bên nào tiến triển được. | Luôn gắn với nguyên nhân gốc: thứ tự lock không nhất quán giữa các transaction; PostgreSQL tự phát hiện và hủy 1 bên sau `deadlock_timeout`. |
@@ -99,7 +96,18 @@ Quy tắc chung: mô tả tiếng Việt phải ngắn, đúng bản chất kỹ
 | **Read-after-write Consistency** | Kỳ vọng rằng một client đọc lại ngay sau khi chính nó vừa ghi phải thấy được thay đổi đó — replica không đảm bảo tính chất này vì luôn tồn tại độ trễ replay khác 0. | Luôn gắn với hướng xử lý: dùng `RETURNING` hoặc đọc từ primary cho các luồng read-your-write, không route sang replica. |
 | **Backend Process (per-connection)** | Tiến trình OS riêng biệt mà PostgreSQL `fork()` cho mỗi kết nối client mới, mang theo chi phí bộ nhớ/context-switch cố định — khác với mô hình thread-per-connection nhẹ hơn của một số database khác. | Luôn dùng để giải thích vì sao mở/đóng connection liên tục (connection churn) tốn kém hơn trực giác "chỉ là 1 socket". |
 | **Connection Churn** | Chi phí tích lũy do liên tục mở mới và đóng connection (thay vì tái sử dụng), mỗi lần đều kéo theo `fork()`, cấp phát bộ nhớ backend, và thiết lập lại phiên. | Gắn trực tiếp với anti-pattern "mở connection per request/job" — là lý do chính connection pooling tồn tại. |
-| **Server-side Prepared Statement** | Câu lệnh đã được PostgreSQL parse/plan một lần và lưu lại trên **backend process cụ thể** để thực thi lại nhiều lần rẻ hơn — gắn chặt với backend đó, không tồn tại độc lập. | Luôn nhấn mạnh: dưới transaction pooling, backend phục vụ mỗi lần có thể khác nhau, khiến prepared statement từ lần trước "biến mất" hoặc lỗi ở lần sau. |
+| **Server-side Prepared Statement** | Câu lệnh đã được parse và lưu trên **một backend cụ thể** để thực thi nhiều lần. | Dưới transaction pooling, lần sau có thể rơi vào backend khác. PgBouncer 1.21+ theo dõi được statement ở tầng protocol, không theo dõi `PREPARE` bằng SQL. |
 | **Pool Acquire Timeout** | Thời gian tối đa một request chờ để được cấp một server connection từ pool trước khi bị từ chối, tách biệt với connection timeout (thiết lập TCP) hay statement timeout (chạy SQL). | Luôn xếp đúng vị trí trong timeout-layer stack — thiếu tầng này khiến request "treo vô thời hạn" khi pool cạn thay vì thất bại nhanh có kiểm soát. |
 | **Retry Storm** | Hiện tượng nhiều client đồng loạt retry ngay lập tức (không backoff) sau một lỗi diện rộng (ví dụ failover), dồn thêm tải đúng lúc hệ thống đang phục hồi và có thể khiến nó không bao giờ ổn định lại. | Luôn gắn với giải pháp exponential backoff + jitter, không phải "retry nhiều hơn sẽ tự ổn". |
 | **Concurrency Budget** | Số lượng request/transaction có thể xử lý đồng thời mà hệ thống (pool + database) còn chịu được, tính từ query latency và số server connection khả dụng — không phải "số thread ứng dụng đang chạy". | Dùng làm khung tư duy khi sizing pool: pool size phải phản ánh concurrency budget thực tế của database, không phải nhu cầu tối đa của tầng app. |
+| **REPACK** | Lệnh của PostgreSQL 19 viết lại bảng để thu hồi dung lượng, thay cho `VACUUM FULL` và `CLUSTER`; có tuỳ chọn `CONCURRENTLY`. | Nói rõ "từ PG19"; bản cũ hơn dùng `pg_repack`. |
+| **B-tree Skip Scan** | Từ PostgreSQL 18, dùng được index nhiều cột khi thiếu điều kiện trên cột dẫn đầu, hiệu quả khi cột đó ít giá trị. | Không thay cho việc thiết kế đúng thứ tự cột. |
+| **Keyset Pagination** | Phân trang bằng điều kiện "sau dòng cuối đã thấy" thay vì `OFFSET`. | Cần thứ tự duy nhất và index khớp. |
+| **Semi-join / Anti-join** | Lấy dòng có (hoặc không có) dòng khớp ở bảng kia mà không nhân dòng; viết bằng `EXISTS` / `NOT EXISTS`. | Tránh `NOT IN` với cột có thể `NULL`. |
+| **Upsert** | Chèn hoặc cập nhật trong một câu lệnh bằng `INSERT ... ON CONFLICT`. | Cần unique constraint khớp; khác với `MERGE` khi chạy đồng thời. |
+| **Logical Replication** | Sao chép thay đổi theo dòng qua publication và subscription. | Không tự sao chép DDL; phân biệt với physical streaming replication. |
+| **Incremental Backup** | Từ PostgreSQL 17, `pg_basebackup --incremental` chỉ lấy block đã đổi, ghép lại bằng `pg_combinebackup`. | Cần `summarize_wal = on`. |
+
+---
+
+Xem thêm: [README của pack](README.md) · [Cheatsheet](11-learning-aids/01-cheatsheet.md)

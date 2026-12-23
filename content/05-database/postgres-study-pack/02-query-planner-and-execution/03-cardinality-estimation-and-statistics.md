@@ -1,196 +1,208 @@
-# 03 — Cardinality Estimation & Statistics
+---
+title: "Ước lượng số row và statistics"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Ước lượng số row và statistics
 
-Hiểu vì sao **ước lượng số dòng sai** là nguyên nhân gốc của phần lớn plan tệ — thậm chí nhiều hơn "thiếu index". Sau file này, khi thấy `EXPLAIN ANALYZE` có estimate lệch xa actual, bạn phải biết ngay đây là dấu hiệu gì và cần kiểm tra đâu.
+> [!summary] Tóm tắt 30 giây
+> - Plan tệ thường bắt nguồn từ **ước lượng số row sai**.
+> - `ANALYZE` lấy mẫu và lưu: MCV, histogram, `n_distinct`, correlation.
+> - Nhiều điều kiện được giả định **độc lập**. Cột tương quan cần `CREATE STATISTICS`.
+> - Sau bulk load, chạy `ANALYZE` ngay.
 
-## 📋 Mục lục
+## Mục lục
 
-- [Practical understanding](#practical-understanding)
-- [Mental model](#mental-model)
-- [Key planner decisions phụ thuộc statistics](#key-planner-decisions-phụ-thuộc-statistics)
-- [Query examples: khi estimate sai](#query-examples-khi-estimate-sai)
-- [Bảng chẩn đoán](#bảng-chẩn-đoán)
-- [Why a perfect index still gets ignored](#why-a-perfect-index-still-gets-ignored)
-- [Why a good join strategy becomes bad after bad estimates](#why-a-good-join-strategy-becomes-bad-after-bad-estimates)
-- [Trade-offs](#trade-offs)
-- [Failure modes](#failure-modes)
-- [Debugging hints](#debugging-hints)
-- [Interview lens](#interview-lens)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
+- [1. Planner biết gì](#1-planner-biết-gì)
+- [2. Dữ liệu lệch](#2-dữ-liệu-lệch)
+- [3. Cột tương quan](#3-cột-tương-quan)
+- [4. Biểu thức và JSONB](#4-biểu-thức-và-jsonb)
+- [5. Statistics cũ](#5-statistics-cũ)
+- [6. Điều chỉnh](#6-điều-chỉnh)
+- [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
 
-## Practical understanding
-
-PostgreSQL không biết chính xác "có bao nhiêu đơn hàng `status = 'pending'`" tại thời điểm lập plan. Nó tra một bảng thống kê đã được chụp lại từ trước (`pg_statistic`, xem qua view `pg_stats`) rồi **suy luận xác suất**. Thống kê này được tạo bởi `ANALYZE` (chạy tự động qua autovacuum hoặc thủ công), dựa trên một **mẫu ngẫu nhiên** của bảng — không phải quét toàn bộ.
+## 1. Planner biết gì
 
 ```sql
 SELECT attname, n_distinct, most_common_vals, most_common_freqs, correlation
 FROM pg_stats
-WHERE tablename = 'orders' AND attname = 'status';
+WHERE tablename = 'orders' AND attname IN ('status','created_at','user_id');
 ```
 
-Một hàng kết quả minh họa:
-
-| attname | n_distinct | most_common_vals | most_common_freqs | correlation |
-|---|---|---|---|---|
-| status | 4 | `{pending,paid,shipped,cancelled}` | `{0.05,0.60,0.30,0.05}` | 0.98 |
-
-Với `WHERE status = 'pending'`, planner nhân `most_common_freqs` (0.05) với tổng số dòng ước lượng của bảng (`pg_class.reltuples`) để ra số dòng dự kiến — **không đếm thật**.
-
-## Mental model
-
-```mermaid
-flowchart LR
-    A["ANALYZE lấy mẫu ngẫu nhiên"] --> B["pg_statistic: histogram, MCV, n_distinct, correlation"]
-    B --> C["Planner tra cứu pg_statistic khi lập plan"]
-    C --> D["Ước lượng selectivity của WHERE / JOIN"]
-    D --> E["Ước lượng rows -> tính cost -> chọn access path & join strategy"]
+```text
+  attname   | n_distinct |        most_common_vals         |      most_common_freqs        | correlation
+------------+------------+---------------------------------+-------------------------------+-------------
+ created_at |         -1 |                                 |                               |           1
+ status     |          4 | {shipped,paid,cancelled,pending}| {0.4527,0.4476,0.0797,0.02}   |        0.41
+ user_id    |       9938 | {4434,4796,2543,...}            | {0.00037,0.00037,...}         |       0.003
 ```
 
-Ba loại thống kê quan trọng nhất:
-
-| Thống kê | Ý nghĩa | Dùng để ước lượng gì |
+| Mục | Nghĩa | Dùng để |
 |---|---|---|
-| **MCV (Most Common Values)** | Danh sách giá trị xuất hiện nhiều nhất kèm tần suất | `WHERE col = 'giá trị phổ biến'` |
-| **Histogram** | Phân vị giá trị còn lại (không nằm trong MCV) | `WHERE col > X`, `BETWEEN`, range trên cột liên tục (ví dụ `created_at`) |
-| **n_distinct / correlation** | Số giá trị phân biệt ước tính; mức tương quan giữa thứ tự vật lý và giá trị logic | Ước lượng số group trong `GROUP BY`; quyết định Index Scan có "rẻ" hay không (correlation cao → ít random I/O) |
+| `n_distinct` | Dương: số giá trị khác nhau. Âm: tỷ lệ trên số row (`-1` là unique) | `=`, `GROUP BY`, join |
+| `most_common_vals/freqs` (MCV) | Giá trị hay gặp và tần suất | `col = 'x'` |
+| `histogram_bounds` | Chia phần còn lại thành các khoảng đều row | `<`, `>`, `BETWEEN` |
+| `correlation` | Thứ tự giá trị khớp thứ tự vật lý tới đâu (-1..1) | Chi phí Index Scan |
+| `null_frac`, `avg_width` | | |
 
-## Key planner decisions phụ thuộc statistics
-
-- **Selectivity của từng điều kiện `WHERE`** → số dòng còn lại sau filter.
-- **Selectivity của điều kiện join** → số dòng kết quả sau `JOIN`, ảnh hưởng trực tiếp việc chọn Nested Loop hay Hash Join (`04-join-strategies.md`).
-- **Số group ước tính trong `GROUP BY`** → ảnh hưởng chọn Hash Aggregate (cần bộ nhớ theo số group) hay Sort + Group Aggregate.
-- **Correlation** → nếu cột được `ORDER BY`/lọc có correlation cao với thứ tự vật lý trên đĩa, Index Scan rẻ hơn (ít nhảy trang ngẫu nhiên); correlation thấp làm Index Scan đắt hơn dù selectivity tốt.
-
-## Query examples: khi estimate sai
-
-### Ví dụ 1 — Data skew giữa các tenant (multi-tenant SaaS)
-
-```sql
-EXPLAIN ANALYZE
-SELECT * FROM activity_logs WHERE tenant_id = 7;
+```text
+ước lượng status='pending' = reltuples × 0.02 = 200000 × 0.02 = 4000   (thật: 3985)
 ```
 
-Nếu 99% tenant chỉ có vài trăm activity log, nhưng `tenant_id = 7` là khách hàng enterprise lớn nhất với hàng triệu dòng, thì `n_distinct`/histogram trung bình trên toàn cột `tenant_id` **không phản ánh đúng** tenant cụ thể này. Planner có thể ước lượng dựa trên "trung bình" (dẫn tới ước lượng quá thấp cho tenant lớn), chọn Index Scan trong khi Seq Scan mới là lựa chọn đúng cho tập dữ liệu khổng lồ này.
+Tổng số row lấy từ `pg_class.reltuples`, được co giãn theo số page hiện tại của bảng.
 
-➡️ Giải pháp thực tế: `CREATE STATISTICS` (multi-column) không giải quyết được kiểu skew đơn cột này; cách xử lý phổ biến là tăng `default_statistics_target` cho cột `tenant_id` để histogram chi tiết hơn, hoặc chấp nhận rằng partitioning theo `tenant_id`/thời gian (xem `06-partitioning-and-large-tables/`) giải quyết tận gốc.
+## 2. Dữ liệu lệch
 
-### Ví dụ 2 — Correlated columns đánh lừa planner
+`activity_logs` có một nửa thuộc `tenant_id = 7`. MCV ghi nhận điều đó (`{7,52,48}` với `{0.50,0.012,0.012}`):
 
-```sql
-EXPLAIN ANALYZE
-SELECT * FROM orders
-WHERE status = 'cancelled' AND user_id IN (
-  SELECT id FROM users WHERE status = 'suspended'
-);
+```text
+EXPLAIN ANALYZE SELECT * FROM activity_logs WHERE tenant_id = 7;
+ Bitmap Heap Scan ... rows=250200 ... (actual ... rows=250000)
+
+EXPLAIN ANALYZE SELECT * FROM activity_logs WHERE tenant_id = 8;
+ Bitmap Heap Scan ... rows=5067 ...   (actual ... rows=5000)
 ```
 
-Nếu trong thực tế, phần lớn `orders.status = 'cancelled'` **xảy ra chính vì** user đã bị suspended (hai điều kiện tương quan chặt), nhưng planner tính selectivity của mỗi điều kiện **độc lập** rồi nhân xác suất lại (giả định mặc định: các cột độc lập thống kê). Kết quả: planner ước lượng số dòng khớp **thấp hơn nhiều** so với thực tế, vì thực tế xác suất đồng thời cao hơn tích hai xác suất riêng lẻ.
+Ước lượng đúng cả hai vì giá trị tham số được biết. Lệch chỉ thành vấn đề khi:
 
-➡️ Đây là hạn chế nội tại của single-column statistics — PostgreSQL có `CREATE STATISTICS ... (dependencies, ndistinct) ON status, user_id FROM orders;` để khai báo tường minh mối tương quan này cho các trường hợp thật sự quan trọng.
+- Dùng [generic plan](01-how-postgres-executes-a-query.md#4-prepared-statement-custom-và-generic-plan) (không biết giá trị).
+- Số giá trị lệch nhiều hơn độ dài MCV (mặc định tối đa 100): tăng statistics target.
+- Giá trị đến từ join, không phải hằng số: planner không biết tenant nào sẽ ra.
 
-### Ví dụ 3 — Stale statistics sau bulk load
-
-```sql
--- Sau khi import 2 triệu event mới trong một lần batch job
-EXPLAIN ANALYZE
-SELECT * FROM events
-WHERE event_type = 'payment.failed'
-  AND occurred_at >= now() - interval '1 day';
-```
-
-Nếu batch job import chạy trong một transaction lớn và chưa có autovacuum/`ANALYZE` nào chạy sau đó, `pg_class.reltuples` của `events` vẫn phản ánh **số dòng trước khi import** — planner ước lượng số dòng quá thấp, có thể chọn Nested Loop join với `event_payloads` (hợp lý cho tập nhỏ) trong khi thực tế phải xử lý tập dữ liệu lớn hơn nhiều lần.
-
-➡️ Sau bulk load lớn, luôn `ANALYZE events;` thủ công thay vì chờ autovacuum tự kích hoạt theo ngưỡng mặc định (autovacuum chỉ kích hoạt `ANALYZE` khi tỷ lệ % dòng thay đổi vượt ngưỡng, có độ trễ).
-
-### Ví dụ 4 — GROUP BY với n_distinct sai trên cột JSONB extract
+## 3. Cột tương quan
 
 ```sql
-EXPLAIN ANALYZE
-SELECT metadata->>'category' AS category, COUNT(*)
-FROM activity_logs
-GROUP BY metadata->>'category';
+CREATE TABLE addresses(id int, city text, country text);
+INSERT INTO addresses
+SELECT g, 'city'||(g%100), 'country'||((g%100)/10) FROM generate_series(1,100000) g;
+ANALYZE addresses;
+
+EXPLAIN ANALYZE SELECT * FROM addresses WHERE city='city42' AND country='country4';
 ```
 
-PostgreSQL **không có thống kê riêng cho biểu thức** `metadata->>'category'` trừ khi bạn tạo **expression statistics** hoặc **expression index**. Planner ước lượng `n_distinct` của biểu thức này bằng một giá trị mặc định chung chung (thường rất thô), dễ dẫn tới sai lệch lớn khi chọn Hash Aggregate (cấp phát bộ nhớ theo số group ước tính) — nếu số group thực tế lớn hơn nhiều, `work_mem` không đủ và Hash Aggregate phải spill ra đĩa.
+```text
+ Seq Scan on addresses  (cost=0.00..2137.00 rows=100 width=19) (actual rows=1000 loops=1)
+```
 
-➡️ `CREATE STATISTICS activity_logs_category_stats ON (metadata->>'category') FROM activity_logs;` (PostgreSQL 14+) hoặc tạo expression index giúp planner có thống kê đúng hơn cho biểu thức JSONB.
+Planner nhân xác suất: `100000 × 0.01 × 0.1 = 100`. Thực tế `city` đã quyết định `country`, nên là 1000.
 
-## Bảng chẩn đoán
+```sql
+CREATE STATISTICS addr_dep (dependencies, ndistinct, mcv) ON city, country FROM addresses;
+ANALYZE addresses;
+```
 
-| Triệu chứng | Vấn đề estimation khả dĩ | Cần kiểm tra gì |
-|---|---|---|
-| `actual rows` gấp hàng chục/hàng trăm lần `rows=` ước lượng | Thống kê lỗi thời hoặc data skew | `last_analyze`/`last_autoanalyze` trong `pg_stat_user_tables`; phân bố giá trị thật qua `pg_stats` |
-| Join order/strategy "kỳ lạ" dù mỗi bảng riêng lẻ có estimate đúng | Correlated columns giữa 2+ điều kiện filter | Có `CREATE STATISTICS` (dependencies) trên các cột đó chưa |
-| Hash Aggregate/Hash Join tràn ra đĩa dù dữ liệu "không lớn lắm" | n_distinct trên biểu thức (JSONB, hàm) bị ước lượng sai | Có statistics/expression index cho biểu thức đó chưa |
-| Plan thay đổi đột ngột sau một đợt batch job lớn | Stale statistics sau bulk insert/delete | Chạy `ANALYZE` thủ công ngay sau batch job lớn |
-| Estimate luôn ổn cho hầu hết giá trị tham số, trừ một vài giá trị "khủng" | Data skew trên vài giá trị đặc biệt (ví dụ 1 tenant lớn) | Tăng `default_statistics_target` cho cột đó, xem xét partitioning |
+```text
+ Seq Scan on addresses  (cost=0.00..2137.00 rows=1043 width=19) (actual rows=1000 loops=1)
+```
 
-## Why a perfect index still gets ignored
+| Loại | Giúp |
+|---|---|
+| `dependencies` | Điều kiện `=`/`IN` trên cột phụ thuộc nhau |
+| `ndistinct` | `GROUP BY` nhiều cột |
+| `mcv` | Tổ hợp giá trị phổ biến, kể cả so sánh khoảng và `OR` |
 
-Một index B-tree hoàn hảo trên `orders(user_id)` vẫn có thể **bị bỏ qua** nếu:
+Extended statistics **chỉ áp trong một bảng**. Không sửa được tương quan giữa hai bảng join.
 
-- Planner ước lượng (sai) rằng điều kiện `user_id = 42` khớp **quá nhiều dòng** (ví dụ do thống kê cũ nghĩ bảng nhỏ hơn thực tế nhiều, tỷ lệ % lại tính sai) → Index Scan trông "không đáng" so với Seq Scan.
-- `n_distinct` bị ước lượng thấp hơn thực tế (ví dụ do sample ngẫu nhiên không đại diện tốt cho cột có phân bố lệch) → selectivity ước lượng cao hơn thực tế → planner nghĩ điều kiện lọc được ít, không đáng dùng index.
+## 4. Biểu thức và JSONB
 
-➡️ Đây là lý do vì sao "query chậm" không nên mặc định kết luận "thiếu index" — trước tiên phải xác nhận **planner có nhìn đúng dữ liệu hay không**.
+Không có statistics cho biểu thức thì planner dùng mặc định cố định:
 
-## Why a good join strategy becomes bad after bad estimates
+```sql
+EXPLAIN ANALYZE SELECT * FROM activity_logs WHERE metadata->>'category' = 'c3';
+```
 
-Chiến lược join tối ưu phụ thuộc **kích thước thật** của mỗi tập dữ liệu ở mỗi bước:
+```text
+ Seq Scan on activity_logs  (... rows=2500 ...) (actual rows=25000 loops=1)
+```
 
-- Nested Loop tốt khi outer side nhỏ → nếu estimate nói outer nhỏ nhưng thực tế lớn, Nested Loop trở thành thảm họa (xem ví dụ 3 ở `02-explain-explain-analyze.md`).
-- Hash Join cần đủ `work_mem` để build hash table cho bên nhỏ hơn → nếu estimate nói bên đó nhỏ nhưng thực tế lớn, hash table tràn ra đĩa (batches), chậm hẳn.
+`2500` là 0,5% của 500 000, con số mặc định cho `=`. Cách sửa (bản 14+):
 
-➡️ Kết luận: **estimate sai không chỉ làm sai access path của một bảng — nó lan truyền sai lệch xuống toàn bộ cây plan phía trên**, vì mỗi node cha dùng estimate của node con để ra quyết định của chính nó.
+```sql
+CREATE STATISTICS al_cat ON (metadata->>'category') FROM activity_logs;
+ANALYZE activity_logs;
+```
 
-## Trade-offs
+```text
+ Seq Scan on activity_logs  (... rows=24583 ...) (actual rows=25000 loops=1)
+```
 
-- ✅ Cost-based planning cho phép tự thích nghi mà không cần con người chỉ định plan — miễn thống kê đủ tốt.
-- ⚠️ `ANALYZE` chỉ lấy mẫu (mặc định `default_statistics_target = 100`, tương đương lấy mẫu để dựng histogram 100 bucket) — càng tăng giá trị này, thống kê càng chi tiết nhưng `ANALYZE` chạy chậm hơn và chiếm nhiều không gian `pg_statistic` hơn.
-- ⚠️ `CREATE STATISTICS` (multi-column) giải quyết correlation nhưng phải khai báo tường minh — planner không tự phát hiện correlation nếu bạn không khai báo.
+Expression index cũng tự thu thập statistics cho biểu thức của nó (sau `ANALYZE`). Cách tốt nhất cho field hay lọc: tách thành cột thật.
 
-## Failure modes
+## 5. Statistics cũ
 
-- 🔴 Tắt autovacuum hoặc để autovacuum không kịp chạy `ANALYZE` sau các đợt ghi lớn — thống kê luôn "trễ" so với thực tế.
-- 🔴 Tune `default_statistics_target` cho toàn cluster thay vì cho đúng cột cần — tốn chi phí `ANALYZE` không cần thiết ở những cột không quan trọng.
-- 🔴 Query dùng biểu thức phức tạp (`LOWER(email)`, `metadata->>'x'`) mà không có statistics/index tương ứng — planner luôn ước lượng thô cho các biểu thức này.
+```sql
+CREATE TABLE stale_j(id int, status text) WITH (autovacuum_enabled = false);
+INSERT INTO stale_j SELECT g,'succeeded' FROM generate_series(1,1000) g;
+ANALYZE stale_j;
+INSERT INTO stale_j SELECT g,'failed' FROM generate_series(1001,200000) g;
 
-## Debugging hints
+EXPLAIN ANALYZE SELECT * FROM stale_j WHERE status='failed';
+```
 
-- Xem thời điểm thống kê được cập nhật lần cuối: `SELECT relname, last_analyze, last_autoanalyze, n_live_tup, n_dead_tup FROM pg_stat_user_tables WHERE relname = 'orders';`
-- Xem chi tiết thống kê một cột: `SELECT * FROM pg_stats WHERE tablename = 'activity_logs' AND attname = 'tenant_id';`
-- So sánh trực tiếp: chạy `EXPLAIN` (chỉ ước lượng) và `EXPLAIN ANALYZE` (thực tế) cùng một câu, đối chiếu `rows=` với `actual rows=` ở từng node.
-- Sau nghi ngờ statistics cũ: chạy thủ công `ANALYZE tablename;` rồi so sánh lại plan trước/sau — nếu plan đổi hẳn, xác nhận nguyên nhân đúng là statistics.
+```text
+ Seq Scan on stale_j  (... rows=1 ...)      (actual rows=199000 loops=1)
+-- sau ANALYZE stale_j:
+ Seq Scan on stale_j  (... rows=199007 ...) (actual rows=199000 loops=1)
+```
 
-## Interview lens
+Autovacuum chạy `ANALYZE` khi số row đổi vượt `50 + 10% số row`, nhưng có độ trễ. Đặc biệt:
 
-**Interviewer thường hỏi**: "Query có index đầy đủ nhưng vẫn chậm / chọn sai plan, bạn nghi ngờ điều gì đầu tiên?"
+- Sau bulk load, `ALTER TABLE` đổi kiểu, tạo expression index: tự chạy `ANALYZE`.
+- Autovacuum **không** analyze bảng cha của partition và bảng tạm. Phải làm thủ công.
+- Cột thời gian tăng liên tục: giá trị mới nằm ngoài histogram cũ.
+- Sau `pg_upgrade`: trước bản 18 statistics không được chuyển theo. Từ bản 18 phần lớn được giữ, riêng extended statistics thì không (`pg_upgrade` bản 19 chuyển được thêm). Kiểm tra release notes của cặp bản bạn nâng.
 
-- ❌ Câu trả lời yếu: "thêm index khác" ngay lập tức.
-- ✅ Câu trả lời mạnh: kiểm tra `EXPLAIN ANALYZE` xem estimate có khớp actual không; nếu lệch xa, nghi ngờ statistics cũ hoặc data skew/correlation trước khi đổ lỗi cho index; giải thích được vì sao **cùng một index** có thể "được dùng" hay "bị bỏ qua" tùy vào ước lượng selectivity.
+```sql
+SELECT relname, last_analyze, last_autoanalyze, n_mod_since_analyze
+FROM pg_stat_user_tables ORDER BY n_mod_since_analyze DESC LIMIT 10;
+```
 
-Câu trả lời gây ấn tượng tốt luôn gắn với việc phân biệt "vấn đề index" và "vấn đề statistics" — đây là ranh giới nhiều engineer không phân biệt được.
+## 6. Điều chỉnh
 
-## Mini scenarios
+```sql
+ALTER TABLE activity_logs ALTER COLUMN tenant_id SET STATISTICS 1000;  -- mặc định 100
+ANALYZE activity_logs;
 
-1. **Khách hàng enterprise mới onboard, dữ liệu tăng đột biến trong tuần đầu** — cùng query, plan xấu đi dần theo từng ngày vì thống kê chưa bắt kịp tốc độ tăng trưởng thật.
-2. **Một trường JSONB `metadata->>'plan_tier'` được dùng trong `WHERE` ngày càng nhiều nhưng chưa có expression statistics** — DBA thấy Hash Aggregate liên tục spill ra đĩa dù dữ liệu "không lớn".
-3. **Sau khi archive (xóa) 80% `processing_jobs` đã `succeeded`, quên `ANALYZE`** — planner vẫn ước lượng theo số dòng cũ, chọn Seq Scan cho bảng giờ đã nhỏ hơn nhiều, trong khi Index Scan mới là lựa chọn tối ưu bây giờ.
+-- n_distinct bị ước lượng thấp trên bảng rất lớn
+ALTER TABLE activity_logs ALTER COLUMN entity_id SET (n_distinct = -0.2);
+```
 
-## Key takeaways
+| Cách | Đánh đổi |
+|---|---|
+| Tăng statistics target | `ANALYZE` và planning tốn hơn |
+| Đặt tay `n_distinct` | Dữ liệu đổi thì con số sai |
+| `CREATE STATISTICS` | Phải biết cột nào tương quan |
+| Viết lại query (bảng tạm rồi `ANALYZE`) | Thêm bước, nhưng cho planner số thật |
 
-- 🧠 Planner ước lượng dựa trên `pg_statistic` (MCV, histogram, n_distinct, correlation) — không đếm dữ liệu thật.
-- 🧠 Estimate sai lan truyền: một node ước lượng sai làm mọi node cha phía trên ra quyết định sai theo.
-- 🧠 Correlated columns và biểu thức (JSONB, hàm) là hai điểm mù kinh điển của statistics mặc định.
-- 🧠 Sau bulk load/delete lớn, luôn chủ động `ANALYZE` thay vì chờ autovacuum.
-- 🧠 "Thiếu index" và "thống kê sai" là hai vấn đề khác nhau — phải phân biệt trước khi hành động.
+Ước lượng sai **lan lên trên**: node cha chọn join và cấp bộ nhớ dựa trên số của node con. Vì vậy sửa chỗ lệch sâu nhất trước.
 
-## Xem tiếp / Liên kết liên quan
+## 7. Lỗi thường gặp
 
-- ➡️ [`04-join-strategies.md`](04-join-strategies.md) — estimate sai ảnh hưởng chọn join strategy ra sao.
-- ⬅️ [`02-explain-explain-analyze.md`](02-explain-explain-analyze.md) — cách phát hiện estimate mismatch qua EXPLAIN.
-- 🔗 [`05-maintenance-and-bloat/`](../05-maintenance-and-bloat/README.md) — autovacuum/ANALYZE tuning sâu hơn (sẽ mở rộng ở phần sau).
-- ⬅️ [README phase này](README.md)
+❌ Query chậm thì thêm index ngay.
+✅ Kiểm tra ước lượng trước. Index hoàn hảo vẫn bị bỏ qua nếu planner tưởng điều kiện khớp nửa bảng.
+
+❌ Lên lịch `ANALYZE` cả database mỗi giờ.
+✅ Chỉnh `autovacuum_analyze_scale_factor` cho bảng cần thiết.
+
+❌ Kỳ vọng extended statistics sửa được join lệch.
+✅ Nó chỉ trong một bảng.
+
+## 8. Câu hỏi phỏng vấn
+
+> [!question]- Planner ước lượng `WHERE a=1 AND b=2` thế nào?
+> Mặc định nhân selectivity như hai biến độc lập. Nếu tương quan thì ước lượng thấp, sửa bằng `CREATE STATISTICS`.
+
+> [!question]- Query đột nhiên chậm sau đêm chạy batch, code không đổi?
+> Statistics chưa cập nhật hoặc phân bố đổi. So `rows` ước lượng với thực tế, `ANALYZE`, rồi xem autovacuum có theo kịp.
+
+## Tham khảo
+
+- [Statistics Used by the Planner](https://www.postgresql.org/docs/current/planner-stats.html)
+- [Row Estimation Examples](https://www.postgresql.org/docs/current/row-estimation-examples.html)
+- [CREATE STATISTICS](https://www.postgresql.org/docs/current/sql-createstatistics.html)
+- [ANALYZE](https://www.postgresql.org/docs/current/sql-analyze.html)
+
+---
+
+Trước: [EXPLAIN](02-explain-explain-analyze.md) · Sau: [Join strategies](04-join-strategies.md)
