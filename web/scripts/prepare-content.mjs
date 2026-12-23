@@ -103,6 +103,7 @@ if (certification) {
   const COURSES = [
     { dir: 'aws-saa-study-pack', title: 'AWS SAA-C03', href: '/certification/aws-saa/' },
     { dir: 'istqb-ctfl', title: 'ISTQB CTFL v4.0', href: '/certification/istqb-ctfl/' },
+    { dir: 'kafka-ccdak', title: 'Kafka CCDAK', href: '/certification/kafka-ccdak/' },
   ];
   const rest = certification.children.filter((n) => !COURSES.some((c) => c.dir === n.dir));
   certification.children = [

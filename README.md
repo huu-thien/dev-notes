@@ -13,7 +13,7 @@ Kho kiến thức lập trình, xem dạng website (`web/`) hoặc mở trực t
 | `05-database` | SQL, PostgreSQL, MongoDB, Redis |
 | `06-architecture` | DDD, Kafka, MQTT, diagram |
 | `07-devops-cloud` | Linux, networking, Docker, Kubernetes, Nginx, FTPS, CI/CD, Terraform, monitoring, AWS |
-| `08-certification` | Ôn chứng chỉ (AWS SAA); khoá tương tác AWS SAA và ISTQB CTFL nằm trong `web/lib/cert` |
+| `08-certification` | Ôn chứng chỉ (AWS SAA); khoá tương tác AWS SAA, ISTQB CTFL và Kafka CCDAK nằm trong `web/lib/cert` |
 
 ## Chạy website
 

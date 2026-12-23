@@ -181,6 +181,7 @@ details[open] > summary.callout-title::after { content: '－'; }
 @keyframes float { 50% { transform: translateY(-9px); } }
 .feature { display: flex; align-items: center; gap: 1rem; margin-top: 1.25rem; padding: 1.1rem 1.4rem; border-radius: 1.2rem; color: #fff; background: linear-gradient(120deg, #312e81, #6d28d9 55%, #c2410c); transition: transform .15s, box-shadow .15s; }
 .feature.istqb-ctfl { background: linear-gradient(120deg, #064e3b, #0f766e 55%, #1d4ed8); }
+.feature.kafka-ccdak { background: linear-gradient(120deg, #111827, #7f1d1d 55%, #b45309); }
 .feature:hover { transform: translateY(-2px); box-shadow: 0 10px 28px #6d28d94d; }
 .feature-icon { display: grid; place-items: center; flex: none; width: 3.2rem; height: 3.2rem; border-radius: 1rem; background: #ffffff26; }
 .feature-body { flex: 1; display: grid; gap: .45rem; }

@@ -66,4 +66,26 @@ export const ISTQB_CTFL_META: CourseMeta = {
   credit: 'Biên soạn theo Certified Tester Foundation Level Syllabus v4.0.1, bản quyền thuộc các tác giả và International Software Testing Qualifications Board (ISTQB®). Đây không phải tài liệu chính thức hay được ISTQB công nhận.',
 };
 
-export const META: Record<string, CourseMeta> = { [AWS_SAA_META.id]: AWS_SAA_META, [ISTQB_CTFL_META.id]: ISTQB_CTFL_META };
+export const KAFKA_CCDAK_META: CourseMeta = {
+  id: 'kafka-ccdak',
+  short: 'Kafka CCDAK',
+  code: 'CCDAK',
+  title: 'Apache Kafka',
+  accent: 'Developer',
+  lead: 'Lộ trình Kafka 4.x theo hướng chứng chỉ Confluent Certified Developer: xem message chạy qua broker và partition trên sa bàn 3D, thử tình huống hỏng hóc rồi làm câu hỏi.',
+  domainLabel: 'Domain',
+  domainPrefix: 'D',
+  // Tỷ trọng theo blueprint 2020: bản công khai duy nhất tra được.
+  domains: {
+    1: { name: 'Application Design', weight: 40 },
+    2: { name: 'Development', weight: 30 },
+    3: { name: 'Deployment, Testing, Monitoring', weight: 30 },
+  },
+  minutes: 90,
+  examIntro: 'chia theo ba domain của blueprint 2020',
+  examNote: 'Đề tự soạn, không phải đề của Confluent. Điểm đậu chưa tra được: xem trang chứng chỉ chính thức.',
+  reading: { rel: '06-architecture/kafka-study-pack/README.md', label: 'Tài liệu đọc thêm (bộ ghi chú Kafka)' },
+  credit: 'Tỷ trọng domain lấy từ blueprint CCDAK năm 2020 và có thể đã cũ: hãy kiểm lại trên trang chứng chỉ của Confluent trước khi thi. Đây không phải tài liệu chính thức của Confluent hay Apache Software Foundation.',
+};
+
+export const META: Record<string, CourseMeta> = Object.fromEntries([AWS_SAA_META, ISTQB_CTFL_META, KAFKA_CCDAK_META].map((m) => [m.id, m]));
