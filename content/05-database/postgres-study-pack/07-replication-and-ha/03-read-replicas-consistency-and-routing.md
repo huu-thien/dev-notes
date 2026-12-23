@@ -5,7 +5,7 @@ status: done
 
 # Read replica: consistency và routing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Replica **luôn có thể cũ hơn** primary. Câu hỏi đúng: "dữ liệu cũ X giây thì nghiệp vụ hỏng gì?"
 > - **Read-your-writes** và **check-then-act** (claim job, trừ kho, xác nhận thanh toán) phải về primary, trừ khi có cơ chế bù.
 > - Cơ chế bù: `RETURNING`, sticky read, so LSN, `WAIT FOR LSN` (PG19), `synchronous_commit = remote_apply`.

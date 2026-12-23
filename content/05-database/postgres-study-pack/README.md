@@ -5,7 +5,7 @@ status: done
 
 # PostgreSQL Advanced Study Pack
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bộ bài PostgreSQL **nâng cao** cho backend engineer: cơ chế bên trong, đọc plan, index, locking, vận hành.
 > - Cả 12 chương (00-11) đã có nội dung.
 > - Kiến thức cập nhật tới **PostgreSQL 19** (bản hỗ trợ hiện tại: 19.0, 18.7, 17.12, 16.16, 15.20; bản 14 đã hết hỗ trợ từ tháng 11/2026).

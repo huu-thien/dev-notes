@@ -5,7 +5,7 @@ status: done
 
 # Redux cơ bản: store, action, reducer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Redux là **state container** cho JavaScript: một **store** giữ toàn bộ global state.
 > - Muốn đổi state phải `dispatch` một **action**; **reducer** thuần tính state mới từ `(state, action)`.
 > - Luồng dữ liệu một chiều, mọi thay đổi có tên nên truy vết được.

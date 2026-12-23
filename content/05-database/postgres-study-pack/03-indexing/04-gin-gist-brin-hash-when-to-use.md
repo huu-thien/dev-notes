@@ -5,7 +5,7 @@ status: done
 
 # GIN, GiST, SP-GiST, BRIN, Hash: chọn loại index
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **GIN**: một row chứa nhiều phần tử (JSONB, array, full-text, trigram).
 > - **GiST**: quan hệ "chồng lấn, chứa, gần" (range, hình học), exclusion constraint.
 > - **BRIN**: bảng lớn mà giá trị tăng theo vị trí vật lý. Cực nhỏ.

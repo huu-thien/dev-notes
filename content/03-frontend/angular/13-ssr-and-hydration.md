@@ -5,7 +5,7 @@ status: done
 
 # Angular: SSR, hybrid rendering, hydration và incremental hydration
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - 3 chế độ theo **từng route**: `Client` (CSR), `Server` (SSR), `Prerender` (SSG).
 > - **Hydration** gắn JavaScript vào HTML có sẵn thay vì dựng lại.
 > - **Incremental hydration** hydrate từng khối `@defer` khi cần, mặc định bật ở v22 khi dùng `provideClientHydration()`.

@@ -5,7 +5,7 @@ status: done
 
 # Next.js là gì: kiến trúc, lịch sử phiên bản và khi nào nên dùng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Next.js là **fullstack framework cho React** do Vercel (trước đây tên ZEIT) phát triển: vừa render giao diện, vừa chạy code server (query database, nhận form, trả API).
 > - Bộ tài liệu này viết cho **Next.js 16.5** (bản mới nhất trên npm: 16.5.3), React 19.3, chủ yếu dùng **App Router**.
 > - Điểm khác lớn nhất so với React + Vite: **Server Components**, render HTML trên server, routing theo thư mục, caching và tối ưu ảnh/font có sẵn.

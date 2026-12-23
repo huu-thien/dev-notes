@@ -5,7 +5,7 @@ status: done
 
 # Docker: khái niệm và kiến trúc
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Container** là một (nhóm) process bình thường trên kernel Linux, được cô lập bằng **namespaces**, giới hạn bằng **cgroups**, nhìn thấy một filesystem riêng ghép từ các **layer** của image.
 > - **Image** là gói chỉ đọc gồm filesystem và cấu hình chạy. **Container** là image cộng một lớp ghi được.
 > - `docker` (CLI) chỉ gọi API. **dockerd** quản lý, **containerd** giữ image và vòng đời container, **runc** tạo process.

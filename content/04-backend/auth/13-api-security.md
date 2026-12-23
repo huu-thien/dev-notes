@@ -5,7 +5,7 @@ status: done
 
 # Bảo mật API
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Hai danh sách cần biết: **OWASP Top 10:2025** (web nói chung) và **API Security Top 10:2023** (riêng cho API, chưa có bản mới hơn).
 > - Đứng đầu cả hai là **lỗi phân quyền**.
 > - Nguyên tắc: không tin input, mặc định từ chối, giới hạn tài nguyên, least privilege, nhiều lớp phòng thủ.

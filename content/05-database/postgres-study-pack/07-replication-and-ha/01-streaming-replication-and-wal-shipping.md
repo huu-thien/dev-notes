@@ -5,7 +5,7 @@ status: done
 
 # Streaming replication, WAL shipping và logical replication
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Replication trong PostgreSQL là **gửi WAL rồi áp dụng lại**, không phải "so bảng rồi đồng bộ".
 > - **Physical (streaming) replication**: standby replay WAL ở mức page, giống primary cả cluster, chỉ đọc.
 > - **WAL shipping**: chuyển từng file WAL qua archive, trễ hơn nhưng không cần kết nối liên tục.

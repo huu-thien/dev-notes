@@ -5,7 +5,7 @@ status: done
 
 # Dependency Injection và Options
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **DIP** (nguyên lý): phụ thuộc vào abstraction. **IoC** (ý tưởng): giao quyền điều khiển việc tạo object cho bên ngoài. **DI** (kỹ thuật): đưa dependency vào từ ngoài.
 > - Container .NET: `AddSingleton`, `AddScoped`, `AddTransient`.
 > - Đừng để service sống lâu giữ service sống ngắn (**captive dependency**).

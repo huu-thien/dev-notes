@@ -5,7 +5,7 @@ status: done
 
 # Slow producer / slow consumer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Tách lớp: **client producer**, **broker**, **client consumer**, **downstream**, **mạng**.
 > - Cả producer lẫn consumer cùng chậm → nghi broker hoặc mạng trước.
 > - Producer: thời gian nằm trong hàng đợi hay chờ broker trả lời?

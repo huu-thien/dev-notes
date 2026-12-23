@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Tự trả lời trước khi mở. Mỗi câu có ý cần nêu, câu trả lời yếu thường gặp và câu hỏi đào sâu. Câu hỏi theo từng chủ đề còn nằm ở cuối mỗi bài.
 
 ## Mục lục

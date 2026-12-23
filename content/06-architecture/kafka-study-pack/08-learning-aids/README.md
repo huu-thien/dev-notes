@@ -5,7 +5,7 @@ status: done
 
 # 08 — Learning aids
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Chương tra cứu và ôn tập. Không có kiến thức nền mới: học sâu ở chương 00 đến 07.
 
 | Bài | Dùng khi |

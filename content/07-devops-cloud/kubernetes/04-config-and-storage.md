@@ -5,7 +5,7 @@ status: done
 
 # Kubernetes: ConfigMap, Secret và lưu trữ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **ConfigMap** cho cấu hình thường, **Secret** cho dữ liệu nhạy cảm; cả hai đưa vào Pod qua env hoặc file.
 > - Secret mặc định chỉ **base64, không phải mã hoá**. Cần mã hoá etcd, RBAC chặt, hoặc secret manager ngoài.
 > - Env **không tự cập nhật** khi ConfigMap đổi; file mount thì có (trễ một lúc, trừ `subPath`).

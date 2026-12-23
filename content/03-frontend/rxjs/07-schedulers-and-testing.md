@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Scheduler và marble testing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Scheduler** quyết định **khi nào** công việc chạy và "đồng hồ" nào được dùng.
 > - `queueScheduler` (đồng bộ), `asapScheduler` (microtask), `asyncScheduler` (`setInterval`), `animationFrameScheduler` (trước khi vẽ).
 > - `TestScheduler.run` dùng **thời gian ảo**: test `debounceTime(1000)` không phải đợi 1 giây.

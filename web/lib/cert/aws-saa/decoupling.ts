@@ -1,4 +1,4 @@
-// Chặng loose coupling, serverless, container của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá ngày 2026-12-23.
+// Part loose coupling, serverless, container của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

@@ -5,7 +5,7 @@ status: done
 
 # Module: ESM và CommonJS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **ESM** (`import`/`export`) là chuẩn ngôn ngữ: phân tích **tĩnh**, binding **sống**, luôn strict, nạp bất đồng bộ.
 > - **CommonJS** (`require`/`module.exports`) là hệ cũ của Node: chạy **đồng bộ**, giá trị được gán lúc chạy.
 > - Module chỉ được thực thi **một lần** rồi cache.

@@ -5,7 +5,7 @@ status: done
 
 # Server Components và Client Components
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trong App Router mọi component **mặc định là Server Component**: chạy trên server, code không gửi xuống trình duyệt.
 > - `'use client'` đánh dấu **ranh giới**: module đó và những gì nó import được đưa vào bundle client.
 > - Client Component **vẫn được render ra HTML trên server**, rồi **hydrate** ở trình duyệt.

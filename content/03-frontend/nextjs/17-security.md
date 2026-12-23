@@ -5,7 +5,7 @@ status: done
 
 # Bảo mật Next.js và các bản vá gần đây
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Cập nhật ngay**: tại 22/12/2026 dùng **16.5.3** (hoặc bản vá mới nhất của 15.5). 14.x trở về trước không còn được vá.
 > - Đã có lỗ hổng **thực thi mã từ xa** (RSC, `'use cache'`, tối ưu ảnh).
 > - Coi mọi Server Action, Route Handler, param và search param là input công khai, không tin cậy.

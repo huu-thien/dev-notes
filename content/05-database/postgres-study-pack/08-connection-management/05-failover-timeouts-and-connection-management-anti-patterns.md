@@ -5,7 +5,7 @@ status: done
 
 # Failover, timeout và anti-pattern quản lý connection
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi tầng timeout bảo vệ một thứ khác nhau. Tầng trong phải **ngắn hơn** tầng ngoài.
 > - Mọi timeout phía PostgreSQL mặc định **tắt**. Đặt theo role, đừng đặt chung trong `postgresql.conf`.
 > - Sau failover, connection cũ không tự biết. Cần timeout mạng, chọn đúng node, và retry có backoff cộng jitter.

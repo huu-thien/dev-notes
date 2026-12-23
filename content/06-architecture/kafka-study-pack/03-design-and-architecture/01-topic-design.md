@@ -5,7 +5,7 @@ status: done
 
 # Topic Design: ranh giới, đặt tên và vòng đời
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Topic là ranh giới của **ordering, schema, retention, quyền truy cập và scaling**, không chỉ là "cái tên chứa message".
 > - Thiết kế theo **sự kiện nghiệp vụ của domain**, không theo consumer. Một topic, một team owner, nhiều consumer group.
 > - Event cần giữ thứ tự với nhau (vòng đời một order) thì ở **chung một topic, cùng key**.

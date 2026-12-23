@@ -5,7 +5,7 @@ status: done
 
 # Linking, điều hướng và prefetch
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Có 4 cách chuyển trang: `<Link>`, `useRouter()` (client), `redirect()` (server), History API.
 > - Ưu tiên `<Link>`: là thẻ `<a>` thật, có prefetch, giữ layout.
 > - Điều hướng trong App Router không tải lại trang: trình duyệt xin **RSC payload** của phần thay đổi.

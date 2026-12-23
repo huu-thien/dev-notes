@@ -5,7 +5,7 @@ status: done
 
 # Isolation level và anomaly
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - PostgreSQL có 3 mức thật: **Read Committed** (mặc định), **Repeatable Read**, **Serializable**. `READ UNCOMMITTED` chạy như Read Committed.
 > - Read Committed: snapshot **mỗi câu lệnh**. Hai mức kia: snapshot **cả transaction**.
 > - Đọc rồi tính ở ứng dụng rồi ghi thì **mất update**.

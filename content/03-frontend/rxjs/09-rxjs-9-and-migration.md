@@ -5,7 +5,7 @@ status: done
 
 # RxJS 9 beta và migration từ bản cũ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Trạng thái ngày 2026-12-22 (tra trên npm):
 > - `latest` = **7.8.2**: dùng cho production.
 > - `next` = **9.0.0-beta.1** (2026-10-09): thử nghiệm, xây trên `Observable` của web platform, **API thay đổi lớn**.

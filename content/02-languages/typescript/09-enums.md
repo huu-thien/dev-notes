@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: enum và phương án thay thế
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `enum` đặt tên cho một nhóm hằng số; khác hầu hết tính năng TypeScript, nó **sinh ra object lúc runtime**.
 > - Numeric enum có reverse mapping; string enum thì không.
 > - Thay thế phổ biến: **union literal** hoặc **object `as const`**, không sinh cú pháp lạ, chạy được với Node type stripping.

@@ -5,7 +5,7 @@ status: done
 
 # Local state và Context làm nơi chia sẻ state
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Đi theo thứ tự: state cục bộ → **lifting state up** → **composition** → Context.
 > - `useReducer` gom logic chuyển trạng thái vào một hàm thuần; Context đưa `state` và `dispatch` xuống sâu.
 > - Context **không có selector**: `value` đổi (so bằng `Object.is`) thì mọi consumer render lại.

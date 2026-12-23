@@ -5,7 +5,7 @@ status: done
 
 # Exception trong C\#
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Exception dùng cho tình huống **bất thường**; lỗi dự đoán được thì trả kết quả (`TryParse`, `Result`).
 > - `catch` xét từ trên xuống: **cụ thể trước, tổng quát sau**.
 > - Ném lại bằng `throw;`, **không** `throw ex;` (mất stack trace gốc).

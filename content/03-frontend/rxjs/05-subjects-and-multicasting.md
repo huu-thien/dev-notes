@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Subject và multicasting
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Subject** vừa là Observable vừa là Observer: phát một lần tới nhiều subscriber (**multicast**).
 > - `BehaviorSubject` nhớ giá trị hiện tại, `ReplaySubject` phát lại N giá trị, `AsyncSubject` chỉ phát giá trị cuối khi complete.
 > - Chia sẻ một nguồn cold: `share` / `shareReplay({ bufferSize: 1, refCount: true })`.

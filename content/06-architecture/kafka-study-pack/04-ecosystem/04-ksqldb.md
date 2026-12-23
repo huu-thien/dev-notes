@@ -5,7 +5,7 @@ status: done
 
 # ksqlDB
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - ksqlDB là **server chạy SQL trên nền Kafka Streams**, triển khai thành cluster riêng, không nằm trong broker.
 > - **Persistent query** (`CREATE ... AS SELECT`) chạy liên tục và ghi ra topic thật.
 > - **Push query** (`EMIT CHANGES`) đẩy kết quả khi có thay đổi. **Pull query** đọc giá trị hiện tại rồi kết thúc.

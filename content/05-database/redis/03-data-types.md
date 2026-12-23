@@ -5,7 +5,7 @@ status: done
 
 # Kiểu dữ liệu và lệnh Redis
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Chọn kiểu theo **thao tác cần làm**: đếm (String), object (Hash), hàng đợi (List/Stream), tập hợp (Set), xếp hạng (Sorted Set).
 > - Sai kiểu trả lỗi `WRONGTYPE`. Collection rỗng thì key tự biến mất.
 > - Để ý độ phức tạp: lệnh O(N) trên key lớn chặn cả server.

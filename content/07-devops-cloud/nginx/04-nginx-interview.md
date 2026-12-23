@@ -5,7 +5,7 @@ status: done
 
 # Phỏng vấn Nginx: câu hỏi và tình huống
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Hay hỏi: event-driven, thứ tự `location`, `proxy_pass`, thuật toán LB, 502/504, TLS, cache, rate limit.
 > - Luôn nhắc phiên bản khi nói về mặc định: hành vi upstream đã đổi ở 1.29.7.
 

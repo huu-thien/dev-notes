@@ -5,7 +5,7 @@ status: done
 
 # Quản lý bộ nhớ và profiling
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `rss` là tổng RAM của process, `heapUsed` là object JS, `external` / `arrayBuffers` là Buffer.
 > - Rò bộ nhớ trong Node thường do: cache không giới hạn, listener không gỡ, timer, closure giữ object lớn.
 > - Tìm rò: so sánh **hai heap snapshot**. Tìm CPU nóng: `--cpu-prof`.

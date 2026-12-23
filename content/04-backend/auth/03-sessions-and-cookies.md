@@ -5,7 +5,7 @@ status: done
 
 # Session và cookie
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Session**: server giữ trạng thái đăng nhập, client chỉ giữ một **ID ngẫu nhiên** không mang ý nghĩa.
 > - Cookie session chuẩn: `__Host-sid=...; Path=/; Secure; HttpOnly; SameSite=Lax`.
 > - Tạo ID mới sau khi đăng nhập (chống **session fixation**), có **idle timeout** và **absolute timeout**.

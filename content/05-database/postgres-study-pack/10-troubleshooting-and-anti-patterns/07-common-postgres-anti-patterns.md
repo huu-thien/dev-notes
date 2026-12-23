@@ -5,7 +5,7 @@ status: done
 
 # Anti-pattern PostgreSQL hay gặp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Phần lớn sự cố đến từ vài thói quen: transaction dài, thiếu index trên foreign key, `OFFSET` sâu, check-then-insert, migration khoá bảng, và maintenance theo phản xạ. Bài này là danh mục tra nhanh, mỗi mục trỏ tới bài giải thích.
 
 ## Mục lục

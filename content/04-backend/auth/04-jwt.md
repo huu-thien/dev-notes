@@ -5,7 +5,7 @@ status: done
 
 # JWT: cấu trúc, ký và kiểm tra
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **JWT** ([RFC 7519](https://www.rfc-editor.org/rfc/rfc7519)) là định dạng token chứa **claims** dạng JSON. Dạng hay gặp là JWS: `header.payload.signature`.
 > - Payload chỉ được **ký**, không được mã hoá: ai cầm token cũng đọc được.
 > - Verify phải kiểm tra **chữ ký với thuật toán do server chỉ định**, rồi `exp`, `iss`, `aud` và loại token.

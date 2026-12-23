@@ -5,7 +5,7 @@ status: done
 
 # Rendering, reconciliation và Fiber
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ba bước: **trigger → render → commit**. "Render" là gọi component, chưa đụng DOM.
 > - Mặc định cha render thì **mọi con** render, dù props không đổi.
 > - **Reconciliation** so cây mới với cũ theo hai giả định: khác `type` thì dựng lại; danh sách dựa vào `key`.

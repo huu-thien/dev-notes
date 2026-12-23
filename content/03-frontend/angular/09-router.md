@@ -5,7 +5,7 @@ status: done
 
 # Angular Router
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Router ánh xạ URL → cây component. Khai bằng mảng `Routes` và `provideRouter`.
 > - Lazy load bằng `loadComponent` / `loadChildren`.
 > - Guard và resolver là **hàm**. `withComponentInputBinding()` đưa param thành input.

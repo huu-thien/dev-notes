@@ -5,7 +5,7 @@ status: done
 
 # MQTT 5: property, reason code, shared subscription, request/response
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - MQTT 5 thêm **property** vào hầu hết gói tin và **reason code** vào mọi ACK.
 > - **Shared subscription** `$share/{group}/{filter}` chia message cho các consumer trong nhóm, tương tự competing consumers.
 > - **Request/response** chuẩn hoá bằng `Response Topic` và `Correlation Data`.

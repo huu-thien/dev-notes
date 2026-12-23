@@ -5,7 +5,7 @@ status: done
 
 # Truyền file an toàn: FTPS và SFTP
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **FTP** gửi mật khẩu và dữ liệu dạng rõ. Không dùng nữa trên mạng không tin cậy.
 > - **FTPS** = FTP + TLS. Dùng **hai** loại kết nối (control và data) nên khó cấu hình firewall/NAT.
 > - **SFTP** là giao thức con của **SSH**, một kết nối, một port (22). Không liên quan tới FTP.

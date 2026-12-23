@@ -5,7 +5,7 @@ status: done
 
 # Rate limiting
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Giới hạn số request theo **key** (user, API key, IP) để chống lạm dụng, bảo vệ tài nguyên, chia công bằng.
 > - **Token bucket** cho phép burst có kiểm soát, là lựa chọn phổ biến.
 > - Vượt giới hạn trả `429` kèm `Retry-After`.

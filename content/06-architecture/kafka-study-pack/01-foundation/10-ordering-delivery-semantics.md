@@ -5,7 +5,7 @@ status: done
 
 # Thứ tự và delivery semantics
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kafka chỉ đảm bảo thứ tự **trong một partition**.
 > - **At-most-once**: có thể mất. **At-least-once**: có thể trùng. **Exactly-once**: hiệu lực đúng một lần, trong phạm vi Kafka.
 > - Không chắc một việc đã thành công chưa thì chỉ có hai lựa chọn: làm lại (rủi ro trùng) hoặc bỏ qua (rủi ro mất).

@@ -5,7 +5,7 @@ status: done
 
 # JSX
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - JSX là **cú pháp mở rộng của JavaScript**, không phải HTML. Trình biên dịch đổi nó thành lời gọi tạo React element.
 > - `{}` nhúng **biểu thức** JavaScript. `{{}}` chỉ là `{}` chứa một object.
 > - Component phải **viết hoa chữ đầu**; chữ thường được hiểu là thẻ HTML.

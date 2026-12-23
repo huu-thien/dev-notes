@@ -5,7 +5,7 @@ status: done
 
 # Autovacuum, VACUUM, ANALYZE và FREEZE
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `UPDATE` và `DELETE` không ghi đè tại chỗ, chúng để lại **dead tuple** (phiên bản dòng cũ).
 > - `VACUUM` dọn dead tuple để **tái sử dụng** chỗ trống. `ANALYZE` cập nhật **statistics** cho planner. **Freeze** tránh **XID wraparound**.
 > - **Autovacuum** tự chạy các việc trên theo ngưỡng. Bảng lớn thường phải hạ ngưỡng riêng.

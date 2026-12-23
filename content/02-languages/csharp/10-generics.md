@@ -5,7 +5,7 @@ status: done
 
 # Generics, constraint và variance
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Generic cho viết code một lần, dùng với nhiều kiểu, vẫn **type safe** và không boxing.
 > - .NET **giữ thông tin kiểu lúc chạy** (reified), khác type erasure của Java hay TypeScript.
 > - **Constraint** `where T : ...` cho phép dùng member của `T`.

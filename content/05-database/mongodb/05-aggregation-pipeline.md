@@ -5,7 +5,7 @@ status: done
 
 # Aggregation pipeline
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Document đi qua một chuỗi **stage**, đầu ra stage trước là đầu vào stage sau.
 > - Đặt `$match` và `$sort` **sớm** để dùng được index.
 > - Mỗi stage có giới hạn bộ nhớ 100 MB, vượt thì ghi tạm ra đĩa (`allowDiskUse`). Kết quả mỗi document vẫn ≤ 16 MiB.

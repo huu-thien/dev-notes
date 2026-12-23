@@ -5,7 +5,7 @@ status: done
 
 # Kiểu dữ liệu và giá trị trong JavaScript
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - JavaScript có **8 kiểu**: 7 kiểu **primitive** (`undefined`, `null`, `boolean`, `number`, `bigint`, `string`, `symbol`) và `object`.
 > - Primitive **bất biến** và so sánh theo **giá trị**. Object so sánh theo **danh tính** (reference).
 > - Biến không có kiểu, **giá trị** mới có kiểu (dynamic typing).

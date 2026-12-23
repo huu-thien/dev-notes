@@ -5,7 +5,7 @@ status: done
 
 # Expiration, eviction và bộ nhớ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Expiration**: key có TTL tự biến mất. **Eviction**: Redis chủ động xoá key khi chạm `maxmemory`. Hai chuyện khác nhau.
 > - Key hết hạn được xoá **lười** (khi truy cập) và **chủ động** (lấy mẫu định kỳ).
 > - Mặc định `maxmemory-policy` là `noeviction`: đầy thì lệnh ghi bị lỗi `OOM`. Làm cache thì đổi sang `allkeys-lru` hoặc `allkeys-lfu`.

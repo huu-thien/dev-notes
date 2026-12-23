@@ -5,7 +5,7 @@ status: done
 
 # SSO: đăng nhập một lần
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **SSO**: đăng nhập một lần ở **Identity Provider (IdP)**, dùng được nhiều ứng dụng (**Service Provider / Relying Party**).
 > - Hai giao thức chính: **SAML 2.0** (XML, doanh nghiệp) và **OpenID Connect** (JSON, hiện đại).
 > - Mỗi app vẫn có **session riêng**: đăng xuất ở một nơi không tự đăng xuất nơi khác.

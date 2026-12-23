@@ -5,7 +5,7 @@ status: done
 
 # Pattern tốt khi dùng Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Outbox** để database và event không lệch nhau. **Idempotent consumer** vì at-least-once là thực tế thường gặp.
 > - **Key theo entity** để giữ thứ tự đúng phạm vi cần. **Retry topic và DLQ** để một message lỗi không chặn cả partition.
 > - **Schema có kỷ luật**, event đủ dữ liệu, enrichment làm một lần.

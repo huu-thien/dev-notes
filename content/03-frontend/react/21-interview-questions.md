@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn React
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Bộ câu hỏi tổng hợp và tình huống. Mỗi bài trong thư mục có thêm câu hỏi riêng. Thêm một bộ câu hỏi React, Redux, HTTP client ở [phần JavaScript](../../02-languages/javascript/28-interview-react.md).
 
 ## Mục lục

@@ -5,7 +5,7 @@ status: done
 
 # Configuration và logging
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cấu hình lấy từ **biến môi trường**, validate **ngay lúc khởi động**: thiếu thì app không chạy.
 > - `@nestjs/config` 12.x: `validationSchema` nhận Standard Schema (Zod). Biến môi trường thật **thắng** file `.env`.
 > - Logger mặc định là `ConsoleLogger`, có JSON mode và structured params (NestJS 12).

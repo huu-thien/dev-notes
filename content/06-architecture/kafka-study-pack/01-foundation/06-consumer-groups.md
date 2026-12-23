@@ -5,7 +5,7 @@ status: done
 
 # Consumer group
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Consumer cùng `group.id` **chia nhau** partition. Mỗi partition thuộc đúng **một** consumer trong group.
 > - Group khác nhau đọc **độc lập**, mỗi group có offset riêng.
 > - Số consumer hữu ích tối đa bằng số partition. Dư ra thì ngồi chờ.

@@ -5,7 +5,7 @@ status: done
 
 # Nginx: kiến trúc, cấu hình và phục vụ file tĩnh
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Nginx là **web server, reverse proxy, load balancer, HTTP cache** và proxy TCP/UDP, mail.
 > - Một **master** quản lý vài **worker**; mỗi worker xử lý hàng nghìn kết nối bằng event loop.
 > - Cấu hình là cây **context**: `main → events / http → server → location`.

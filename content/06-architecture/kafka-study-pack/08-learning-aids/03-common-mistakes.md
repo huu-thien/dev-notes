@@ -5,7 +5,7 @@ status: done
 
 # Sai lầm phổ biến khi hiểu Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Đây là các **hiểu sai** (mental model). Sai lầm ở mức kiến trúc nằm ở [Anti-patterns](../07-patterns-and-anti-patterns/02-anti-patterns.md).
 
 ## Mục lục

@@ -5,7 +5,7 @@ status: done
 
 # Sự cố vacuum, bloat, wraparound và đầy đĩa
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Dead tuple không giảm thì tìm thứ giữ **xmin horizon** trước khi chỉnh autovacuum.
 > - Cảnh báo wraparound là khẩn cấp: gỡ thứ chặn, rồi `VACUUM` bảng cũ nhất.
 > - Đĩa đầy vì `pg_wal`: xem replication slot và archiving. **Không** xoá file WAL bằng tay.

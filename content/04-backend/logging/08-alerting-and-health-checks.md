@@ -5,7 +5,7 @@ status: done
 
 # Alerting, SLO và health check
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cảnh báo theo **triệu chứng người dùng thấy** (lỗi, chậm), không theo mọi nguyên nhân.
 > - **SLI** là số đo, **SLO** là mục tiêu, **error budget** là phần được phép sai.
 > - **Liveness**: process còn sống không (fail thì restart). **Readiness**: nhận traffic được không (fail thì ngừng gửi request).

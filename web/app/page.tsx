@@ -3,10 +3,19 @@ import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import CourseCards from '@/components/cert/CourseCards';
 import HeroArt from '@/components/HeroArt';
+import TechLogo, { hasLogo } from '@/components/TechLogo';
 import { TOPICS } from '@/components/topics';
 import { COURSES } from '@/lib/cert/courses';
 import { allPages } from '@/lib/content';
 import nav from '@/lib/generated/nav.json';
+
+interface Sub { id: string; title: string; href: string }
+
+/** Link tới bài đầu tiên đã viết xong trong một mục, không có thì lấy bài đầu tiên. */
+const firstPage = (nodes: any[]): string => {
+  const pages = nodes.flatMap(function flat(n: any): any[] { return n.children ? n.children.flatMap(flat) : [n]; });
+  return `/notes/${(pages.find((p) => p.done) ?? pages[0]).slug}/`;
+};
 
 /** Link tới trang lộ trình đầu tiên nằm trong một mục (nếu có). */
 const courseLink = (nodes: any[]): string | undefined =>
@@ -21,7 +30,10 @@ export default function Home() {
       dir: t.dir as string,
       title: t.title as string,
       href: (courseLink(t.children) ?? `/notes/${first.slug}/`) as string,
-      subs: t.children.filter((c: any) => c.dir).map((c: any) => c.title) as string[],
+      // Mục có logo đứng trước. Khoá chứng chỉ không có thư mục nên lấy tên ở cuối đường dẫn.
+      subs: t.children.filter((c: any) => c.dir || t.dir === '08-certification')
+        .map((c: any) => ({ id: c.dir ?? c.href.split('/')[2], title: c.title, href: c.href ?? firstPage(c.children) }) as Sub)
+        .sort((a: Sub, b: Sub) => Number(hasLogo(b.id)) - Number(hasLogo(a.id))) as Sub[],
       count: items.length,
     };
   });
@@ -30,8 +42,8 @@ export default function Home() {
     <div className="home">
       <section className="hero">
         <div>
-          <h1>Sổ tay kiến thức <em>lập trình</em></h1>
-          <p>Ghi chú có sơ đồ, demo tương tác và sa bàn 3D. Chọn một khối để bắt đầu.</p>
+          <h1>Học tới đâu, ghi tới đó</h1>
+          <p>Những gì tôi học được qua nhiều năm đi làm, gom về một chỗ để ôn phỏng vấn và luyện thi chứng chỉ.</p>
           <ul className="hero-stats">
             <li><b>{visible.length}</b>trang ghi chú</li>
             <li><b>{topics.length}</b>chủ đề</li>
@@ -47,7 +59,7 @@ export default function Home() {
 
       <h2>Luyện thi chứng chỉ</h2>
       <CourseCards courses={Object.values(COURSES).map((c) => ({
-        id: c.id, code: c.code, title: `${c.title} ${c.accent}`, flat: c.flat, exam: c.exam.length,
+        id: c.id, code: c.code, title: `${c.title} ${c.accent}`, blurb: c.blurb,
         stages: c.roadmap.map((r) => ({ id: r.id, lessons: c.stages[r.id]?.lessons.length ?? 0 })),
       }))} />
 
@@ -56,16 +68,16 @@ export default function Home() {
         {topics.map((t, i) => {
           const { icon: Icon, color } = TOPICS[t.dir];
           return (
-            <Link key={t.dir} href={t.href} className="card" style={{ '--c': color, '--i': i } as CSSProperties}>
-              <Icon className="card-mark" size={120} strokeWidth={1.2} />
-              <span className="card-icon"><Icon size={22} /></span>
-              <b>{t.title}</b>
-              <span className="card-tags">
-                {t.subs.slice(0, 4).map((s) => <i key={s}>{s}</i>)}
-                {t.subs.length > 4 && <i>+{t.subs.length - 4}</i>}
-              </span>
-              <span className="card-more">{t.count} trang <ArrowRight size={14} /></span>
-            </Link>
+            <article key={t.dir} className="card" style={{ '--c': color, '--i': i } as CSSProperties}>
+              <div className="card-head">
+                <span className="card-icon"><Icon size={22} /></span>
+                <h3><Link href={t.href}>{t.title}</Link><small>{t.count ? `${t.count} trang` : `${t.subs.length} khoá`}</small></h3>
+                <ArrowRight className="card-go" size={18} aria-hidden />
+              </div>
+              <ul className="card-subs">
+                {t.subs.map((s) => <li key={s.id}><Link href={s.href}><TechLogo id={s.id} />{s.title}</Link></li>)}
+              </ul>
+            </article>
           );
         })}
       </div>

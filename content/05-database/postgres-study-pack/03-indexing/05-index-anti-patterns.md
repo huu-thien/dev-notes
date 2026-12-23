@@ -5,7 +5,7 @@ status: done
 
 # Anti-pattern về index và cách tạo index an toàn
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Index không miễn phí: 5 index phụ làm insert chậm hơn hơn 4 lần trong thử nghiệm dưới đây.
 > - Tìm index thừa, trùng, không dùng. Tìm foreign key **thiếu** index.
 > - Production: `CREATE INDEX CONCURRENTLY`, và kiểm tra index `INVALID`.

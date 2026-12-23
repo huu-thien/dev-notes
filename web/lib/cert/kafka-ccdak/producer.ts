@@ -1,4 +1,4 @@
-// Chặng producer (hướng CCDAK). Tra từ kafka.apache.org (docs 4.4, javadoc, KIP-794) ngày 2026-12-23.
+// Part producer (hướng CCDAK). Tra từ kafka.apache.org (docs 4.4, javadoc, KIP-794) ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {
@@ -128,7 +128,7 @@ Xảy ra **ngay trong send()**, trước khi có gì ra mạng: ném Serializati
 Key "c42" là 3 byte, value JSON 500 byte, header 15 byte: khoảng 518 byte trước overhead. 1.000 record/giây ≈ 0,5 MB/s.
 
 ## Đổi định dạng dữ liệu
-Kafka không kiểm nội dung: producer đổi JSON bỏ một trường thì broker vẫn nhận, consumer cũ hỏng khi đọc. Với dữ liệu dùng chung nhiều đội, đăng ký schema và đặt quy tắc tương thích để lỗi bị chặn ngay ở producer. Chi tiết ở chặng Schema Registry.
+Kafka không kiểm nội dung: producer đổi JSON bỏ một trường thì broker vẫn nhận, consumer cũ hỏng khi đọc. Với dữ liệu dùng chung nhiều đội, đăng ký schema và đặt quy tắc tương thích để lỗi bị chặn ngay ở producer. Chi tiết ở part Schema Registry.
 
 Header hợp cho thông tin **đi kèm** mà consumer hoặc công cụ cần đọc không phải giải mã value: trace id, tên nguồn, phiên bản định dạng.
 
@@ -498,7 +498,7 @@ Chỉ trong **một phiên** producer, cho retry nội bộ của client.
 | Ứng dụng gọi send() lại cùng nội dung | Không |
 | Ứng dụng restart rồi gửi lại | Không |
 
-Muốn ghi nguyên tử nhiều partition hoặc nối giữa các phiên: **transactional.id** và transaction, học ở chặng đảm bảo giao nhận.
+Muốn ghi nguyên tử nhiều partition hoặc nối giữa các phiên: **transactional.id** và transaction, học ở part đảm bảo giao nhận.
 
 ## Chi phí
 Idempotence chỉ thêm vài trường số trong batch nên gần như không tốn gì, đó là lý do nó bật mặc định. Lý do thường gặp khiến nó bị tắt là cấu hình chép lại từ hệ thống cũ còn acks=1. Khi nâng cấp client, rà lại file properties và đặt enable.idempotence=true tường minh để cấu hình sai báo lỗi ngay lúc khởi động thay vì âm thầm mất đảm bảo.

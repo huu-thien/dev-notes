@@ -5,7 +5,7 @@ status: done
 
 # SEO kỹ thuật: crawl, index, meta, structured data, sitemap
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ba giai đoạn: **crawl → render → index**. Hỏng ở bước đầu thì phần sau vô nghĩa.
 > - `robots.txt` chặn **crawl**, `noindex` chặn **index**. Chặn crawl thì bot không đọc được `noindex`.
 > - Google render được JavaScript, nhiều bot khác thì không: nội dung quan trọng nên có trong HTML từ server.

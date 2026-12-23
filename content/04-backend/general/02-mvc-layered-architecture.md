@@ -5,7 +5,7 @@ status: done
 
 # MVC và layered architecture
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **MVC** tách **Model** (dữ liệu và quy tắc), **View** (trình bày), **Controller** (nhận input, điều phối).
 > - API JSON không có template: "view" là representation trả về.
 > - **Layered architecture** thêm **Service** và **Repository** để controller mỏng và logic test được.

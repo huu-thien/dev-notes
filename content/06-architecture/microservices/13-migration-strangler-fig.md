@@ -5,7 +5,7 @@ status: done
 
 # Chuyển đổi từ monolith: strangler fig
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Đừng viết lại toàn bộ một lần. Đặt một **lớp chuyển hướng** trước monolith, tách từng phần, chuyển traffic dần.
 > - Mỗi bước phải **đảo ngược được** và đem lại giá trị ngay.
 > - Phần khó nhất là **dữ liệu**: chuyển quyền sở hữu, đồng bộ, đối soát.

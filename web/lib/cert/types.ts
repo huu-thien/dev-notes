@@ -89,3 +89,8 @@ export interface RoadmapItem {
   domains: Domain[];
   ready: boolean;
 }
+
+/** Một từ vựng. `example` đặt từ đang học trong dấu *. */
+export interface Word { en: string; pos: string; vi: string; example: string; translation: string }
+
+export interface VocabTopic { id: string; title: string; note: string; words: Word[] }

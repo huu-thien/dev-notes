@@ -5,7 +5,7 @@ status: done
 
 # DDD: anti-pattern và cách áp dụng dần
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lỗi phổ biến nhất: chép **hình thức** (folder, tên class) mà bỏ **ngôn ngữ và ranh giới**.
 > - Aggregate quá to, anemic model, repository theo bảng là ba lỗi code hay gặp.
 > - Với code cũ: không viết lại toàn bộ, tách dần một context bằng **strangler fig** và **ACL**.

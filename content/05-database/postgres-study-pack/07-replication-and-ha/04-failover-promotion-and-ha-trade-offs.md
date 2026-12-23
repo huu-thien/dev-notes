@@ -5,7 +5,7 @@ status: done
 
 # Failover, promotion và đánh đổi của HA
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Failover** = phát hiện + fencing + promote + đổi routing. Mỗi bước tốn thời gian (RTO).
 > - Async có thể mất giao dịch đã commit (RPO > 0). Sync giảm rủi ro nhưng tăng latency và có thể **chặn ghi**.
 > - PostgreSQL có `pg_promote()` nhưng **không tự failover**: cần Patroni, operator hoặc dịch vụ managed.

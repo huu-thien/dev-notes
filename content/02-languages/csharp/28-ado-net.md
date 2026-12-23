@@ -5,7 +5,7 @@ status: done
 
 # ADO.NET
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - ADO.NET là tầng truy cập dữ liệu nền; EF Core và Dapper đều xây trên nó.
 > - Bộ ba: **Connection** → **Command** → **DataReader**.
 > - **Luôn dùng tham số**, luôn `using` connection (đóng = trả về pool).

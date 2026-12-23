@@ -5,7 +5,7 @@ status: done
 
 # DDL, DML và DCL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **DDL** đổi cấu trúc, **DML** đổi dữ liệu, **DCL** đổi quyền.
 > - PostgreSQL chạy được hầu hết DDL trong transaction và `ROLLBACK` được. MySQL thì DDL tự commit.
 > - `RETURNING` trả ngay dòng vừa ghi. `ON CONFLICT` là upsert an toàn khi chạy đồng thời.

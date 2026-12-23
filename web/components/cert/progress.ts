@@ -8,10 +8,12 @@ export interface Progress {
   lessons: string[];
   quiz: Record<string, { correct: number; total: number }>;
   exams: ExamResult[];
+  /** Từ vựng đã thuộc. */
+  words: string[];
   draft?: ExamDraft;
 }
 
-const EMPTY: Progress = { lessons: [], quiz: {}, exams: [] };
+const EMPTY: Progress = { lessons: [], quiz: {}, exams: [], words: [] };
 
 const read = (key: string): Progress => {
   try {

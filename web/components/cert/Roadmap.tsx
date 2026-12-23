@@ -1,16 +1,14 @@
 'use client';
-import { ArrowRight, Check, Clock, Timer } from 'lucide-react';
+import { ArrowRight, BookA, Check, Clock, Timer } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type CSSProperties } from 'react';
-import { META } from '@/lib/cert/meta';
+import { META, partLabel, partName } from '@/lib/cert/meta';
 import type { Domain, RoadmapItem } from '@/lib/cert/types';
 import { useProgress } from './progress';
 
-// Tên chặng của ISTQB có sẵn số chương, bỏ đi để không lặp với số chặng.
-const name = (title: string) => title.replace(/^\d+\.\s*/, '');
-
-export default function Roadmap({ courseId, items, lessonCounts, examCount }: {
-  courseId: string; items: RoadmapItem[]; lessonCounts: Record<string, number>; examCount: number;
+export default function Roadmap({ courseId, items, lessonCounts, examCount, vocab }: {
+  courseId: string; items: RoadmapItem[]; lessonCounts: Record<string, number>; examCount?: number;
+  vocab?: { topics: number; words: number };
 }) {
   const meta = META[courseId];
   const base = `/certification/${courseId}`;
@@ -29,13 +27,13 @@ export default function Roadmap({ courseId, items, lessonCounts, examCount }: {
     <div className="course-grid">
       <aside className="course-side">
         <section className="resume">
-          <p>{allDone === 0 ? 'Bắt đầu từ' : next ? 'Học tiếp' : 'Đã học hết các chặng'}</p>
-          <b>{next ? `Chặng ${nextIndex + 1}: ${name(next.title)}` : `Thi thử ${meta.code}`}</b>
+          <p>{allDone === 0 ? 'Bắt đầu từ' : next ? 'Học tiếp' : 'Đã học hết các part'}</p>
+          <b>{next ? partLabel(nextIndex, next.title) : meta.examInfo ? `Thi thử ${meta.code}` : 'Từ vựng theo chủ đề'}</b>
           <span className="meter" role="progressbar" aria-label="Tiến độ khoá học" aria-valuemin={0} aria-valuemax={allTotal} aria-valuenow={allDone}>
             <i style={{ width: `${allTotal ? (allDone / allTotal) * 100 : 0}%` }} />
           </span>
           <small>{allDone}/{allTotal} bài đã học</small>
-          <Link className="btn on" href={next ? `${base}/${next.id}/` : `${base}/exam/`}>{next ? 'Vào chặng này' : 'Vào phòng thi'}</Link>
+          <Link className="btn on" href={next ? `${base}/${next.id}/` : `${base}/${meta.examInfo ? 'exam' : 'vocab'}/`}>{next ? 'Vào part này' : meta.examInfo ? 'Vào phòng thi' : 'Học từ vựng'}</Link>
         </section>
 
         <section className="weights">
@@ -54,7 +52,7 @@ export default function Roadmap({ courseId, items, lessonCounts, examCount }: {
               </li>
             ))}
           </ul>
-          <small>Bấm vào một {meta.domainLabel.toLowerCase()} để xem chặng nào dạy phần đó.</small>
+          <small>Bấm vào một {meta.domainLabel.toLowerCase()} để xem part nào dạy phần đó.</small>
         </section>
       </aside>
 
@@ -65,7 +63,7 @@ export default function Roadmap({ courseId, items, lessonCounts, examCount }: {
           const state = [complete && 'done', item === next && 'next', domain && !item.domains.includes(domain) && 'off'].filter(Boolean).join(' ');
           const body = (
             <>
-              <b>{name(item.title)}</b>
+              <b>{partName(item.title)}</b>
               <small>{item.summary}</small>
               <span className="path-meta">
                 {item.ready
@@ -83,13 +81,24 @@ export default function Roadmap({ courseId, items, lessonCounts, examCount }: {
             </li>
           );
         })}
-        <li className="path-end">
-          <span className="path-dot"><Timer size={17} /></span>
-          <Link href={`${base}/exam/`} className="path-item">
-            <b>Thi thử tính giờ <ArrowRight size={16} /></b>
-            <small>{examCount} câu trong {meta.minutes} phút, chấm theo từng {meta.domainLabel.toLowerCase()}.{best > 0 && ` Điểm cao nhất của bạn: ${best}%.`}</small>
-          </Link>
-        </li>
+        {meta.examInfo && (
+          <li className="path-end">
+            <span className="path-dot"><Timer size={17} /></span>
+            <Link href={`${base}/exam/`} className="path-item">
+              <b>Thi thử tính giờ <ArrowRight size={16} /></b>
+              <small>{examCount} câu trong {meta.examInfo.minutes} phút, chấm theo từng {meta.domainLabel.toLowerCase()}.{best > 0 && ` Điểm cao nhất của bạn: ${best}%.`}</small>
+            </Link>
+          </li>
+        )}
+        {vocab && (
+          <li className="path-end">
+            <span className="path-dot"><BookA size={17} /></span>
+            <Link href={`${base}/vocab/`} className="path-item">
+              <b>Từ vựng theo chủ đề <ArrowRight size={16} /></b>
+              <small>{vocab.words} từ trong {vocab.topics} chủ đề, có nghe phát âm, lật thẻ và kiểm tra.{progress.words.length > 0 && ` Bạn đã thuộc ${progress.words.length} từ.`}</small>
+            </Link>
+          </li>
+        )}
       </ol>
     </div>
   );

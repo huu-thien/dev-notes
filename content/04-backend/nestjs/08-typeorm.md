@@ -5,7 +5,7 @@ status: done
 
 # NestJS với TypeORM
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - TypeORM là ORM cho TypeScript/JavaScript: **entity** là class có decorator, thao tác qua **repository** hoặc **QueryBuilder**.
 > - Hỗ trợ PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, MongoDB…
 > - **TypeORM 1.0** (tháng 5/2026) là major mới: `Connection` bị bỏ (dùng `DataSource`), `where` chứa `null`/`undefined` **ném lỗi**. Bài áp dụng `typeorm` 1.1.x, `@nestjs/typeorm` 12.x.

@@ -5,7 +5,7 @@ status: done
 
 # Server rendering và Server Components
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **SSR** tạo HTML trên server; **hydration** gắn event và state vào HTML đó ở client.
 > - **Server Component** chạy chỉ trên server (hoặc lúc build), code của nó **không vào bundle** client. Đây là chuyện khác với SSR.
 > - `'use client'` đánh dấu **ranh giới** client; `'use server'` đánh dấu **Server Function** gọi được từ client.

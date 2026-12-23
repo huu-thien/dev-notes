@@ -5,7 +5,7 @@ status: done
 
 # Deadlock và lock wait
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Lock wait**: xếp hàng, sẽ xong khi người giữ kết thúc. **Deadlock**: chờ vòng tròn, không bao giờ tự xong.
 > - Sau `deadlock_timeout` (1s), PostgreSQL phát hiện vòng và huỷ **một** transaction (`40P01`).
 > - Chữa gốc: **khoá theo một thứ tự cố định**.

@@ -5,7 +5,7 @@ status: done
 
 # Khi nào PostgreSQL là đủ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi hệ thống thêm vào là thêm một điểm lỗi, một bản sao dữ liệu phải đồng bộ và một thứ phải vận hành.
 > - PostgreSQL đơn lẻ gánh được OLTP, báo cáo vừa phải, JSONB, search cơ bản, queue nhỏ.
 > - Chỉ thêm công cụ khi **đo được** PostgreSQL không đáp ứng.

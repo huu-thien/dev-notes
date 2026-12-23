@@ -5,7 +5,7 @@ status: done
 
 # Auth và security
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Authentication** (bạn là ai) và **authorization** (được làm gì) đều cài bằng **guard**.
 > - Ba cách: package chính thức mới `@nestjs/authentication` + `@nestjs/authorization` (1.0, từ 9/2026), guard tự viết với `@nestjs/jwt`, hoặc Passport.
 > - Nguyên tắc chung: guard global đóng mặc định, route mở đánh dấu `@Public()`.

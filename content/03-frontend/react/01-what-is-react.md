@@ -5,7 +5,7 @@ status: done
 
 # React là gì và khởi tạo dự án
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - React là **thư viện** dựng UI từ các **component**. Bạn mô tả UI ứng với dữ liệu, React lo cập nhật DOM.
 > - Phiên bản áp dụng cho cả thư mục này: **React 19.3** (12/2026).
 > - Dự án mới: dùng **framework** (Next.js, React Router framework mode) hoặc **Vite**. **Create React App đã bị khai tử** (02/2025).

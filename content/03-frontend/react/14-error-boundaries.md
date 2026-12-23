@@ -5,7 +5,7 @@ status: done
 
 # Error Boundary và xử lý lỗi
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lỗi ném ra khi render mà không ai bắt sẽ làm React **gỡ toàn bộ cây**: trắng trang.
 > - **Error Boundary** bắt lỗi của cây con và hiện UI dự phòng. Hiện vẫn **chỉ viết được bằng class** (hoặc dùng `react-error-boundary`).
 > - Không bắt lỗi trong event handler, callback bất đồng bộ, SSR, hay của chính nó.

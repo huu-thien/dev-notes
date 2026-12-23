@@ -5,7 +5,7 @@ status: done
 
 # Kubernetes: probe, tài nguyên và autoscaling
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **startupProbe** cho app khởi động chậm, **readinessProbe** quyết định nhận traffic, **livenessProbe** quyết định restart.
 > - **requests** dùng để xếp lịch, **limits** là trần: vượt CPU bị throttle, vượt memory bị OOM kill.
 > - **HPA** tăng số Pod, **VPA** chỉnh request của Pod, **Cluster Autoscaler/Karpenter** thêm node.

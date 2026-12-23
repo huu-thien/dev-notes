@@ -5,7 +5,7 @@ status: done
 
 # Page, tuple, heap: row nằm ở đâu trên đĩa
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bảng là **heap**: file chia thành page **8 KB**.
 > - Mỗi page có header, mảng **line pointer** (mọc từ đầu) và tuple (mọc từ cuối).
 > - `ctid = (page, line pointer)` là địa chỉ vật lý, **không ổn định**.

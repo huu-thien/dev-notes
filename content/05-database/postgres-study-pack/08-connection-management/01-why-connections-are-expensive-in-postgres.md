@@ -5,7 +5,7 @@ status: done
 
 # Vì sao connection trong PostgreSQL đắt
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi connection là một **backend process riêng** (process-per-connection), không phải một thread hay một object nhẹ.
 > - Mở connection mới tốn vài mili giây (tạo process, TLS, xác thực, nạp catalog cache). Mở mới cho mỗi request có thể làm throughput giảm hàng chục lần.
 > - Connection idle vẫn chiếm một slot trong `max_connections` (mặc định 100) và giữ bộ nhớ riêng.

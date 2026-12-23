@@ -5,7 +5,7 @@ status: done
 
 # Go: goroutine, channel và select
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `go f()` chạy `f` trên một **goroutine**: luồng nhẹ do runtime Go lập lịch, stack khởi đầu vài KB.
 > - `main` kết thúc là cả chương trình kết thúc, không chờ goroutine khác.
 > - **Channel** truyền dữ liệu và đồng bộ. Unbuffered: gửi và nhận gặp nhau. Buffered: gửi chỉ block khi đầy.

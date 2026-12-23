@@ -5,7 +5,7 @@ status: done
 
 # Đơn vị CSS và responsive design
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `rem` theo font-size của root, `em` theo font-size của **chính phần tử** (với `font-size` thì theo cha).
 > - Mobile full-height: `dvh`/`svh`, không phải `vh`.
 > - **Media query** hỏi về viewport/thiết bị, **container query** hỏi về kích thước vùng chứa component.

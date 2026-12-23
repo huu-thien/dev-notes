@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: module và declaration file
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - File có `import`/`export` là **module**; không có thì là **script**, khai báo trong đó là global.
 > - `module` chọn định dạng output, `moduleResolution` chọn cách tìm file.
 > - `import type` bị xoá hoàn toàn khi emit.

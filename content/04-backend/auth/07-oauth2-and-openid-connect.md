@@ -5,7 +5,7 @@ status: done
 
 # OAuth 2.x và OpenID Connect
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **OAuth 2.0** = **uỷ quyền**: cho app A truy cập tài nguyên của bạn ở B mà không đưa mật khẩu.
 > - **OpenID Connect (OIDC)** = lớp **đăng nhập** trên OAuth, thêm **ID token**.
 > - Flow mặc định cho mọi app có người dùng: **authorization code + PKCE**.

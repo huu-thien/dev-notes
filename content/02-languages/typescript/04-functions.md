@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: hàm, this và overload
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ghi kiểu cho tham số; kiểu trả về thường suy ra được, nhưng nên ghi ở API công khai.
 > - `x?: T` là tham số tuỳ chọn; `x = v` là giá trị mặc định.
 > - Hàm **ít tham số hơn** gán được vào chỗ cần nhiều tham số hơn.

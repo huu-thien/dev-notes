@@ -5,7 +5,7 @@ status: done
 
 # Event Storming: khám phá nghiệp vụ cùng nhau
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Workshop do **Alberto Brandolini** đưa ra: cả dev và business dán giấy note lên một bức tường dài.
 > - Bắt đầu từ **domain event** (việc đã xảy ra, thì quá khứ), xếp theo thời gian.
 > - Ba mức: **Big Picture** (toàn cảnh), **Process Modelling** (một quy trình), **Software Design** (tới aggregate).

@@ -5,7 +5,7 @@ status: done
 
 # Zustand: store gọn với hook
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `create()` trả về một hook; state và hàm sửa state nằm chung, không cần Provider.
 > - Component chọn phần cần dùng bằng **selector**; chỉ render lại khi kết quả đổi (`Object.is`).
 > - `set` gộp **nông** ở tầng đầu; object lồng phải tự copy hoặc dùng middleware `immer`.

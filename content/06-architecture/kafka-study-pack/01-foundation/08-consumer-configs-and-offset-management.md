@@ -5,7 +5,7 @@ status: done
 
 # Cấu hình consumer và quản lý offset
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ba quyết định lớn: `group.id`, cách **commit**, và `auto.offset.reset`.
 > - `auto.offset.reset` chỉ có tác dụng khi group **không có** committed offset hợp lệ. Mặc định `latest`.
 > - `max.poll.interval.ms` bắt ứng dụng kẹt, `session.timeout.ms` bắt tiến trình chết.

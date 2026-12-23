@@ -5,7 +5,7 @@ status: done
 
 # Go: generics và iterator (range-over-func)
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Generics** (1.18+): tham số kiểu trong `[]`, ràng buộc bằng **constraint** (là interface).
 > - `comparable` cho phép `==`; `cmp.Ordered` cho phép `<`. `~int` nghĩa là mọi kiểu có underlying type `int`.
 > - **Iterator** (1.23+): `for range` chạy được trên hàm `func(yield func(V) bool)`; kiểu chuẩn là `iter.Seq`, `iter.Seq2`.

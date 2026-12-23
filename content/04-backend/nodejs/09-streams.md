@@ -5,7 +5,7 @@ status: done
 
 # Streams và backpressure
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Stream xử lý dữ liệu **từng chunk**, bộ nhớ gần như không đổi dù file 10 MB hay 10 GB.
 > - Bốn loại: **Readable, Writable, Duplex, Transform**.
 > - **Backpressure**: nơi nhận chậm thì nơi gửi phải dừng. `write()` trả `false` nghĩa là đợi `'drain'`.

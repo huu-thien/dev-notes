@@ -5,7 +5,7 @@ status: done
 
 # Node.js: tổng quan và kiến trúc runtime
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Node.js là **runtime** chạy JavaScript ngoài trình duyệt, gồm **V8** (engine), **libuv** (event loop, I/O, thread pool) và **thư viện chuẩn** (`node:fs`, `node:http`…).
 > - Code JavaScript của bạn chạy trên **một thread**. Việc chờ (network, file, timer) không chiếm thread đó.
 > - Mạnh ở tải **I/O-bound**. Việc **CPU-bound** phải đưa sang `worker_threads`, process khác hoặc job queue.

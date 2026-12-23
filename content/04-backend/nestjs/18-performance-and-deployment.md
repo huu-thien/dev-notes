@@ -5,7 +5,7 @@ status: done
 
 # Hiệu năng và deploy
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Nút cổ chai thường là **database và gọi mạng**, không phải framework. Đo trước khi tối ưu.
 > - Giữ singleton, không chặn event loop, cân nhắc Fastify.
 > - Production: build ra `dist`, image nhiều stage, `node dist/main.js`, health check, graceful shutdown.

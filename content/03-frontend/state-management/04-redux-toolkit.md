@@ -5,7 +5,7 @@ status: done
 
 # Redux Toolkit: configureStore, createSlice, Immer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Redux Toolkit (RTK)** là cách viết Redux được khuyến nghị chính thức.
 > - `configureStore` bật sẵn thunk, DevTools và các kiểm tra lỗi khi development.
 > - `createSlice` sinh action creator và action type từ reducer; **Immer** cho phép viết kiểu "sửa trực tiếp".

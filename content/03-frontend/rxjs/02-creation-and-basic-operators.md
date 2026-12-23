@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Creation và các operator biến đổi, lọc
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Creation function** (`of`, `from`, `interval`, `timer`, `fromEvent`, `defer`) tạo Observable mới.
 > - **Pipeable operator** (`map`, `filter`, `scan`, `take`, `debounceTime`) biến đổi luồng có sẵn.
 > - `of([1,2])` phát **một mảng**, `from([1,2])` phát **hai số**.

@@ -5,7 +5,7 @@ status: done
 
 # Kubernetes: bảo mật và RBAC
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi request tới API đi qua **authentication → authorization (RBAC) → admission**.
 > - RBAC: **Role/ClusterRole** liệt kê quyền, **RoleBinding/ClusterRoleBinding** gán cho user, group, ServiceAccount. Chỉ có cho phép, không có deny.
 > - **PodSecurityPolicy đã bị gỡ (1.25)**; thay bằng **Pod Security Admission** với ba mức privileged, baseline, restricted.

@@ -5,7 +5,7 @@ status: done
 
 # Angular: Migration từ lối viết cũ và nâng cấp phiên bản
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Nâng từng major một bằng `ng update`, chạy test giữa các bước.
 > - NgModule, `*ngIf`, constructor DI, `@Input` vẫn gặp ở dự án thật: biết đọc và biết chuyển.
 > - Schematic `ng generate @angular/core:<tên>` làm phần lớn việc cơ học.

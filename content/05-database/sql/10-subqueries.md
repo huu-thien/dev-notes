@@ -5,7 +5,7 @@ status: done
 
 # Subquery
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Subquery là query lồng trong query khác, đặt trong ngoặc.
 > - Phân loại theo kết quả: **scalar** (một giá trị), một cột nhiều dòng, một dòng, cả bảng.
 > - **Correlated** subquery dùng cột của query ngoài.

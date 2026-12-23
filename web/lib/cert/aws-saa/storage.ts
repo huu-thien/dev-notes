@@ -1,4 +1,4 @@
-// Chặng block, file, hybrid storage và backup của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
+// Part block, file, hybrid storage và backup của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
 // Giá là ví dụ công bố trên trang giá EBS, thay đổi theo Region và thời gian.
 import type { Stage } from '../types';
 

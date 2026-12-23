@@ -5,7 +5,7 @@ status: done
 
 # process, biến môi trường và cấu hình
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `process` cho biết tham số, biến môi trường, thư mục làm việc, bộ nhớ, signal, và đặt exit code.
 > - Biến môi trường **luôn là string**: parse và **validate một lần lúc khởi động**, sai thì dừng ngay.
 > - Nạp `.env` không cần thư viện: `--env-file` hoặc `process.loadEnvFile()`.

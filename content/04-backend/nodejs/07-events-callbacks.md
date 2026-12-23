@@ -5,7 +5,7 @@ status: done
 
 # Callback error-first và EventEmitter
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Quy ước callback của Node: `(err, result) => {}`, lỗi là tham số **đầu tiên**.
 > - `EventEmitter` là nền tảng của stream, server, process. `emit` gọi listener **đồng bộ**, theo thứ tự đăng ký.
 > - Sự kiện `'error'` không có listener sẽ **ném lỗi** và làm sập process.

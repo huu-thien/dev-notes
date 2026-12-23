@@ -5,7 +5,7 @@ status: done
 
 # Prototype và class
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi object có một liên kết `[[Prototype]]`. Đọc thuộc tính không thấy thì dò tiếp theo **prototype chain**.
 > - `F.prototype` là object sẽ làm prototype cho instance tạo bởi `new F()`. Nó **khác** prototype của chính `F`.
 > - `class` là cú pháp trên nền prototype, thêm luật riêng: luôn strict, phải gọi bằng `new`, có TDZ, private `#`.

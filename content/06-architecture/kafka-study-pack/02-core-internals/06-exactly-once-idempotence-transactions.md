@@ -5,7 +5,7 @@ status: done
 
 # Idempotence, transaction và exactly-once
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Idempotent producer**: client retry không tạo bản trùng trong **một partition**, trong một phiên producer. Mặc định bật.
 > - **Transaction**: ghi nhiều partition và commit offset **cùng thành công hoặc cùng bị huỷ**.
 > - **Exactly-once (EOS)** = transaction + consumer `read_committed`, chỉ đúng cho luồng **Kafka sang Kafka**.

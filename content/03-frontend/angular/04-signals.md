@@ -5,7 +5,7 @@ status: done
 
 # Angular Signals: signal, computed, linkedSignal, effect
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Signal** là giá trị biết ai đang đọc nó, đổi thì báo đúng những nơi đó.
 > - `signal` (ghi được), `computed` (suy ra, chỉ đọc), `linkedSignal` (suy ra **nhưng** ghi đè được), `effect` (side effect ra ngoài thế giới signal).
 > - `signal`, `computed`, `linkedSignal`, `effect` stable từ v20. `debounced` experimental.

@@ -5,7 +5,7 @@ status: done
 
 # SQL JOIN: các loại, bẫy thường gặp và thuật toán
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - JOIN ghép **từng cặp dòng** thỏa điều kiện `ON`.
 > - `INNER` chỉ giữ cặp khớp. `LEFT` / `RIGHT` / `FULL` giữ thêm dòng **không khớp**, điền `NULL`.
 > - Một dòng khớp N dòng thì xuất hiện **N lần**.

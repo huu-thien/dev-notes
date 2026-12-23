@@ -5,7 +5,7 @@ status: done
 
 # Khi nào PostgreSQL cần trợ giúp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thêm công cụ cho **đúng điểm yếu**, PostgreSQL vẫn là nguồn sự thật.
 > - Dấu hiệu phải đo được: latency, throughput, tốc độ vacuum, số connection.
 > - Khó nhất không phải cài công cụ mới mà là **giữ hai nơi khớp nhau**.

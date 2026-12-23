@@ -5,7 +5,7 @@ status: done
 
 # Go: câu hỏi phỏng vấn và bài đoán output
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trọng tâm phỏng vấn Go: **slice, map, interface, error, goroutine/channel, context, GC/scheduler**.
 > - Trả lời tốt = nêu cơ chế, chỉ ra bẫy, đưa cách sửa.
 > - Tự đoán output trước khi mở đáp án.

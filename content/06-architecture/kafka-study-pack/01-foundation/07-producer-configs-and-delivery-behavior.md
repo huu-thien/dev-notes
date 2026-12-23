@@ -5,7 +5,7 @@ status: done
 
 # Cấu hình producer và hành vi gửi
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bộ ba độ bền: `acks=all` + `enable.idempotence=true` (đều là mặc định Java) + topic có `min.insync.replicas=2`.
 > - Giới hạn thời gian gửi bằng **`delivery.timeout.ms`** (2 phút), không phải bằng `retries`.
 > - Throughput: `linger.ms`, `batch.size`, `compression.type`.

@@ -5,7 +5,7 @@ status: done
 
 # Delegate, lambda và event
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Delegate** là kiểu tham chiếu đến method, cho phép truyền hành vi như dữ liệu.
 > - Có sẵn `Func<>` (có trả về), `Action<>` (không trả về), `Predicate<T>`.
 > - Delegate **multicast**: một biến giữ nhiều method, gọi theo thứ tự đăng ký.

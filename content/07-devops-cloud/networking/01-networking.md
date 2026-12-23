@@ -5,7 +5,7 @@ status: done
 
 # Mạng cho DevOps: TCP/IP, port và subnet
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mạng chia tầng: **link → IP → TCP/UDP → ứng dụng**. Debug thì đi từng tầng.
 > - IP lo đưa gói tới đúng máy, port đưa tới đúng process.
 > - TCP: tin cậy, có thứ tự, cần bắt tay. UDP: gửi là xong, ứng dụng tự lo. QUIC (nền của HTTP/3) chạy trên UDP.

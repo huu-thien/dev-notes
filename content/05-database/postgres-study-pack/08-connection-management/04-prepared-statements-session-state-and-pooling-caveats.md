@@ -5,7 +5,7 @@ status: done
 
 # Prepared statement, session state và pooling
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Quy tắc: state nào **sống lâu hơn một transaction** và gắn với server connection thì không an toàn dưới transaction pooling.
 > - Rủi ro gồm cả hai chiều: state **biến mất** với bạn, và state **rò sang** client khác.
 > - Protocol-level prepared statement **dùng được** từ PgBouncer 1.21 khi `max_prepared_statements > 0` (mặc định 200 từ 1.24). `PREPARE` viết bằng SQL thì không.

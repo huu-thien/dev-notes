@@ -5,7 +5,7 @@ status: done
 
 # Stateless và scaling
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Scale up**: máy to hơn. **Scale out**: thêm máy, cần app **stateless**.
 > - Stateless: instance nào xử lý request cũng được vì state nằm ở database, Redis, object storage.
 > - **Load balancer** chia tải và loại instance lỗi qua **health check**.

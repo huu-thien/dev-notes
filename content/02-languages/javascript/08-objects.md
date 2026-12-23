@@ -5,7 +5,7 @@ status: done
 
 # Object: thuộc tính, bất biến và sao chép
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Object là tập **thuộc tính**: key là `string` hoặc `symbol`, kèm **descriptor** (`writable`, `enumerable`, `configurable`, hoặc `get`/`set`).
 > - `Object.keys/values/entries` chỉ lấy thuộc tính **own, enumerable, key chuỗi**.
 > - `{...obj}` và `Object.assign` là **shallow copy**. Deep copy dùng `structuredClone`.

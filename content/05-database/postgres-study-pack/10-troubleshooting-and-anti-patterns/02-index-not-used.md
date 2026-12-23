@@ -5,7 +5,7 @@ status: done
 
 # Vì sao index không được dùng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Hai nhóm: index **không dùng được** (điều kiện không khớp) và **không đáng dùng** (planner thấy Seq Scan rẻ hơn).
 > - Phân biệt bằng `SET LOCAL enable_seqscan = off` trong một transaction thử.
 > - Hay gặp: bọc hàm quanh cột, lệch kiểu, `LIKE` với collation, thiếu cột dẫn đầu, statistics cũ.

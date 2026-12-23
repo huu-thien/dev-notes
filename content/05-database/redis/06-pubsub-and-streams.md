@@ -5,7 +5,7 @@ status: done
 
 # Pub/Sub và Streams
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Pub/Sub**: phát tin tức thời, **không lưu**. Không ai nghe thì tin mất (at-most-once).
 > - **Stream**: log append-only có lưu, có **consumer group**, ack và nhận lại tin chưa xử lý (at-least-once).
 > - Consumer của Stream phải **idempotent**.

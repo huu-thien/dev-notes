@@ -5,7 +5,7 @@ status: done
 
 # Node.js driver và Mongoose
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Driver chính thức `mongodb` (dòng **7.x**, 12/2026 là 7.10) và ODM **Mongoose** (dòng **9.x**). Cả hai cần **Node ≥ 20.19**.
 > - Tạo **một** `MongoClient` cho cả ứng dụng, nó tự quản connection pool.
 > - Mongoose thêm schema, validation, middleware, populate. Dùng `lean()` cho đường đọc.

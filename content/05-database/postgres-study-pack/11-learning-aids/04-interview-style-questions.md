@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn PostgreSQL theo cơ chế
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Trả lời tốt gồm: **cơ chế**, **đánh đổi**, **cách kiểm chứng**. Tự trả lời trước khi mở đáp án. Phần SQL tổng quát: [câu hỏi phỏng vấn SQL](../../sql/24-interview-questions.md).
 
 ## Mục lục

@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn HTML và CSS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trả lời theo khung: **định nghĩa một câu → cơ chế → ví dụ → đánh đổi**.
 > - Mỗi câu có link tới bài giải thích đầy đủ.
 

@@ -5,7 +5,7 @@ status: done
 
 # Buffer và dữ liệu nhị phân
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `Buffer` là dãy byte kích thước cố định, lớp con của **`Uint8Array`**.
 > - Tạo bằng `Buffer.from`, `Buffer.alloc`. Cẩn thận `allocUnsafe`: chứa dữ liệu cũ.
 > - `subarray` **không copy**, sửa lát cắt là sửa bản gốc.

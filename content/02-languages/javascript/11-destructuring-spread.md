@@ -5,7 +5,7 @@ status: done
 
 # Destructuring, spread và rest
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Destructuring** lấy phần tử từ object (theo **key**) hoặc từ iterable (theo **thứ tự**).
 > - `...` bên **nhận** là **rest** (gom lại); bên **cho** là **spread** (trải ra).
 > - Default chỉ áp dụng khi giá trị là `undefined`.

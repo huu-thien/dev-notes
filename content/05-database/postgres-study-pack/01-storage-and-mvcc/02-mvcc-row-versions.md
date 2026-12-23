@@ -5,7 +5,7 @@ status: done
 
 # MVCC: mỗi lần ghi tạo ra một phiên bản
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `INSERT` tạo tuple có `xmin`. `DELETE` đặt `xmax`. `UPDATE` làm cả hai.
 > - `ROLLBACK` không xoá gì: tuple của transaction abort đơn giản là vô hình.
 > - **HOT update**: không đổi cột có index và page còn chỗ thì không phải thêm index entry.

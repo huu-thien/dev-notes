@@ -5,7 +5,7 @@ status: done
 
 # Service discovery và service mesh
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Instance đến rồi đi, nên phải **tìm địa chỉ lúc chạy**. Trên Kubernetes, `Service` + DNS đã làm sẵn.
 > - **Service mesh** đưa mTLS, retry, timeout, metric xuống tầng hạ tầng, không cần sửa code.
 > - Hai kiểu data plane: **sidecar** (proxy cạnh mỗi pod) và **sidecarless/ambient** (proxy theo node).

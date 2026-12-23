@@ -5,7 +5,7 @@ status: done
 
 # 03. Design and Architecture
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Biến kiến thức cơ chế (chương 01, 02) thành **quyết định thiết kế**: topic nào, bao nhiêu partition, key gì, schema nào, xử lý lỗi ra sao, và khi nào Kafka là lựa chọn sai.
 
 ## Thứ tự đọc

@@ -5,7 +5,7 @@ status: done
 
 # CORS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Same-origin policy** của browser chặn JavaScript đọc response từ origin khác. **CORS** là cách server **nới** hạn chế đó.
 > - Origin = scheme + host + port.
 > - Request "không đơn giản" bị hỏi trước bằng **preflight** `OPTIONS`.

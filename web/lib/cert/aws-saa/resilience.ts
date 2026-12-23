@@ -1,4 +1,4 @@
-// Chặng high availability, disaster recovery và giám sát của SAA-C03. Tra từ docs.aws.amazon.com ngày 2026-12-23.
+// Part high availability, disaster recovery và giám sát của SAA-C03. Tra từ docs.aws.amazon.com ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

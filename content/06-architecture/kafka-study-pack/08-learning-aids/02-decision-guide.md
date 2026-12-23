@@ -5,7 +5,7 @@ status: done
 
 # Decision guide: ra quyết định nhanh
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Mỗi mục là một câu hỏi thiết kế hay gặp, kèm bảng điều kiện và khuyến nghị. Lý do chi tiết nằm ở bài được link.
 
 ## Mục lục

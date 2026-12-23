@@ -5,7 +5,7 @@ status: done
 
 # Chọn loại sơ đồ nào, khi nào
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bắt đầu từ **câu hỏi** người đọc cần trả lời, rồi mới chọn loại sơ đồ.
 > - Một sơ đồ trả lời một câu hỏi ở một mức chi tiết.
 > - Công cụ chọn theo nơi sơ đồ được đọc: Markdown thì Mermaid, UML sâu thì PlantUML, kiến trúc nhiều view thì Structurizr.

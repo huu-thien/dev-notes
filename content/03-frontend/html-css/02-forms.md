@@ -5,7 +5,7 @@ status: done
 
 # Forms: input, label, validation và gửi dữ liệu
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `<form>` hoạt động **không cần JavaScript**: browser gom các control có `name` rồi gửi theo `action` + `method`.
 > - Mỗi control cần một `<label>`. Placeholder không phải label.
 > - Constraint Validation (`required`, `type`, `pattern`…) miễn phí ở client, nhưng **server vẫn phải validate**.

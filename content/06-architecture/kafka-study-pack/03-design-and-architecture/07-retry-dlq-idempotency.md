@@ -5,7 +5,7 @@ status: done
 
 # Retry, DLQ và idempotency
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Retry** cho lỗi tạm thời, **DLQ** cho message không xử lý được, **idempotency** để xử lý lại không gây hiệu ứng trùng. Cần cả ba.
 > - **Consumer group không có retry hay DLQ sẵn**: bạn tự viết. **Share group** có đếm số lần giao (mặc định 5) và, từ 4.4, có DLQ.
 > - Retry tại chỗ giữ thứ tự nhưng chặn partition. Retry topic không chặn nhưng mất thứ tự.

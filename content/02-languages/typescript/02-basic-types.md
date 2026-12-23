@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: kiểu cơ bản và type inference
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ghi kiểu bằng `: Type` sau tên. Không ghi thì TypeScript **suy ra** (inference).
 > - Kiểu của biến được cố định lúc khai báo; gán giá trị khác kiểu là lỗi.
 > - `any` tắt kiểm tra, `unknown` bắt kiểm tra trước khi dùng, `never` là kiểu không có giá trị nào.

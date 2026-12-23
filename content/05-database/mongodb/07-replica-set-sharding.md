@@ -5,7 +5,7 @@ status: done
 
 # Replica set và sharding
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Replica set**: một primary nhận ghi, secondary sao chép qua **oplog**, tự bầu primary mới. Cho HA.
 > - **Sharding**: chia collection theo **shard key** ra nhiều replica set, qua `mongos`. Cho scale ngang.
 > - Shard key quyết định tất cả: cardinality cao, phân bố đều, xuất hiện trong query, không tăng đơn điệu.

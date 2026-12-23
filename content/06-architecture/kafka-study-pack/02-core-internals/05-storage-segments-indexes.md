@@ -5,7 +5,7 @@ status: done
 
 # Storage: segment, index, retention, compaction và tiered storage
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi partition là một **thư mục** gồm nhiều **segment**. Chỉ segment **active** nhận ghi.
 > - **Offset index** và **time index** là index **thưa**: binary search rồi quét một đoạn ngắn.
 > - Nhanh nhờ **append tuần tự**, **page cache** và **zero-copy**.

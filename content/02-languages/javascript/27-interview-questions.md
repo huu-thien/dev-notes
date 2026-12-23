@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn JavaScript
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trả lời theo khung: **định nghĩa một câu → cơ chế → ví dụ → cạm bẫy**.
 > - Bài này gom câu hỏi trọng tâm, bài tập đoán output và bài viết code. Mỗi chủ đề có câu hỏi riêng ở cuối từng bài.
 > - Câu hỏi React, Redux, HTTP client: [bài phỏng vấn React](28-interview-react.md).

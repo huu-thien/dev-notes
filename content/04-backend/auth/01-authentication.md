@@ -5,7 +5,7 @@ status: done
 
 # Authentication: tổng quan xác thực và phân quyền
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Authentication** (AuthN) trả lời "bạn là ai". **Authorization** (AuthZ) trả lời "bạn được làm gì". AuthN chạy trước.
 > - Sau khi đăng nhập, mỗi request phải mang theo **bằng chứng**: session cookie, access token, API key hoặc chứng chỉ (mTLS).
 > - `401 Unauthorized` nghĩa là chưa xác thực được. `403 Forbidden` nghĩa là biết bạn là ai nhưng không cho làm.

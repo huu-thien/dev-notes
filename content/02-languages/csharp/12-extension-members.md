@@ -5,7 +5,7 @@ status: done
 
 # Extension method và extension member
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Extension** thêm thành viên "trông như của type" mà không sửa type, không kế thừa.
 > - Cú pháp cổ điển: method `static` trong class `static`, tham số đầu có `this`.
 > - C# 14: khối `extension(...)` cho cả **property**, **static member** và **operator**; C# 15 thêm **indexer**.

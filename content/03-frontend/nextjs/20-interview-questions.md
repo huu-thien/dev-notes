@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn Next.js
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trả lời theo mẫu: **khái niệm, cơ chế, đánh đổi, khi nào dùng**.
 > - Phải nắm: render (SSG/SSR/ISR/PPR), Server/Client Components, caching, Server Actions, bảo mật.
 > - Câu về `getStaticProps` vẫn được hỏi ở dự án cũ: trả lời rồi nói tương đương trong App Router.

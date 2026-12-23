@@ -5,7 +5,7 @@ status: done
 
 # WAL, checkpoint và crash recovery
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `COMMIT` đảm bảo **WAL** đã xuống đĩa, không đảm bảo data file đã cập nhật.
 > - **Checkpoint** ghi dirty page xuống data file, giới hạn lượng WAL phải replay.
 > - Lần sửa đầu tiên của mỗi page sau checkpoint ghi **cả page** vào WAL (full-page image).

@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn C\# và .NET
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bài tổng hợp câu hỏi **xuyên chủ đề** và câu "đoán output"; mỗi bài trước còn có câu hỏi riêng.
 > - Trả lời tốt: nói **định nghĩa**, **cơ chế**, rồi **đánh đổi** hoặc ví dụ thực tế.
 

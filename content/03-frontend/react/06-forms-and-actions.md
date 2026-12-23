@@ -5,7 +5,7 @@ status: done
 
 # Form và Actions
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Controlled**: React giữ giá trị (`value` + `onChange`). **Uncontrolled**: DOM giữ, đọc qua `FormData` hoặc ref.
 > - React 19: `<form action={fn}>` nhận `FormData`, chạy trong transition, tự reset field uncontrolled khi xong.
 > - **Action** là hàm async chạy trong transition; React lo trạng thái pending, lỗi, optimistic.

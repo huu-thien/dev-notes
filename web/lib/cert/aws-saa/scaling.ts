@@ -1,4 +1,4 @@
-// Chặng load balancing và Auto Scaling của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
+// Part load balancing và Auto Scaling của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
 // Giá Elastic Load Balancing là ví dụ công bố cho US East.
 import type { Stage } from '../types';
 

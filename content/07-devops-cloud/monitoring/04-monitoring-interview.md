@@ -5,7 +5,7 @@ status: done
 
 # Phỏng vấn monitoring và SRE: câu hỏi và tình huống
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trọng tâm: ba tín hiệu, golden signals, cardinality, percentile, SLO, alert tốt, xử lý sự cố.
 > - Trả lời sự cố theo thứ tự: **ảnh hưởng → giảm thiểu → nguyên nhân → phòng ngừa**.
 

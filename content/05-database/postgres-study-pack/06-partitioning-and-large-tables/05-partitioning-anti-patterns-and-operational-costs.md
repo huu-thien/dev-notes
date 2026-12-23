@@ -5,7 +5,7 @@ status: done
 
 # Anti-pattern partitioning và chi phí vận hành
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Sai lầm gốc: chọn giải pháp trước khi xác nhận nguyên nhân.
 > - Quá nhiều partition làm tăng thời gian lập plan, bộ nhớ mỗi session và số lock.
 > - Autovacuum **không** `ANALYZE` bảng cha. Phải tự chạy.

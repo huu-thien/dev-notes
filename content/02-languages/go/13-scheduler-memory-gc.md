@@ -5,7 +5,7 @@ status: done
 
 # Go: scheduler GMP, bộ nhớ, escape analysis và GC
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Scheduler ghép nhiều goroutine (**G**) lên ít OS thread (**M**) thông qua **P**; số P = `GOMAXPROCS`.
 > - Compiler quyết định biến nằm trên **stack** hay **heap** bằng **escape analysis**, không phải bạn.
 > - GC là **concurrent mark-sweep**, không theo thế hệ, không dời object; dừng toàn bộ chỉ rất ngắn.

@@ -5,7 +5,7 @@ status: done
 
 # Statistics freshness và sức khoẻ của planner
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Planner không nhìn dữ liệu thật, nó nhìn **bản chụp thống kê** do `ANALYZE` ghi.
 > - Phân bố đổi mà thống kê cũ thì ước lượng sai, chọn sai scan và join.
 > - Dấu hiệu: `rows=` ước lượng lệch xa `actual rows` trong `EXPLAIN ANALYZE`.

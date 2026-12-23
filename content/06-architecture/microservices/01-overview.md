@@ -5,7 +5,7 @@ status: done
 
 # Microservices: khi nào nên, khi nào không
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Microservices là các service **deploy độc lập**, mỗi service sở hữu dữ liệu của nó, chia theo **năng lực nghiệp vụ**.
 > - Thứ mua được: đội nhóm làm việc độc lập, scale và cô lập lỗi theo phần. Thứ phải trả: mạng, nhất quán dữ liệu, vận hành.
 > - Mặc định hợp lý: bắt đầu bằng **modular monolith**, tách khi có lý do đo được.

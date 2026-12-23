@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Kết hợp nhiều luồng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `forkJoin`: chờ **tất cả complete**, lấy giá trị cuối (giống `Promise.all`).
 > - `combineLatest`: mỗi khi **bất kỳ** nguồn phát, ghép giá trị mới nhất (sau khi nguồn nào cũng đã phát).
 > - `withLatestFrom`: nguồn chính kích hoạt, nguồn phụ chỉ cung cấp giá trị.

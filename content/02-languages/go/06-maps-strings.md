@@ -5,7 +5,7 @@ status: done
 
 # Go: map, string, rune và byte
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `map` là hash table: key phải **comparable**, thứ tự duyệt **ngẫu nhiên**, **không an toàn** cho ghi đồng thời.
 > - Đọc key không tồn tại trả zero value; dùng `v, ok := m[k]` để phân biệt. Ghi vào nil map thì panic.
 > - `string` là **chuỗi byte bất biến**. `len` và `s[i]` tính theo **byte**.

@@ -5,7 +5,7 @@ status: done
 
 # Consumer: đọc, xử lý, commit
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Consumer **kéo** (pull) dữ liệu. Đọc không làm mất record.
 > - **Fetch**, **process**, **commit** là 3 việc độc lập. Kafka không biết bạn xử lý thành công hay chưa.
 > - Committed offset là offset của record **kế tiếp** cần đọc.

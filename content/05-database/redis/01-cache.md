@@ -5,7 +5,7 @@ status: done
 
 # Caching với Redis: chiến lược, invalidation và các sự cố
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Cache** là bản sao tạm của dữ liệu, đặt gần nơi dùng hơn để giảm latency và giảm tải cho nguồn gốc (DB, API).
 > - Mặc định nên dùng **cache-aside**: đọc cache, miss thì đọc DB rồi ghi cache kèm TTL. Khi ghi: **cập nhật DB trước, rồi xoá key**.
 > - Cache không bao giờ tự nhất quán tuyệt đối với DB. TTL là lưới an toàn bắt buộc.

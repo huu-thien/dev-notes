@@ -5,7 +5,7 @@ status: done
 
 # CSS, UI library và dark mode
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lựa chọn mặc định: **Tailwind CSS v4** cho phần lớn style, **CSS Modules** cho style riêng phức tạp, file global cho reset và biến.
 > - CSS-in-JS runtime cần cấu hình registry và chỉ dùng trong Client Component.
 > - UI library: loại **styled sẵn** (MUI, Ant Design), loại **headless** (Base UI, Radix), và **shadcn/ui** (copy code vào dự án).

@@ -5,7 +5,7 @@ status: done
 
 # 07 — Patterns và anti-patterns
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Chương 06 trả lời "đang hỏng, chẩn đoán sao". Chương này trả lời "quyết định nào là dấu hiệu tốt hay xấu **trước khi** hỏng". Nhiều sự cố ở chương 06 truy ngược được về một anti-pattern thiết kế.
 
 Anti-pattern khác bug: bug sửa bằng một bản vá, anti-pattern là quyết định kiến trúc tạo chi phí tăng dần theo quy mô và thường phải đổi thiết kế.

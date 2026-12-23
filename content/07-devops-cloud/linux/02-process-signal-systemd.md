@@ -5,7 +5,7 @@ status: done
 
 # Process, signal và systemd
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Process được tạo bằng `fork` rồi `execve`. Cha phải `wait` con, nếu không con thành **zombie**.
 > - **Signal** là thông báo bất đồng bộ. `SIGTERM` xin dừng (bắt được), `SIGKILL` và `SIGSTOP` không bắt được.
 > - Exit code `0` là thành công. Bị signal `n` giết thì shell báo `128 + n` (`137` = SIGKILL, `143` = SIGTERM).

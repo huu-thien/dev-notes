@@ -5,7 +5,7 @@ status: done
 
 # Browser rendering pipeline
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - HTML → **DOM**, CSS → **CSSOM** → **style** → **layout** → **paint** → **composite**.
 > - CSS **chặn render**, script thường **chặn parser**.
 > - Đổi geometry phải layout lại, đổi màu chỉ paint, đổi `transform`/`opacity` thường chỉ composite.

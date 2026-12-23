@@ -5,7 +5,7 @@ status: done
 
 # Write path: từ producer.send() đến log đã replicate
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `send()` chỉ đưa record vào **bộ đệm của producer**. Một thread nền mới gửi batch đi.
 > - Mọi ghi đều tới **leader** của partition. Follower **tự fetch** từ leader để sao chép.
 > - `acks=all` (mặc định từ Kafka 3.0) trả ack khi **mọi replica trong ISR** đã có record, không phải mọi replica được khai báo.

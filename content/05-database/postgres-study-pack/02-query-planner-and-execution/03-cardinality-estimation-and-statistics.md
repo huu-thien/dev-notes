@@ -5,7 +5,7 @@ status: done
 
 # Ước lượng số row và statistics
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Plan tệ thường bắt nguồn từ **ước lượng số row sai**.
 > - `ANALYZE` lấy mẫu và lưu: MCV, histogram, `n_distinct`, correlation.
 > - Nhiều điều kiện được giả định **độc lập**. Cột tương quan cần `CREATE STATISTICS`.

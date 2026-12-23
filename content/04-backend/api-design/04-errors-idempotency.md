@@ -5,7 +5,7 @@ status: done
 
 # Error format (Problem Details) và idempotency
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Dùng **một** format lỗi cho cả API. Chuẩn có sẵn: **Problem Details**, [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457), `application/problem+json`.
 > - Không trả stack trace, câu SQL, chi tiết nội bộ cho client.
 > - **Idempotency key** biến `POST` thành retry được: cùng key thì chỉ thực hiện một lần và trả lại đúng response cũ.

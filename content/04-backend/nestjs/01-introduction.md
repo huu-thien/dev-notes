@@ -5,7 +5,7 @@ status: done
 
 # NestJS: giới thiệu và bắt đầu
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - NestJS là framework backend cho Node.js, viết bằng TypeScript, tổ chức code theo **module → controller → provider** và nối chúng bằng **Dependency Injection (DI)**.
 > - Nest không tự làm HTTP server: nó chạy trên **Express 5** (mặc định) hoặc **Fastify 5** qua một lớp adapter.
 > - Loạt bài này áp dụng cho **NestJS 12** (`@nestjs/core` 12.7.x, tra ngày 2026-12-22). Thay đổi lớn nhất so với 11: package core chuyển sang **ESM**, validate bằng **Standard Schema** (Zod, Valibot…), project ESM mới dùng **Vitest**.

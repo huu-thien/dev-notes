@@ -5,7 +5,7 @@ status: done
 
 # Database per service và nhất quán dữ liệu
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi service **sở hữu** dữ liệu của mình, nơi khác chỉ truy cập qua API hoặc event.
 > - Hệ quả: mất join và transaction xuyên service. Thay bằng **API composition**, **bản sao cục bộ/CQRS**, **saga**.
 > - Chấp nhận **eventual consistency** là quyết định nghiệp vụ, phải thể hiện cả ở UI.

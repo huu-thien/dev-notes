@@ -5,7 +5,7 @@ status: done
 
 # EF Core, mô hình và migration
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - EF Core là ORM: class ↔ bảng, LINQ ↔ SQL.
 > - Cấu hình model theo ba tầng ưu tiên: **Fluent API > data annotations > convention**.
 > - `DbContext` sống ngắn (một unit of work), **không thread safe**.

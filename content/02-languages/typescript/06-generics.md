@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: generics, constraint và variance
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Generic là **tham số kiểu**: viết một lần, dùng cho nhiều kiểu mà vẫn giữ quan hệ giữa đầu vào và đầu ra (khác `any`).
 > - `<T extends X>` giới hạn `T` và cho phép dùng thành viên của `X`.
 > - Một tham số kiểu chỉ xuất hiện một lần thường là thừa.

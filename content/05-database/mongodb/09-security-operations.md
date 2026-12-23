@@ -5,7 +5,7 @@ status: done
 
 # Bảo mật và vận hành
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bật **authentication + authorization**, giới hạn mạng, bật **TLS**, cấp quyền tối thiểu.
 > - Chống **operator injection** bằng kiểm tra kiểu dữ liệu đầu vào.
 > - Vá kịp thời (ví dụ **MongoBleed**, CVE-2025-14847).

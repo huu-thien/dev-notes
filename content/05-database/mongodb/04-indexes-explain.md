@@ -5,7 +5,7 @@ status: done
 
 # Index và explain
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Index là B-tree giúp khỏi quét cả collection. Đổi lại: ghi chậm hơn, tốn RAM và đĩa.
 > - Index ghép theo quy tắc **ESR**: Equality → Sort → Range.
 > - Kiểm tra bằng `explain("executionStats")`: so `nReturned` với `totalKeysExamined`, `totalDocsExamined`.

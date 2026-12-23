@@ -5,7 +5,7 @@ status: done
 
 # Metadata và SEO
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Khai báo `metadata` tĩnh hoặc `generateMetadata` động trong `layout` / `page` (chỉ Server Component).
 > - Next.js tự thêm `charset` và `viewport`. Metadata con ghi đè và gộp nông với cha.
 > - File quy ước `sitemap.ts`, `robots.ts`, `opengraph-image` tự sinh thẻ và endpoint.

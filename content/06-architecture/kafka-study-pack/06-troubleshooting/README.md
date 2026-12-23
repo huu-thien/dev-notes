@@ -5,7 +5,7 @@ status: done
 
 # 06 — Troubleshooting
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Chương này là **runbook** khi có sự cố thật. Mỗi bài đi theo cùng trình tự: triệu chứng → nhóm nguyên nhân →
 > cách phân biệt → lệnh kiểm tra → sửa ngắn hạn, sửa dài hạn → phòng ngừa. Quy tắc chung: **phân biệt nguyên
 > nhân trước, sửa sau**.

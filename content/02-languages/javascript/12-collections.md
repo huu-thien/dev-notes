@@ -5,7 +5,7 @@ status: done
 
 # Map, Set, WeakMap, WeakSet
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `Map`: key **kiểu bất kỳ**, giữ thứ tự thêm, có `size`. `Set`: tập giá trị không trùng.
 > - So key theo **SameValueZero**: `NaN` bằng `NaN`, object so theo reference.
 > - `WeakMap`/`WeakSet` không ngăn GC thu key, **không duyệt được**.

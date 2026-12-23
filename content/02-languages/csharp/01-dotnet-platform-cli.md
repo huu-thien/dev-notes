@@ -5,7 +5,7 @@ status: done
 
 # .NET, CLR, SDK và CLI
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **C#** là ngôn ngữ; **.NET** là nền tảng chạy nó (runtime + thư viện + công cụ).
 > - Compiler C# (Roslyn) sinh ra **IL** nằm trong file `.dll`; **CLR** dịch IL sang mã máy lúc chạy (**JIT**) hoặc dịch trước khi phát hành (**Native AOT**).
 > - **SDK** để viết và build, **runtime** chỉ để chạy.

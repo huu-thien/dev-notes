@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn Backend
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Câu hỏi backend chung, không phụ thuộc ngôn ngữ (ví dụ minh hoạ bằng Node.js/NestJS). Trả lời theo khung: **là gì → cơ chế → đánh đổi → ví dụ bạn đã làm**.
 
 ## Mục lục

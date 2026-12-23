@@ -5,7 +5,7 @@ status: done
 
 # Long transaction và idle in transaction
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `idle in transaction`: đã `BEGIN`, đang không chạy gì, **vẫn giữ lock**.
 > - Transaction giữ **snapshot** hoặc đã có **XID** chặn vacuum dọn dead tuple mới hơn nó.
 > - Đặt `idle_in_transaction_session_timeout`. Bản 17 có thêm `transaction_timeout`.

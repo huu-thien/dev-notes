@@ -5,7 +5,7 @@ status: done
 
 # Null safety trong C\#
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Có **hai cơ chế khác nhau** cùng viết bằng dấu `?`.
 > - `int?` là `Nullable<int>`: một **struct** thật, tồn tại lúc chạy.
 > - `string?` (**nullable reference types**, NRT) chỉ là **chú thích cho compiler**: lúc chạy vẫn là `string`, cảnh báo chứ không chặn.

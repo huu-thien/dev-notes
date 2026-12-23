@@ -5,7 +5,7 @@ status: done
 
 # Go: những thay đổi từ 1.21 đến 1.27
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Go ra bản lớn mỗi 6 tháng (khoảng tháng 2 và tháng 8), giữ **lời hứa tương thích Go 1**.
 > - Tháng 12/2026: mới nhất là **1.27** (19/08/2026); còn được hỗ trợ: 1.27 và 1.26.
 > - Mốc đáng nhớ: **1.22** biến vòng lặp và router mới, **1.23** iterator, **1.24** Swiss map, **1.25** `WaitGroup.Go` và `GOMAXPROCS` theo container, **1.26** Green Tea GC, **1.27** generic method và `json/v2`.

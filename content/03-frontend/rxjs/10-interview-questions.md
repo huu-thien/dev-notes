@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Câu hỏi phỏng vấn
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Trọng tâm hay bị hỏi: Observable so với Promise, cold/hot, bốn flattening operator, Subject, xử lý lỗi và memory leak. Áp dụng RxJS 7.8.2.
 
 ## Mục lục

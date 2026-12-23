@@ -5,7 +5,7 @@ status: done
 
 # Flexbox
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Layout **một chiều**: xếp item dọc theo **main axis**, căn theo **cross axis**. Hợp navigation, toolbar, card content, action list.
 > - `flex: <grow> <shrink> <basis>`: bắt đầu từ basis, **dư** thì chia theo grow, **thiếu** thì co theo `shrink × basis`.
 > - Item có `min-width: auto` nên không co nhỏ hơn nội dung. Sửa bằng `min-width: 0`.

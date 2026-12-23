@@ -5,7 +5,7 @@ status: done
 
 # Structured logging: Nest Logger, Pino, Winston
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Structured log** = mỗi sự kiện là một object JSON, lọc và tổng hợp được theo field.
 > - NestJS 12 `ConsoleLogger` có `json: true`, đủ cho nhiều dự án.
 > - **Pino** (10.x): nhanh, JSON mặc định, `nestjs-pino` tự log request.

@@ -5,7 +5,7 @@ status: done
 
 # Bảo mật ứng dụng Node.js và Permission Model
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mọi input từ ngoài đều không đáng tin: **validate bằng schema**, query dùng tham số, không ghép chuỗi lệnh.
 > - Dependency là rủi ro lớn: lockfile, `npm ci`, chặn install script, cập nhật bản vá.
 > - **Permission Model** (`--permission`, stable) giới hạn file, network, process. Nó là "dây an toàn", **không phải sandbox** cho code độc.

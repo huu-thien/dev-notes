@@ -5,7 +5,7 @@ status: done
 
 # Module (ESM, CommonJS) và chạy TypeScript trực tiếp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Node có hai hệ module: **CommonJS** (`require`) và **ES module** (`import`). Code mới nên viết ESM: `"type": "module"`.
 > - **`require()` nạp được ESM**, miễn là cả cây module **không có top-level await**.
 > - Node chạy thẳng `.ts` bằng **type stripping** (stable): chỉ xoá type, không kiểm tra type, không hỗ trợ `enum`, decorator, parameter property.

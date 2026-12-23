@@ -5,7 +5,7 @@ status: done
 
 # Closure
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Closure** = hàm + tham chiếu tới lexical environment nơi nó được tạo.
 > - Nhờ đó hàm vẫn đọc/ghi được biến ngoài **sau khi** hàm ngoài đã `return`.
 > - Closure giữ **biến**, không chụp **giá trị**.

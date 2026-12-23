@@ -5,7 +5,7 @@ status: done
 
 # Producer: ghi dữ liệu vào Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `send()` chỉ **xếp record vào bộ đệm**. Một luồng nền gom batch và gửi tới leader. Phải chờ kết quả mới biết đã ghi.
 > - Partition được chọn theo thứ tự: chỉ định tường minh, rồi hash của **key**, rồi **sticky** khi không có key.
 > - Muốn các event của một thực thể đúng thứ tự: dùng key nhất quán.

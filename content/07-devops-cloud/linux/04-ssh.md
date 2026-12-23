@@ -5,7 +5,7 @@ status: done
 
 # SSH: kết nối, khoá và tunnel
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - SSH mã hoá kênh truyền, **xác thực server** bằng host key và **xác thực người dùng** bằng public key (hoặc certificate).
 > - Private key không rời máy bạn. Server chỉ giữ public key trong `~/.ssh/authorized_keys`.
 > - Dùng `ed25519`, đặt passphrase, nạp vào `ssh-agent`. Tắt đăng nhập bằng mật khẩu trên server.

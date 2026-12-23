@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn React, Redux và HTTP client
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Props** là đầu vào từ cha (chỉ đọc); **state** là bộ nhớ của component.
 > - Cha render lại thì con **mặc định render lại**, dù props không đổi; `memo` hoặc React Compiler để bỏ qua.
 > - Render không đồng nghĩa sửa DOM: React so cây mới với cũ rồi chỉ commit phần khác.

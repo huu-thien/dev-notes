@@ -5,7 +5,7 @@ status: done
 
 # Quality attributes, ADR và cách chọn kiến trúc
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Quality attributes** (yêu cầu phi chức năng) quyết định kiến trúc nhiều hơn tính năng.
 > - Viết thành **kịch bản đo được**, không viết "hệ thống phải nhanh".
 > - **ADR** ghi một quyết định: bối cảnh, lựa chọn, hệ quả. Ngắn, nằm trong repo.

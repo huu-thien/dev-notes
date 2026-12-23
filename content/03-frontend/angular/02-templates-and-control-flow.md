@@ -5,7 +5,7 @@ status: done
 
 # Angular: Template, binding, control flow và @defer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - 4 kiểu binding: `{{ }}`, `[prop]`, `(event)`, `[(hai chiều)]`.
 > - Control flow dựng sẵn: `@if`, `@for` (bắt buộc `track`), `@switch`. `*ngIf`, `*ngFor`, `*ngSwitch` **deprecated từ v20**.
 > - `@defer` tách JavaScript của một khối template và tải theo trigger.

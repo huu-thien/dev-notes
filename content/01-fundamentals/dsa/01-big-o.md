@@ -5,7 +5,7 @@ status: done
 
 # Big O: đánh giá độ phức tạp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Big O mô tả thời gian hoặc bộ nhớ **tăng thế nào** khi input lớn lên.
 > - Bỏ hằng số và số hạng nhỏ: `3n² + 10n + 5` là `O(n²)`.
 > - Đổi bộ nhớ lấy tốc độ bằng `Map`/`Set` là cách tối ưu hay gặp nhất.

@@ -5,7 +5,7 @@ status: done
 
 # Index
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Index là cấu trúc phụ giúp tìm dòng mà không quét cả bảng. Đổi lại: tốn đĩa và làm **ghi chậm hơn**.
 > - Mặc định là **B-tree**: `=`, `<`, `>`, `BETWEEN`, `IN`, `ORDER BY`, `LIKE 'abc%'` (với collation/opclass phù hợp).
 > - Index nhiều cột: cột so sánh **bằng** đứng trước, cột khoảng hoặc sắp xếp đứng sau.

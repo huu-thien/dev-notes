@@ -5,7 +5,7 @@ status: done
 
 # Concurrent features: Transition, Suspense, use, Activity, ViewTransition
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Concurrent rendering**: React có thể chuẩn bị UI mới trong nền, ngắt khi có việc gấp hơn. Vẫn một thread, không phải song song.
 > - `useTransition` / `startTransition`: đánh dấu cập nhật **không khẩn**. `useDeferredValue`: bản **trễ** của một giá trị.
 > - `<Suspense>`: hiện fallback khi con đang chờ code hoặc dữ liệu.

@@ -5,7 +5,7 @@ status: done
 
 # HTTP caching và ETag
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `Cache-Control` quyết định **ai** được cache và **bao lâu** response còn **fresh**.
 > - Hết fresh thì **revalidate**: gửi `If-None-Match` với `ETag`, không đổi thì server trả `304` không body.
 > - `no-cache` là "cache được nhưng phải hỏi lại". `no-store` mới là "không lưu".

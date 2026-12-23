@@ -5,7 +5,7 @@ status: done
 
 # NestJS: cấu trúc thư mục, cưỡng chế ranh giới và testing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thư mục cấp một theo **nghiệp vụ**, bên trong sâu bao nhiêu tuỳ độ phức tạp của module.
 > - Ranh giới không được kiểm tra trong CI thì sớm muộn sẽ vỡ.
 > - Test theo kiến trúc: domain bằng unit test thuần, adapter bằng **integration test với hạ tầng thật**, vài e2e cho luồng chính.

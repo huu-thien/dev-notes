@@ -5,7 +5,7 @@ status: done
 
 # PostgreSQL khác gì so với một RDBMS bất kỳ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - MVCC của PostgreSQL giữ **mọi phiên bản row ngay trong heap**. Đổi lại phải có vacuum.
 > - Mỗi connection là **một process**. Nhiều connection cần pooler.
 > - Mạnh ở: tính đúng đắn của transaction, nhiều loại index, JSONB, extension.

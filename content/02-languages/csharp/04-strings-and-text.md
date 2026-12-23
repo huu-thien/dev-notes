@@ -5,7 +5,7 @@ status: done
 
 # String, StringBuilder, Regex và Encoding
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `string` là **reference type immutable**: mọi phép "sửa" đều tạo string mới.
 > - `==` so sánh **nội dung**, phân biệt hoa thường. So sánh có ý đồ rõ ràng thì truyền `StringComparison`.
 > - Nối trong vòng lặp dùng `StringBuilder`.

@@ -5,7 +5,7 @@ status: done
 
 # Replication, ISR và leader election
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi partition có một **leader** và các **follower**. Follower tự fetch từ leader.
 > - **ISR** là tập replica đang theo kịp. Nó co giãn theo thời gian, không cố định bằng replication factor.
 > - **Controller quorum KRaft** phát hiện broker chết và chọn leader mới. ZooKeeper đã bị gỡ từ Kafka 4.0.

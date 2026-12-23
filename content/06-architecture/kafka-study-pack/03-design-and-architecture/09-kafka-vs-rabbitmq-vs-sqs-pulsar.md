@@ -5,7 +5,7 @@ status: done
 
 # Kafka vs RabbitMQ vs SQS vs Pulsar
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Câu hỏi đầu tiên: cần **log đọc lại được** hay **hàng đợi giao việc**?
 > - Ranh giới đã mờ: Kafka có **share group** (queue), RabbitMQ có **streams** (log). Nhưng mỗi bên vẫn mạnh nhất ở mô hình gốc.
 > - Kafka: fan-out, replay, throughput, hệ sinh thái stream. RabbitMQ: routing và tính năng queue. SQS: không phải vận hành. Pulsar: tách compute/storage, multi-tenancy.

@@ -1,4 +1,4 @@
-// Chặng serialization và Schema Registry của CCDAK. Đối chiếu docs.confluent.io, kafka.apache.org/44 và đặc tả Avro 1.12 ngày 2026-12-23.
+// Part serialization và Schema Registry của CCDAK. Đối chiếu docs.confluent.io, kafka.apache.org/44 và đặc tả Avro 1.12 ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

@@ -5,7 +5,7 @@ status: done
 
 # Jotai: state theo atom
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Atom** là định nghĩa một mảnh state; **giá trị** nằm trong store, không nằm trong atom.
 > - Atom dẫn xuất tự theo dõi phụ thuộc qua `get`, giống công thức trong bảng tính.
 > - Component render lại chỉ khi atom nó đọc đổi: không cần viết selector.

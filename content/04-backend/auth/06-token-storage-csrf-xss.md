@@ -5,7 +5,7 @@ status: done
 
 # Lưu token ở đâu, CSRF, XSS và CORS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trình duyệt không có chỗ lưu token nào an toàn trước **XSS**. Cái khác nhau là kẻ tấn công **mang token đi** được hay không.
 > - Tốt nhất cho web: **BFF**, token nằm ở server, trình duyệt chỉ có cookie `HttpOnly`.
 > - Dùng cookie thì phải chống **CSRF**: kiểm `Sec-Fetch-Site`/`Origin`, hoặc CSRF token, cộng `SameSite`.

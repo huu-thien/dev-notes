@@ -5,7 +5,7 @@ status: done
 
 # Event Loop: JavaScript chạy bất đồng bộ như thế nào
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Code JavaScript của bạn chạy trên **một thread** với **một call stack**.
 > - Việc chờ đợi (timer, network, file) do **môi trường chạy** (browser hoặc Node.js) đảm nhận, không nằm trên call stack.
 > - Xong việc, callback được xếp vào **queue**. **Event loop** chỉ đưa callback lên khi call stack đã rỗng.

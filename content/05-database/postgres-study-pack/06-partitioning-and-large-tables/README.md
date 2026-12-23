@@ -5,7 +5,7 @@ status: done
 
 # Partitioning và bảng lớn
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Partitioning tách một bảng logic thành nhiều bảng vật lý theo **partition key**.
 > - Lợi ích rõ nhất là **vòng đời dữ liệu**: bỏ cả một partition thay vì `DELETE` hàng loạt, vacuum/reindex từng phần.
 > - Query chỉ nhanh hơn khi predicate khớp partition key (**partition pruning**). Không khớp thì có thể chậm hơn bảng thường.

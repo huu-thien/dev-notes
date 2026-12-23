@@ -5,7 +5,7 @@ status: done
 
 # Logging: nền tảng và log level
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Log** trả lời "chuyện gì đã xảy ra"; **metrics** trả lời "bao nhiêu, nhanh chậm ra sao"; **traces** trả lời "request đi qua đâu".
 > - Production: log **có cấu trúc (JSON)** ra **stdout**, để hạ tầng thu gom.
 > - Level: `fatal` > `error` > `warn` > `info` > `debug` > `trace`. Mặc định `info`.

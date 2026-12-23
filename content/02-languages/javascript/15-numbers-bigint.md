@@ -5,7 +5,7 @@ status: done
 
 # Number, BigInt và Math
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `number` là **double 64-bit** (IEEE 754): `0.1 + 0.2 !== 0.3`.
 > - Số nguyên chỉ chính xác đến `Number.MAX_SAFE_INTEGER` (2⁵³ − 1). Lớn hơn dùng `BigInt` hoặc chuỗi.
 > - Tiền: tính bằng **số nguyên đơn vị nhỏ nhất**, không dùng số thực.

@@ -5,7 +5,7 @@ status: done
 
 # Angular Signal Forms
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Model là một **signal**, `form()` tạo cây field, `[formField]` bind vào input.
 > - Validation khai báo bằng **schema** trong TypeScript.
 > - Import từ `@angular/forms/signals`. **Stable ở v22** (experimental ở v21).

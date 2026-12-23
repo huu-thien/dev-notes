@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import CertLogo from '@/components/cert/CertLogo';
 import Roadmap from '@/components/cert/Roadmap';
 import { COURSES } from '@/lib/cert/courses';
 import { allPages } from '@/lib/content';
@@ -23,11 +24,13 @@ export default async function CoursePage({ params }: Props) {
   return (
     <div className="cert-page course" data-course={course.id}>
       <header className="course-head">
+        <CertLogo id={course.id} />
         <h1>{`${course.title} ${course.accent}`.trim()}</h1>
         <p className="lead">{course.lead}</p>
         {reading && <p><Link href={`/notes/${reading.slug}/`}>{course.reading!.label}</Link></p>}
       </header>
-      <Roadmap courseId={course.id} items={course.roadmap} lessonCounts={counts} examCount={course.exam.length} />
+      <Roadmap courseId={course.id} items={course.roadmap} lessonCounts={counts} examCount={course.exam?.length}
+        vocab={course.vocab && { topics: course.vocab.length, words: course.vocab.reduce((sum, t) => sum + t.words.length, 0) }} />
       {course.credit && <p className="credit">{course.credit}</p>}
     </div>
   );

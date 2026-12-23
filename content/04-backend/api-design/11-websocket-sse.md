@@ -5,7 +5,7 @@ status: done
 
 # Realtime: polling, SSE và WebSocket
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **SSE**: server đẩy một chiều qua HTTP thường, browser tự nối lại. Đủ cho thông báo, tiến độ, stream token AI.
 > - **WebSocket**: hai chiều, giữ kết nối, tự lo giao thức ứng dụng, reconnect, heartbeat.
 > - Nhiều instance cần **pub/sub** chung để đẩy đúng client.

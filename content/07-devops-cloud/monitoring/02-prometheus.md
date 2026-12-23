@@ -5,7 +5,7 @@ status: done
 
 # Prometheus và PromQL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Prometheus **kéo** (scrape) metric qua HTTP, lưu time series, truy vấn bằng **PromQL**.
 > - Bốn kiểu: **counter, gauge, histogram, summary**. Counter phải xem qua `rate()`.
 > - Latency dùng **histogram**; **native histogram** đã stable từ 3.8.

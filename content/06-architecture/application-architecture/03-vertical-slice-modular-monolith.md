@@ -5,7 +5,7 @@ status: done
 
 # Vertical Slice và Modular Monolith
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Vertical Slice**: tổ chức theo **use case**, mỗi slice chứa mọi thứ từ request đến database.
 > - **Modular Monolith**: **một lần deploy**, bên trong là các module có ranh giới được **cưỡng chế**.
 > - Module sở hữu dữ liệu của mình. Giao tiếp qua public API hoặc event, không đọc bảng nhau.

@@ -5,7 +5,7 @@ status: done
 
 # Lỗi schema và serialization
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kafka chỉ lưu **byte**. Lệch nhau giữa cách ghi và cách đọc chỉ lộ ra ở consumer.
 > - Một record không deserialize được có thể **chặn cả partition**: phải có DLQ.
 > - `BACKWARD` → nâng **consumer trước**. `FORWARD` → nâng **producer trước**. `FULL` → thứ tự nào cũng được.

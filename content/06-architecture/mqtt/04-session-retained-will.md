@@ -5,7 +5,7 @@ status: done
 
 # MQTT session, retained message và Last Will
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Session** là trạng thái broker giữ cho một client ID: subscription và message QoS 1/2 đang chờ.
 > - MQTT 5 tách làm hai: `Clean Start` (có bỏ session cũ không) và `Session Expiry Interval` (giữ bao lâu sau khi ngắt).
 > - **Retained**: broker giữ **một** message mới nhất cho mỗi topic, giao cho subscriber mới. Xoá bằng retained payload rỗng.

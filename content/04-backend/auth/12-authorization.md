@@ -5,7 +5,7 @@ status: done
 
 # Authorization: RBAC, ABAC, ReBAC
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Câu hỏi của authorization: **subject** có được làm **action** trên **resource** trong **context** này không.
 > - **RBAC** theo vai trò, **ABAC** theo thuộc tính, **ReBAC** theo quan hệ. Hệ thống thật thường kết hợp.
 > - Kiểm ở **server**, **mặc định từ chối**, và kiểm trên **từng object** (lỗi số 1 của API là BOLA).

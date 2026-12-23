@@ -5,7 +5,7 @@ status: done
 
 # LATERAL, set-returning function và CTE
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `LATERAL` cho phép subquery trong `FROM` **tham chiếu cột của bảng đứng trước**, như vòng lặp theo từng dòng.
 > - Bài toán "N dòng mới nhất mỗi nhóm": `LATERAL` + index `(nhóm, thời gian DESC)`.
 > - `generate_series` sinh trục thời gian để báo cáo không mất ngày trống.

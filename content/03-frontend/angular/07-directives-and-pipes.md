@@ -5,7 +5,7 @@ status: done
 
 # Angular: Directive và pipe
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - 3 loại directive: **component** (có template), **attribute** (đổi hành vi/diện mạo), **structural** (thêm/bớt DOM, cú pháp `*`).
 > - `hostDirectives` ghép hành vi vào component.
 > - Pipe biến đổi giá trị để **hiển thị**, mặc định là **pure**.

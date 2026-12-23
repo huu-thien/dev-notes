@@ -5,7 +5,7 @@ status: done
 
 # Biến môi trường và next.config
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Biến **không** có tiền tố `NEXT_PUBLIC_` chỉ dùng được ở server.
 > - Biến `NEXT_PUBLIC_` được **nhúng thẳng vào bundle lúc build**: ai cũng đọc được, và đổi giá trị phải build lại.
 > - Đừng commit file `.env.local`. Validate biến môi trường lúc khởi động.

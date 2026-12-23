@@ -5,7 +5,7 @@ status: done
 
 # Constraint: để database giữ dữ liệu đúng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Constraint được kiểm tra với **mọi** đường ghi: API, script, người sửa tay.
 > - Sáu loại: `NOT NULL`, `CHECK`, `UNIQUE`, `PRIMARY KEY`, `FOREIGN KEY`, `EXCLUDE`.
 > - `CHECK` cho qua khi biểu thức là `UNKNOWN`, nên thường đi cùng `NOT NULL`.

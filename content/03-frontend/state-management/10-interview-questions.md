@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn state management
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trả lời theo trục: **loại state → công cụ → đánh đổi**.
 > - Phải giải thích được cơ chế: subscription, so sánh reference, cache key, invalidation.
 > - Câu hỏi về riêng mỗi thư viện nằm cuối từng bài; câu hỏi React ở [phỏng vấn React](../react/21-interview-questions.md) và [phỏng vấn React, Redux, HTTP client](../../02-languages/javascript/28-interview-react.md).

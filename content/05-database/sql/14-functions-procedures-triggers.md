@@ -5,7 +5,7 @@ status: done
 
 # Function, procedure và trigger
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Function** trả giá trị, gọi trong query. **Procedure** gọi bằng `CALL`, được `COMMIT` bên trong.
 > - **Trigger** chạy tự động khi có `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`. Trong PostgreSQL, trigger gọi một **trigger function**.
 > - Khai báo đúng `IMMUTABLE` / `STABLE` / `VOLATILE`.

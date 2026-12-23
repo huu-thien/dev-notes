@@ -5,7 +5,7 @@ status: done
 
 # 05 — Operations
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Chương này trả lời: **làm sao giữ một cluster Kafka (4.4, KRaft) sống khoẻ trong production** — ước lượng tài
 > nguyên, scale đúng chiều, giám sát, hiểu lag/backpressure, phục hồi sau sự cố, bảo mật và nâng cấp.
 > Thiết kế đúng là điều kiện cần, vận hành đúng mới là điều kiện đủ.

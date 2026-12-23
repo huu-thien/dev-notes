@@ -5,7 +5,7 @@ status: done
 
 # Testing React
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Phiên bản áp dụng: **Vitest 5**, **React Testing Library 16**, **user-event 14**, **MSW 3**, **Playwright 1.66**.
 > - Test **hành vi người dùng thấy**, không test state hay method nội bộ.
 > - Tìm phần tử theo **role và tên** trước; `data-testid` là phương án cuối.

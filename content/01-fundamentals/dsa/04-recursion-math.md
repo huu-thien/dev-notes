@@ -5,7 +5,7 @@ status: done
 
 # Đệ quy và toán cơ bản
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Đệ quy cần **điều kiện dừng** và **bước thu nhỏ** tiến về điều kiện đó.
 > - Bài con bị tính lặp thì **ghi nhớ** (memo) hoặc tính từ dưới lên.
 > - JavaScript thực tế không tối ưu tail call: đệ quy quá sâu sẽ tràn stack.

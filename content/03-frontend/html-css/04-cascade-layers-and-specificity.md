@@ -5,7 +5,7 @@ status: done
 
 # Selector, cascade, @layer và specificity
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Khi nhiều declaration tranh nhau một property, browser xét theo thứ tự: **origin và `!important` → (context: shadow DOM) → style attribute → layer → specificity → `@scope` proximity → thứ tự xuất hiện**.
 > - Specificity là bộ ba `(id, class, type)` so từ trái sang, không cộng dồn thành một số.
 > - `@layer` quyết định **trước** specificity: selector yếu ở layer sau vẫn thắng `#id` ở layer trước.

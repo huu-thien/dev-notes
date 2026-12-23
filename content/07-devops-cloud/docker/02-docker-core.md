@@ -5,7 +5,7 @@ status: done
 
 # Docker core: container, volume, network
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `docker run` quyết định mọi thứ lúc chạy: env, port, mount, network, giới hạn tài nguyên, restart policy.
 > - Dữ liệu cần giữ để trong **volume**; code khi dev dùng **bind mount**; dữ liệu tạm hoặc nhạy cảm dùng **tmpfs**.
 > - Container cùng một **user-defined network** gọi nhau bằng tên. `-p` mặc định mở ra **mọi interface** của host.

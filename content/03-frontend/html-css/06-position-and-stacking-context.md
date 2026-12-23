@@ -5,7 +5,7 @@ status: done
 
 # Position, stacking context, top layer và anchor positioning
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `static`, `relative`, `absolute`, `fixed`, `sticky`. Điểm mấu chốt là **containing block** của phần tử.
 > - `absolute` neo vào tổ tiên gần nhất **đã positioned** (mọi giá trị khác `static`), không chỉ `relative`.
 > - `z-index` chỉ so sánh **trong cùng stacking context**. `z-index: 9999` không thoát được context của cha.

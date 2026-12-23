@@ -5,7 +5,7 @@ status: done
 
 # Distributed tracing và observability
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Một request đi qua nhiều service thì log rời rạc không đủ: cần **trace** nối chúng lại.
 > - **Trace** gồm các **span** quan hệ cha con, truyền ngữ cảnh bằng header `traceparent` (W3C Trace Context).
 > - Chuẩn đo đạc: **OpenTelemetry**. Cài đặt cụ thể xem [Tracing với OpenTelemetry](../../04-backend/logging/07-tracing-opentelemetry.md).

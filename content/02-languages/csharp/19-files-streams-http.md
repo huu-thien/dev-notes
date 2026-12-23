@@ -5,7 +5,7 @@ status: done
 
 # File, Stream, JSON và HttpClient
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `File` / `Directory` / `Path` cho việc nhanh; **Stream** cho dữ liệu lớn, đọc từng phần.
 > - `Stream.Read` có thể trả **ít hơn** yêu cầu; hết dữ liệu khi trả `0`.
 > - JSON dùng `System.Text.Json`.

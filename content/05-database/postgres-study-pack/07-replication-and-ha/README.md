@@ -5,7 +5,7 @@ status: done
 
 # 07 — Replication và HA
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Replication là **gửi WAL rồi replay**, không phải đồng bộ tức thời.
 > - Bốn mục tiêu khác nhau: **High Availability**, **read scaling**, **disaster recovery**, **backup/PITR**.
 > - Câu hỏi backend gặp nhiều nhất: "query này có được đọc từ replica không?"

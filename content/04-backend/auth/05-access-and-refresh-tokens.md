@@ -5,7 +5,7 @@ status: done
 
 # Access token và refresh token
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Access token**: sống ngắn (5 đến 15 phút, một số hệ thống tới 1 giờ), gửi kèm mỗi request API.
 > - **Refresh token**: sống dài (vài ngày đến vài tuần), chỉ gửi tới endpoint refresh, **lưu ở server dạng hash** để thu hồi được.
 > - **Rotation**: mỗi refresh token dùng một lần. **Reuse detection**: token đã dùng xuất hiện lại thì thu hồi cả "family".

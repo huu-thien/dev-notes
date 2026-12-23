@@ -5,7 +5,7 @@ status: done
 
 # GC, IDisposable và Span
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **GC** tự thu hồi object **không còn tham chiếu tới được**, chia theo thế hệ 0, 1, 2 và LOH (≥ 85.000 byte).
 > - GC **không** biết đóng file, socket, connection: đó là việc của `Dispose()`.
 > - `Dispose` **không tự chạy** khi biến ra khỏi scope; phải dùng `using` hoặc gọi tay.

@@ -5,7 +5,7 @@ status: done
 
 # SQL injection
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Xảy ra khi **dữ liệu** người dùng bị ghép vào **mã** SQL.
 > - Cách chặn chính: **parameterized query** (tham số tách khỏi câu lệnh).
 > - Tên bảng, cột, hướng sắp xếp không tham số hóa được: dùng **allowlist**.

@@ -5,7 +5,7 @@ status: done
 
 # Angular 22: Tổng quan, cài đặt và cấu trúc dự án
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Angular là framework đầy đủ của Google viết bằng TypeScript: component, router, forms, HTTP, SSR, testing, CLI.
 > - Bộ tài liệu này áp dụng cho **Angular 22** (22.3.4 ngày 2026-12-22).
 > - Mặc định hiện nay: **standalone**, **signals**, **zoneless** (từ v21), **OnPush** (từ v22), control flow `@if/@for`, `HttpClient` có sẵn (từ v21), test bằng **Vitest**.

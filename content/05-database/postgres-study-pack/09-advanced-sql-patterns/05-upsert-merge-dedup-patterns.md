@@ -5,7 +5,7 @@ status: done
 
 # Upsert, MERGE, RETURNING, dedup và hàng đợi
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - "Kiểm tra rồi mới ghi" ở ứng dụng là race condition. Dùng unique constraint + `ON CONFLICT`.
 > - `ON CONFLICT` cho upsert đồng thời. `MERGE` cho đồng bộ dữ liệu theo tập, **không** tự chống race khi insert.
 > - Trừ kho: một câu `UPDATE ... WHERE stock >= n`.

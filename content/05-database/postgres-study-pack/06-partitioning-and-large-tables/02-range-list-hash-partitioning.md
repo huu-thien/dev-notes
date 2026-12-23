@@ -5,7 +5,7 @@ status: done
 
 # Range, list và hash partitioning
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Range**: khoảng liên tục, cận dưới lấy, cận trên bỏ. Hợp dữ liệu thời gian cần retention.
 > - **List**: tập giá trị rời rạc, hữu hạn, ổn định.
 > - **Hash**: chia theo modulus/remainder. Chia đều **số giá trị key**, không chia đều số dòng, và không hỗ trợ retention.

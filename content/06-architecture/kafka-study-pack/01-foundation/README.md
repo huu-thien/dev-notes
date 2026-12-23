@@ -5,7 +5,7 @@ status: done
 
 # 01 — Foundation
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Topic, partition, offset, producer, consumer, consumer group, delivery semantics và retention: nền để hiểu internals và thiết kế.
 
 Khái niệm bắt buộc trước khi học [internals](../02-core-internals/README.md) hay [thiết kế](../03-design-and-architecture/README.md). Phần lớn sự cố Kafka bắt nguồn từ hiểu sai ở đây: tưởng thứ tự đúng toàn topic, tưởng replication là backup, tưởng exactly-once là mặc định, tưởng commit nghĩa là đã xử lý xong.

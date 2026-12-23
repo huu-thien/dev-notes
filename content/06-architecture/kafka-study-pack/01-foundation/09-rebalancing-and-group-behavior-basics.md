@@ -5,7 +5,7 @@ status: done
 
 # Rebalancing cơ bản
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Rebalance** là chia lại partition giữa các consumer trong group. Cần thiết, nhưng có giá.
 > - Nguyên nhân: thành viên vào, rời, bị coi là chết, đổi subscription, hoặc topic thêm partition.
 > - Ba thế hệ: **eager** (dừng cả group), **cooperative** (chỉ thu hồi phần phải chuyển), **KIP-848** (broker điều phối, GA từ 4.0).

@@ -5,7 +5,7 @@ status: done
 
 # Anti-pattern khi dùng Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Anti-pattern thường là quyết định **hợp lý lúc đầu**, đau khi traffic hoặc số đội tăng.
 > - Nhóm thiết kế: topic theo consumer, topic "events", Kafka làm database, ép global ordering.
 > - Nhóm xử lý lỗi: retry vô hạn, DLQ bỏ hoang, side effect không idempotent.

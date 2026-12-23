@@ -5,7 +5,7 @@ status: done
 
 # Retention và Compaction
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Retention** (`cleanup.policy=delete`) xóa theo **tuổi hoặc dung lượng**, đơn vị là cả **segment**.
 > - **Compaction** (`compact`) giữ **ít nhất giá trị mới nhất của mỗi key**, offset không đổi.
 > - Dữ liệu bị xóa **muộn hơn** ngưỡng cấu hình, không chính xác tới mili giây.

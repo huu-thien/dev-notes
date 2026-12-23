@@ -5,7 +5,7 @@ status: done
 
 # State và event
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - State là **bộ nhớ** của component, giữ lại giữa các lần render. Đổi state → React render lại.
 > - `setState` **không đổi biến ngay**: mỗi lần render thấy một **snapshot** cố định.
 > - Dựa trên giá trị cũ thì dùng **updater function** `setX(x => x + 1)`.

@@ -5,7 +5,7 @@ status: done
 
 # Go: if, for, switch và defer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `if` và `switch` có thể có câu lệnh khởi tạo, biến chỉ sống trong khối đó.
 > - Go chỉ có **một từ khoá lặp**: `for` (kiểu C, kiểu while, vô hạn, `range`).
 > - `switch` **không tự rơi** xuống case sau, không cần `break`.

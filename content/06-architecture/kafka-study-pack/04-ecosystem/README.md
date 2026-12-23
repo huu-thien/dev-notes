@@ -5,7 +5,7 @@ status: done
 
 # 04 — Ecosystem
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Các thành phần quanh Kafka: chuyển dữ liệu (Connect, Debezium), giữ hợp đồng dữ liệu (Schema Registry), xử lý luồng (Streams, ksqlDB). Mỗi thành phần là thêm một thứ phải vận hành, chỉ thêm khi nó thay được code bạn thật sự phải viết.
 
 ```mermaid

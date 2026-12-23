@@ -5,7 +5,7 @@ status: done
 
 # Go: xử lý lỗi, wrap, errors.Is/As, panic và recover
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lỗi là **giá trị** kiểu `error`, trả về cuối cùng và phải được kiểm tra.
 > - Thêm ngữ cảnh bằng `fmt.Errorf("...: %w", err)`; kiểm tra bằng `errors.Is` (so giá trị) và `errors.As` (lấy theo kiểu).
 > - Mỗi lỗi chỉ **xử lý một lần**: hoặc trả lên, hoặc log, không cả hai.

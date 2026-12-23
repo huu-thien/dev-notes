@@ -5,7 +5,7 @@ status: done
 
 # Cheatsheet: nạp dữ liệu thử, psql và truy vấn chẩn đoán
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Trang tra nhanh khi làm lab hoặc đang có sự cố. Giải thích nằm ở bài được link, ở đây chỉ có lệnh.
 
 ## Mục lục

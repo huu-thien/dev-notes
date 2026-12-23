@@ -5,7 +5,7 @@ status: done
 
 # Struct, record, enum và tuple
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **struct**: value type; hợp với dữ liệu nhỏ, bất biến.
 > - **record**: compiler sinh sẵn value equality, `ToString`, `with`, deconstruct. `record` là class, `record struct` là struct.
 > - **enum**: tên cho các hằng số nguyên; không tự chặn giá trị lạ.

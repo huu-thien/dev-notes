@@ -5,7 +5,7 @@ status: done
 
 # UML thực dụng: sequence, class, state
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - UML (OMG, bản hiện hành 2.5.1) có nhiều loại sơ đồ, thực tế dùng nhiều nhất: **sequence**, **class**, **state machine**.
 > - Sequence: ai gọi ai theo thời gian. Class: cấu trúc và quan hệ. State: một đối tượng được chuyển trạng thái thế nào.
 > - Vẽ để trao đổi, không cần đủ mọi ký hiệu.

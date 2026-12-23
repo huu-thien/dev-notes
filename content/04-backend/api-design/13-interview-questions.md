@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn API design
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Bộ câu hỏi tổng hợp và tình huống. Mỗi bài trong thư mục có thêm câu hỏi riêng ở cuối. Cách trả lời tốt: nêu **đánh đổi** và **điều kiện**, không chỉ định nghĩa.
 
 ## Mục lục

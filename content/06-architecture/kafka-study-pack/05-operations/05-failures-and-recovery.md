@@ -5,7 +5,7 @@ status: done
 
 # Failures và recovery
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Phần lớn lỗi broker **tự failover**, nhưng vẫn tốn ba thứ: gián đoạn ngắn, catch-up, và công điều tra.
 > - Bộ cấu hình an toàn: `RF=3`, `min.insync.replicas=2`, `acks=all`, `unclean.leader.election.enable=false`.
 > - Phân biệt **unavailability** (tạm thời), **perceived loss** (tưởng mất) và **data loss** (mất thật).

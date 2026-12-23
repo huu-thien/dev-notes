@@ -5,7 +5,7 @@ status: done
 
 # Passkey và WebAuthn
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Passkey** là credential khoá công khai: private key ở authenticator của user, server chỉ giữ **public key**.
 > - Đăng nhập = ký một **challenge** ngẫu nhiên. Database lộ cũng không có gì để đăng nhập.
 > - Credential gắn với **RP ID** (domain) nên **chống phishing**.

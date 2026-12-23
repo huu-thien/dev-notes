@@ -5,7 +5,7 @@ status: done
 
 # Schema Design: Avro, Protobuf, JSON và tiến hoá schema
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Broker chỉ thấy **bytes**. Schema là **API contract** giữa producer và consumer deploy độc lập.
 > - **Backward**: consumer mới đọc được dữ liệu cũ, nâng consumer trước. **Forward**: consumer cũ đọc được dữ liệu mới, nâng producer trước. **Full**: cả hai.
 > - Schema Registry mặc định là `BACKWARD` (chỉ so với bản ngay trước). Topic giữ lâu và có replay nên dùng bản `_TRANSITIVE`.

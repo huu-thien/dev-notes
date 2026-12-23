@@ -5,7 +5,7 @@ status: done
 
 # CTE và truy vấn đệ quy
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `WITH ten AS (...)` đặt tên cho một kết quả trung gian, dùng trong **một câu lệnh**.
 > - PostgreSQL 12+ có thể **gộp** CTE vào query chính; ép bằng `MATERIALIZED` / `NOT MATERIALIZED`.
 > - `WITH RECURSIVE` = phần **neo** + phần **đệ quy**, lặp đến khi không sinh thêm dòng.

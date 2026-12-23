@@ -5,7 +5,7 @@ status: done
 
 # Schema Registry
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Broker chỉ thấy bytes. **Schema Registry** là dịch vụ riêng lưu schema và **từ chối schema mới không tương thích**.
 > - Message mang **schema ID**, không mang cả schema.
 > - Mặc định compatibility là `BACKWARD`: consumer mới đọc được dữ liệu cũ, nên **nâng consumer trước**.

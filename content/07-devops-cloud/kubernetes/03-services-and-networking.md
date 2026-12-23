@@ -5,7 +5,7 @@ status: done
 
 # Kubernetes: Service, Ingress, Gateway API và NetworkPolicy
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi Pod một IP, gọi nhau không cần NAT. IP Pod đổi liên tục nên dùng **Service** (IP ảo + DNS).
 > - **ClusterIP** (nội bộ), **NodePort**, **LoadBalancer**, headless, ExternalName.
 > - HTTP từ ngoài vào: **Gateway API** là hướng phát triển chính. **Ingress** API vẫn dùng được nhưng đã đóng băng.

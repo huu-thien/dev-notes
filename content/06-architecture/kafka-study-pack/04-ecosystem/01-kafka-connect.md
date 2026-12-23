@@ -5,7 +5,7 @@ status: done
 
 # Kafka Connect
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Connect là **framework chạy connector** để chép dữ liệu giữa Kafka và hệ thống ngoài. **Source** đưa dữ liệu vào Kafka, **sink** đưa ra.
 > - **Connector** là cấu hình, **task** là đơn vị chạy song song, **worker** là tiến trình JVM chứa task.
 > - Chuỗi xử lý: connector ↔ **SMT** (biến đổi từng record) ↔ **converter** (đổi object thành bytes).

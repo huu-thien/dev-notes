@@ -5,7 +5,7 @@ status: done
 
 # Queue và xử lý bất đồng bộ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Việc chậm, dễ lỗi hoặc không cần kết quả ngay thì **đẩy vào queue**, worker xử lý sau.
 > - Đa số hệ thống là **at-least-once**: consumer phải **idempotent**.
 > - Retry có backoff, hết lượt vào **dead-letter queue**.

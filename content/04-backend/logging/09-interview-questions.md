@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn Logging và Observability
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Trả lời bằng tình huống: thấy gì, đo gì, khoanh vùng thế nào.
 
 ## Mục lục

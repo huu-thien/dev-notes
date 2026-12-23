@@ -5,7 +5,7 @@ status: done
 
 # Module, controller, provider
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Module** là ranh giới đóng gói: provider chỉ thấy được bên trong module, trừ khi được `exports` và module kia `imports`.
 > - **Controller** ánh xạ HTTP request vào method. Không chứa nghiệp vụ.
 > - **Provider** (service, repository, factory, helper) là thứ DI container tạo và tiêm. Mặc định là **singleton**.

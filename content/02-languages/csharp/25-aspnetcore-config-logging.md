@@ -5,7 +5,7 @@ status: done
 
 # Cấu hình, logging và tracing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cấu hình gộp từ nhiều nguồn; nguồn **ưu tiên cao hơn ghi đè**.
 > - Môi trường chọn bằng `ASPNETCORE_ENVIRONMENT` / `DOTNET_ENVIRONMENT`.
 > - Log bằng `ILogger<T>` với **message template**, không nội suy chuỗi.

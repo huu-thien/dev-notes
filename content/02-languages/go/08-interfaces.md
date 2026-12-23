@@ -5,7 +5,7 @@ status: done
 
 # Go: interface, type assertion và bẫy nil interface
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Interface mô tả **hành vi** (tập method). Kiểu nào đủ method thì **tự động** thoả, không có `implements`.
 > - Đây là **structural typing kiểm tra lúc biên dịch**, thường gọi là "duck typing tĩnh".
 > - Giá trị interface là cặp **(kiểu động, giá trị)**. Nó chỉ `== nil` khi **cả hai** rỗng.

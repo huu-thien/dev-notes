@@ -5,7 +5,7 @@ status: done
 
 # Validation và serialization
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kiểu TypeScript **không kiểm tra gì lúc runtime**. Dữ liệu từ ngoài phải được validate.
 > - Hai hướng: `ValidationPipe` + `class-validator` (DTO là class), hoặc **Standard Schema** (Zod, Valibot, ArkType) + `StandardSchemaValidationPipe` (mới từ NestJS 12).
 > - Serialization là chiều ra: lọc trường nhạy cảm bằng `ClassSerializerInterceptor` hoặc `StandardSchemaSerializerInterceptor`.

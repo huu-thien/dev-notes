@@ -5,7 +5,7 @@ status: done
 
 # Debezium và Change Data Capture
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **CDC** đọc **transaction log** của database (PostgreSQL WAL, MySQL binlog) thay vì query lại bảng, nên thấy cả delete và đúng thứ tự commit.
 > - **Debezium** là bộ source connector chạy trên Kafka Connect. Mặc định: **snapshot** rồi **streaming**, giao nhận **at-least-once**.
 > - PostgreSQL: **replication slot** giữ WAL lại cho tới khi connector xác nhận. Connector chết lâu là đĩa database đầy.

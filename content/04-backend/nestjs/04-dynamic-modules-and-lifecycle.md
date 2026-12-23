@@ -5,7 +5,7 @@ status: done
 
 # Dynamic module, lifecycle hook và lazy loading
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Dynamic module** là module nhận tham số: một static method trả về object `{ module, providers, exports }`.
 > - Quy ước tên: `forRoot` (cấu hình một lần cho cả app), `register` (mỗi nơi import một cấu hình), `forFeature` (bổ sung dựa trên `forRoot`).
 > - Hook khởi động: `onModuleInit` → `onApplicationBootstrap`. Hook tắt chỉ chạy theo signal khi gọi `app.enableShutdownHooks()`.

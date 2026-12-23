@@ -5,7 +5,7 @@ status: done
 
 # Class, constructor và property
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Class gom **dữ liệu** (field) và **hành vi** (method); đóng gói bằng access modifier.
 > - **Property** là cặp accessor trông như field; `init`, `required` và `field` giúp viết gọn mà vẫn an toàn.
 > - **Primary constructor** (C# 12) đưa tham số lên ngay khai báo class.

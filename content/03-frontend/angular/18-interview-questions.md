@@ -5,7 +5,7 @@ status: done
 
 # Angular: Câu hỏi phỏng vấn
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Người phỏng vấn thường hỏi: change detection, signals so với RxJS, DI, lifecycle, router, forms, SSR, hiệu năng. Trả lời theo Angular 22 và nói được cách cũ khi được hỏi. Câu hỏi chi tiết nằm cuối mỗi bài.
 
 ## Mục lục

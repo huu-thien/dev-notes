@@ -5,7 +5,7 @@ status: done
 
 # Go: cài đặt, go mod và toolchain
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Go là ngôn ngữ **static typed**, biên dịch ra **một file binary native**, có garbage collector. Không cần cài runtime trên máy chạy.
 > - **Module** là đơn vị quản lý dependency, khai báo bằng `go.mod` (tương đương `package.json` / `.csproj`). `go.sum` lưu checksum.
 > - Một lệnh `go` làm hết: build, run, test, format, vet, quản lý dependency.

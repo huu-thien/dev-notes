@@ -1,4 +1,4 @@
-// Chặng consumer và consumer group của CCDAK. Đối chiếu kafka.apache.org/44 ngày 2026-12-23.
+// Part consumer và consumer group của CCDAK. Đối chiếu kafka.apache.org/44 ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

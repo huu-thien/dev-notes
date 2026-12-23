@@ -5,7 +5,7 @@ status: done
 
 # MQTT với Node.js, TypeScript và NestJS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thư viện phổ biến: **MQTT.js** (package `mqtt`, dòng 5.x, có sẵn type TypeScript).
 > - Mặc định cần nhớ: `protocolVersion: 4` (3.1.1), `clean: true`, `reconnectPeriod: 1000` ms.
 > - Kết nối một lần, dùng chung. Xử lý lỗi, subscribe lại, will, đóng gọn khi shutdown.

@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
+import { dropPager } from './drop-pager.mjs';
 
 const ROOT = path.resolve('..', 'content');
 const OUT = path.resolve('lib', 'generated');
@@ -81,7 +82,7 @@ for (const file of walk(ROOT).sort(collator.compare)) {
     .replace(/[*`\\]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim() || fileTitle;
   const parts = rel.replace(DOC, '').split('/');
   const slug = unique(parts.map(slugify).join('/'));
-  pages.push({ rel, slug, title, hidden: SKIP.test(name), done: data.status === 'done', body, hasH1: /^\s*#\s/.test(body) });
+  pages.push({ rel, slug, title, hidden: SKIP.test(name), done: data.status === 'done', body: isDoc ? dropPager(body) : body, hasH1: /^\s*#\s/.test(body) });
 }
 
 const tree = [];

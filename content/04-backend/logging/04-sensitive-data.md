@@ -5,7 +5,7 @@ status: done
 
 # Che dữ liệu nhạy cảm trong log
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Log được sao chép sang nhiều nơi, nhiều người đọc, giữ lâu: coi như **dữ liệu có thể lộ**.
 > - Tốt nhất là **không đưa vào log**; che (redact) là lưới an toàn.
 > - Ưu tiên **allowlist** field được ghi hơn là denylist.

@@ -5,7 +5,7 @@ status: done
 
 # Nginx: TLS, HTTP/2, HTTP/3, cache và rate limit
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - TLS terminate tại nginx; mặc định đã chỉ bật TLS 1.2 và 1.3. Dùng `http2 on;`, không dùng `listen ... http2` nữa.
 > - HTTP/3 có từ 1.25 nhưng module vẫn ghi là **thử nghiệm**.
 > - Certificate tự động bằng certbot hoặc module **ACME** của nginx (`nginx-module-acme`).

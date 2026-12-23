@@ -5,7 +5,7 @@ status: done
 
 # Tối ưu query
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Đo trước**: tìm query tốn nhiều tổng thời gian, xem plan thật, mới sửa.
 > - Thứ tự hay hiệu quả: bớt việc thừa (N+1, cột, dòng) → sửa query → index → mô hình dữ liệu → hạ tầng.
 > - Điều kiện phải **sargable**: để cột trần, không bọc hàm.

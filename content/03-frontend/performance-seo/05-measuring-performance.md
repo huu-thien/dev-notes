@@ -5,7 +5,7 @@ status: done
 
 # Đo performance: lab, field, web-vitals, Lighthouse CI
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Field** (RUM, CrUX) cho biết người dùng đang khổ ở đâu. **Lab** (Lighthouse, DevTools) để tái hiện và sửa.
 > - Quy trình: đo → tìm nút thắt → sửa một thứ → đo lại → chặn tái phát bằng budget.
 > - Phiên bản áp dụng (22/12/2026): `web-vitals` **6.2.3**, `lighthouse` **13.9.1**, `@lhci/cli` **0.18.0**.

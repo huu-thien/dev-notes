@@ -5,7 +5,7 @@ status: done
 
 # Event loop, libuv và thread pool phía Node.js
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - libuv chia mỗi vòng lặp thành các **phase**: timers → pending → idle/prepare → **poll** → check → close.
 > - Giữa mỗi callback, Node chạy hết **`process.nextTick` queue** rồi đến **microtask queue** (Promise).
 > - **Thread pool** (mặc định 4) phục vụ `fs`, `dns.lookup`, một phần `crypto` và `zlib`. Network **không** dùng pool.

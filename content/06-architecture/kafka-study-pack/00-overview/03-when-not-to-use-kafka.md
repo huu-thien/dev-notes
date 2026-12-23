@@ -5,7 +5,7 @@ status: done
 
 # Khi nào KHÔNG nên dùng Kafka?
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - "Dùng được Kafka" khác với "nên dùng Kafka".
 > - Tín hiệu quá tay: một producer một consumer, không cần replay, throughput thấp, cần trả lời ngay.
 > - Chi phí là cụ thể: cluster, kiến thức vận hành, capacity planning, khó đổi thiết kế partition.

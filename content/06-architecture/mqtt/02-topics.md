@@ -5,7 +5,7 @@ status: done
 
 # MQTT topic: cú pháp, wildcard và thiết kế
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Topic là chuỗi UTF-8 phân tầng bằng `/`, **phân biệt hoa thường**, không cần tạo trước.
 > - `+` khớp đúng **một tầng**, `#` khớp **mọi tầng còn lại** (kể cả tầng cha) và chỉ đứng cuối. Wildcard chỉ dùng khi subscribe.
 > - Topic bắt đầu bằng `$` không bị `#` hay `+` ở tầng đầu khớp.

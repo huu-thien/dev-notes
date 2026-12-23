@@ -5,7 +5,7 @@ status: done
 
 # Pipeline, transaction, Lua script và Functions
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Pipeline**: gửi nhiều lệnh một lượt để tiết kiệm round trip. **Không** atomic.
 > - **MULTI/EXEC**: các lệnh chạy liền nhau, không bị chen ngang. **Không rollback**.
 > - **WATCH**: optimistic lock, key đổi thì `EXEC` trả `nil`.

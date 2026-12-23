@@ -5,7 +5,7 @@ status: done
 
 # Angular: Dependency Injection
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Class **khai báo** thứ nó cần, **injector** tạo và cung cấp.
 > - `@Service()` (v22) cho service singleton, `@Injectable` khi cần cấu hình nâng cao. Lấy bằng `inject()`.
 > - Injector phân cấp: element trước, rồi environment. Khai ở component thì mỗi instance một bản.

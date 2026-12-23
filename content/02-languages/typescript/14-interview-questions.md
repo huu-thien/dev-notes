@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: câu hỏi phỏng vấn tổng hợp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trả lời theo mẫu: định nghĩa ngắn, **vì sao**, ví dụ, đánh đổi.
 > - Ba ý xuyên suốt: kiểu bị xoá lúc runtime; structural typing; narrowing theo control flow.
 > - Mỗi bài trong phần này còn có câu hỏi riêng ở cuối.

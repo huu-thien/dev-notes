@@ -5,7 +5,7 @@ status: done
 
 # EXPLAIN và EXPLAIN ANALYZE
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `EXPLAIN` in plan và **ước lượng**. `EXPLAIN ANALYZE` **chạy thật** và in số đo.
 > - `cost` là đơn vị tương đối, **không phải mili giây**.
 > - `actual time` và `rows` là **trung bình mỗi loop**. Nhân với `loops`.

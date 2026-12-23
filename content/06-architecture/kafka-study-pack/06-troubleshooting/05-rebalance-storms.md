@@ -5,7 +5,7 @@ status: done
 
 # Rebalance storms
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Storm = group rebalance **liên tục**, không ổn định lại được.
 > - Nguyên nhân chính: xử lý vượt giới hạn thời gian, crash loop, deploy, autoscaler, session timeout quá chặt.
 > - Giảm thiệt hại: **cooperative** hoặc **KIP-848**, **static membership**, autoscale có cooldown.

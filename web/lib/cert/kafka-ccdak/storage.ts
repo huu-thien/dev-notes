@@ -1,4 +1,4 @@
-// Chặng lưu trữ, sao chép và độ bền (hướng CCDAK). Tra từ kafka.apache.org (docs 4.4) ngày 2026-12-23.
+// Part lưu trữ, sao chép và độ bền (hướng CCDAK). Tra từ kafka.apache.org (docs 4.4) ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

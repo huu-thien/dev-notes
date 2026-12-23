@@ -5,7 +5,7 @@ status: done
 
 # Key Design: key quyết định thứ tự và phân bố tải
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Java producer: `partition = toPositive(murmur2(keyBytes)) % số_partition`.
 > - **Cùng key → cùng partition → có thứ tự**, miễn là số partition không đổi và mọi producer dùng **cùng hàm hash, cùng cách serialize key**.
 > - Chọn key là **entity nhỏ nhất** cần giữ thứ tự. Key càng ít giá trị hoặc càng lệch thì càng dễ hot partition.

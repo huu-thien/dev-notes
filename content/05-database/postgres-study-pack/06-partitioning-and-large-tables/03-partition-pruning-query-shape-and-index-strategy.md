@@ -5,7 +5,7 @@ status: done
 
 # Partition pruning, query shape và index
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Pruning cần điều kiện **trực tiếp trên partition key**. Bọc key trong hàm hay ép kiểu là mất pruning.
 > - Pruning xảy ra ở ba thời điểm: lúc lập plan, lúc khởi tạo executor (`Subplans Removed`), lúc đang chạy (`never executed`).
 > - Pruning dựa trên ranh giới partition, **không** dựa trên index. Trong partition còn lại vẫn cần index.

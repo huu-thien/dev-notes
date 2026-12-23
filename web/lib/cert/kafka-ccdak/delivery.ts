@@ -1,4 +1,4 @@
-// Chặng đảm bảo giao nhận của CCDAK. Đối chiếu kafka.apache.org/44 ngày 2026-12-23.
+// Part đảm bảo giao nhận của CCDAK. Đối chiếu kafka.apache.org/44 ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

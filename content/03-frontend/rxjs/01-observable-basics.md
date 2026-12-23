@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Observable, Observer, Subscription
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Observable** là một *công thức* phát ra 0..n giá trị theo thời gian, rồi có thể kết thúc bằng `complete` hoặc `error`.
 > - Observable thường (**cold**) không làm gì cho tới khi có `subscribe`. Mỗi lần subscribe chạy công thức **một lần riêng**.
 > - **Observer** là bộ callback `next` / `error` / `complete`. **Subscription** dùng để hủy và dọn tài nguyên.

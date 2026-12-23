@@ -5,7 +5,7 @@ status: done
 
 # HTTP: method, status, header, HTTP/2 và HTTP/3
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - HTTP là giao thức **request/response**, **stateless**: mỗi request tự mang đủ thông tin để server xử lý.
 > - **Ngữ nghĩa** (method, status, header) nằm ở RFC 9110 và giống nhau cho HTTP/1.1, HTTP/2, HTTP/3. Ba phiên bản chỉ khác cách **đóng gói và vận chuyển**.
 > - `GET`, `HEAD`, `OPTIONS`, `QUERY` là **safe**. Thêm `PUT`, `DELETE` vào thì được nhóm **idempotent**. `POST`, `PATCH` không được đảm bảo.

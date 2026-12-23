@@ -5,7 +5,7 @@ status: done
 
 # Effects
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Effect dùng để **đồng bộ component với hệ thống bên ngoài React**: network, timer, subscription, DOM API, widget.
 > - `useEffect(setup, deps)`: `setup` chạy sau commit; hàm nó trả về (**cleanup**) chạy trước lần setup kế tiếp và khi unmount.
 > - Dependency là **mọi giá trị reactive** mà effect đọc, không phải thứ bạn "chọn" để kích hoạt.

@@ -5,7 +5,7 @@ status: done
 
 # Composite index, covering index và thứ tự
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Index `(a, b, c)` sắp theo `a`, trong cùng `a` theo `b`, rồi `c`.
 > - Quy tắc: cột lọc **`=`** trước, rồi cột **sort hoặc range**.
 > - Thiếu cột đầu thì index gần như vô dụng (bản 18 có skip scan giúp một phần).

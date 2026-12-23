@@ -1,4 +1,4 @@
-// Chặng mạng VPC của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
+// Part mạng VPC của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
 // Giá là ví dụ công bố cho một Region (chủ yếu US East), thay đổi theo Region và thời gian.
 import type { Stage } from '../types';
 

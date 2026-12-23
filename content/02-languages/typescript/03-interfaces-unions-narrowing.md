@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: interface, type alias, union và narrowing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `interface` và `type` đều đặt tên cho kiểu object. `interface` **merge** và `extends` được; `type` viết được union, tuple, mapped, conditional.
 > - `A | B`: là A **hoặc** B, chỉ dùng được phần chung. `A & B`: vừa A vừa B.
 > - **Narrowing** là TypeScript thu hẹp kiểu theo luồng code (`typeof`, `in`, `instanceof`, so sánh).

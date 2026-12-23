@@ -5,7 +5,7 @@ status: done
 
 # 08 — Connection Management
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi connection PostgreSQL là một process. Mở mới thì đắt, mở quá nhiều thì database chậm.
 > - Pooling giới hạn số backend thật. PgBouncer transaction pooling tiết kiệm nhất nhưng đổi ngữ nghĩa session.
 > - Pool size tính theo năng lực database. Request dư nên chờ ở pool, có timeout.

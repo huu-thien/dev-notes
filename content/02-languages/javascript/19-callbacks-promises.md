@@ -5,7 +5,7 @@ status: done
 
 # Đồng bộ, bất đồng bộ, callback và Promise
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Code **đồng bộ** chạy xong dòng này mới sang dòng sau. Code **bất đồng bộ** đăng ký việc rồi đi tiếp.
 > - **Promise** đại diện kết quả tương lai: `pending` → `fulfilled` hoặc `rejected`, chỉ đổi **một lần**.
 > - `then`/`catch`/`finally` trả **promise mới**, nên nối chuỗi được.

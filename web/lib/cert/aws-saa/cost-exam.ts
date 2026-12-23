@@ -1,4 +1,4 @@
-// Chặng tối ưu chi phí và cách làm đề của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá ngày 2026-12-23.
+// Part tối ưu chi phí và cách làm đề của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {
@@ -489,7 +489,7 @@ Hai đáp án đều chạy được thì khác nhau ở tiêu chí: đọc lạ
 
 ## Luyện
 - Làm đề tính giờ ở trang **thi thử**.
-- Ghi lý do **từng đáp án sai** là sai; lỗi lặp lại cho biết chặng cần học lại.
+- Ghi lý do **từng đáp án sai** là sai; lỗi lặp lại cho biết part cần học lại.
 - Chỉ nên đi thi khi điểm thử ổn định trên ngưỡng một khoảng rõ rệt, ở đề chưa gặp.
 
 ## Kiến thức đổi mà đề có thể chưa theo

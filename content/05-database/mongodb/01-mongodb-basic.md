@@ -5,7 +5,7 @@ status: done
 
 # MongoDB: tổng quan và document model
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - MongoDB là database **document-oriented**: dữ liệu là **document BSON** (giống JSON, nhiều kiểu hơn) nằm trong **collection**.
 > - Schema linh hoạt nhưng **không nên vô tổ chức**: thiết kế theo **cách ứng dụng đọc/ghi**.
 > - Production chạy **replica set** (HA), dữ liệu lớn thì **sharding**.

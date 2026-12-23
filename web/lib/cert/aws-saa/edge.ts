@@ -1,4 +1,4 @@
-// Chặng DNS và edge của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
+// Part DNS và edge của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
 // Giá là giá công bố tại thời điểm tra, có thể thay đổi.
 import type { Stage } from '../types';
 

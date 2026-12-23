@@ -5,7 +5,7 @@ status: done
 
 # async, await và Task
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `async/await` giúp **không chặn thread** khi chờ IO; nó không tự tạo thread mới.
 > - Method async chạy **đồng bộ** cho đến `await` đầu tiên chưa xong, rồi trả `Task` cho người gọi.
 > - Phần sau `await` chạy tiếp trên `SynchronizationContext` đã bắt (UI) hoặc thread pool (ASP.NET Core, console).

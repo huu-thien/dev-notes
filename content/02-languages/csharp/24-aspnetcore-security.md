@@ -5,7 +5,7 @@ status: done
 
 # Authentication và Authorization trong ASP.NET Core
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Authentication**: bạn là ai → tạo ra `ClaimsPrincipal`. **Authorization**: bạn được làm gì.
 > - Cách xác thực được đăng ký thành **scheme** (cookie, JWT bearer...) do **handler** thực hiện.
 > - Phân quyền theo role, claim, hoặc **policy** (requirement + handler).

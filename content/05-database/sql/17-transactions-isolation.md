@@ -5,7 +5,7 @@ status: done
 
 # Transaction, ACID và isolation
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Transaction là nhóm thao tác **thành công cùng nhau hoặc không có gì**.
 > - PostgreSQL mặc định `READ COMMITTED`: mỗi **câu lệnh** thấy một snapshot mới.
 > - `REPEATABLE READ`: cả transaction một snapshot. `SERIALIZABLE`: kết quả như chạy lần lượt.

@@ -5,7 +5,7 @@ status: done
 
 # Grafana, alerting, SLO và xử lý sự cố
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Grafana** hiển thị từ nhiều data source; quản dashboard bằng code (provisioning, Git Sync).
 > - **Alertmanager** gom, khử trùng, định tuyến, tắt tiếng cảnh báo.
 > - **SLI** là số đo, **SLO** là mục tiêu, **SLA** là cam kết có chế tài. `error budget = 1 - SLO`.

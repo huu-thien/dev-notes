@@ -5,7 +5,7 @@ status: done
 
 # RxJS: switchMap, mergeMap, concatMap, exhaustMap
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Cả bốn đều biến mỗi giá trị nguồn thành một **inner Observable** rồi gộp kết quả. Chúng chỉ khác ở câu hỏi: **giá trị mới đến khi inner cũ chưa xong thì làm gì?**
 > - `switchMap`: **hủy** cái cũ, chạy cái mới.
 > - `mergeMap`: chạy **song song**.

@@ -5,7 +5,7 @@ status: done
 
 # Broker, Cluster, Replication
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Broker** là một server Kafka. **Cluster** là nhiều broker, metadata do **KRaft controller** quản lý (ZooKeeper đã bị bỏ từ 4.0).
 > - Mỗi partition có nhiều **replica** trên các broker khác nhau: một **leader**, còn lại là **follower**.
 > - **ISR** là tập replica đang theo kịp leader. Cấu hình phổ biến cho dữ liệu quan trọng: `replication.factor=3`, `min.insync.replicas=2`, `acks=all`.

@@ -5,7 +5,7 @@ status: done
 
 # Event và Event Streaming
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Event** là bản ghi bất biến về một **sự thật đã xảy ra** tại một thời điểm. **Command** là yêu cầu ai đó làm gì.
 > - **Event stream** là chuỗi event không có điểm kết thúc, có thứ tự **trong từng partition**, đọc lại được trong thời gian còn lưu.
 > - Trạng thái hiện tại là thứ **suy ra** được từ chuỗi event, không phải ngược lại.

@@ -5,7 +5,7 @@ status: done
 
 # Schema design: embed, reference và pattern
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thiết kế theo **truy vấn**: dữ liệu đọc cùng nhau thì nằm cùng nhau.
 > - **Embed** khi quan hệ 1-1, 1-ít, đọc cùng cha. **Reference** khi tập con lớn, tăng vô hạn, dùng chung hoặc truy vấn độc lập.
 > - Tránh **unbounded array** và document khổng lồ.

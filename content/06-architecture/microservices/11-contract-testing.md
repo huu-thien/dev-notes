@@ -5,7 +5,7 @@ status: done
 
 # Contract testing giữa các service
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - E2E toàn hệ thống chậm và chập chờn. **Contract test** kiểm riêng từng bên với một hợp đồng chung.
 > - **Consumer-driven** (Pact): consumer ghi ra điều nó thật sự dùng, provider phải thoả.
 > - **Schema-based** (OpenAPI, Protobuf, Avro): kiểm breaking change theo đặc tả.

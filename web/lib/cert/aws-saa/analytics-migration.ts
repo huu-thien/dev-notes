@@ -1,4 +1,4 @@
-// Chặng ingestion, analytics và migration của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá ngày 2026-12-23.
+// Part ingestion, analytics và migration của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {
@@ -549,7 +549,7 @@ NAS 20 TB, đường 1 Gbps, phải chuyển xong trong 1 tuần và đồng b�
 - Lưu trữ dài hạn → ghi thẳng class Glacier.
 
 ## Storage Gateway nhắc nhanh
-S3 File Gateway (NFS/SMB, object nằm ở S3), Volume Gateway (iSCSI block, snapshot lên AWS), Tape Gateway (thay băng từ cho phần mềm backup). Chi tiết ở chặng storage.
+S3 File Gateway (NFS/SMB, object nằm ở S3), Volume Gateway (iSCSI block, snapshot lên AWS), Tape Gateway (thay băng từ cho phần mềm backup). Chi tiết ở part storage.
 
 ## Mẹo đề thi
 - "Đồng bộ định kỳ NFS sang EFS/S3" → DataSync.

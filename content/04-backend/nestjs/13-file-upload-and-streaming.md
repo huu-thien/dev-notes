@@ -5,7 +5,7 @@ status: done
 
 # File upload, streaming và SSE
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Express: upload qua `FileInterceptor` (Multer). Multer **không giới hạn kích thước mặc định**.
 > - Không tin `filename` và `mimetype` từ client.
 > - Trả file lớn bằng `StreamableFile`; đẩy sự kiện một chiều bằng `@Sse()`.

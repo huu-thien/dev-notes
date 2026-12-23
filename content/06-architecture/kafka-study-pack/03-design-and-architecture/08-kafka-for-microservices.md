@@ -5,7 +5,7 @@ status: done
 
 # Kafka cho microservices
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kafka là **event backbone**: service công bố sự thật đã xảy ra, ai quan tâm tự đọc. Lợi ích là decoupling theo **thời gian** và **topology**.
 > - **Event** (đã xảy ra) hợp với Kafka. **Command** cần trả lời ngay thì dùng HTTP/gRPC.
 > - Ghi DB rồi publish là **dual write**: dùng transactional outbox hoặc CDC.

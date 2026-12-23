@@ -5,7 +5,7 @@ status: done
 
 # Cài đặt và cấu trúc dự án Next.js 16
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cần **Node.js 20.9 trở lên** và **TypeScript 5.1 trở lên**.
 > - Tạo dự án: `pnpm create next-app@latest`. Mặc định đã bật TypeScript, Tailwind CSS, App Router, Turbopack và Cache Components.
 > - `next build` **không còn chạy lint**. `next lint` đã bị gỡ, hãy chạy ESLint hoặc Biome trực tiếp.

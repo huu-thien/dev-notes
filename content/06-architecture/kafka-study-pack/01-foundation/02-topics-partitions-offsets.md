@@ -5,7 +5,7 @@ status: done
 
 # Kafka: Topic, Partition, Offset
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Topic** là tên logic để phân loại event. Dữ liệu thật nằm trong các **partition**.
 > - **Partition** là một log chỉ ghi nối đuôi (append-only). Đây là đơn vị của **thứ tự**, **song song** và **replication**.
 > - **Offset** là số thứ tự của record **trong một partition**. Định danh đầy đủ là `(topic, partition, offset)`.

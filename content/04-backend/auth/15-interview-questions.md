@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn Authentication và Security
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Câu trả lời tốt thường đi theo: **định nghĩa → cơ chế → đánh đổi → cách bạn triển khai**. Đừng chỉ nói "dùng JWT": hãy nói lưu ở đâu, hết hạn bao lâu, thu hồi thế nào.
 
 ## Mục lục

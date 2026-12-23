@@ -5,7 +5,7 @@ status: done
 
 # npm, package.json và khởi tạo dự án TypeScript
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `package.json` khai báo dependency và script, **lockfile** ghi đúng phiên bản đã cài. Commit cả hai.
 > - CI dùng **`npm ci`**, không dùng `npm install`.
 > - `^1.2.3` nhận minor và patch mới, `~1.2.3` chỉ nhận patch.

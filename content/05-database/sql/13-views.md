@@ -5,7 +5,7 @@ status: done
 
 # View và materialized view
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **View** là câu query được đặt tên. Không lưu dữ liệu, mỗi lần đọc chạy lại.
 > - **Materialized view** lưu kết quả ra đĩa, đọc nhanh nhưng **cũ** cho đến khi `REFRESH`.
 > - View đơn giản ghi được. View dùng để giới hạn cột, dòng người dùng được thấy.

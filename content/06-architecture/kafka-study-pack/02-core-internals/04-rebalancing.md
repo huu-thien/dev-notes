@@ -5,7 +5,7 @@ status: done
 
 # Rebalancing: classic, giao thức mới (KIP-848) và share groups
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Rebalance là việc **chia lại partition** giữa các consumer của một group.
 > - Có hai giao thức. **Classic** (mặc định phía client) tính assignment ở client. **Consumer** (KIP-848, GA từ 4.0) tính ở broker và chỉ động tới phần cần đổi.
 > - Bật giao thức mới bằng `group.protocol=consumer`.

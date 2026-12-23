@@ -5,7 +5,7 @@ status: done
 
 # Ref, DOM và portal
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `useRef` cho một hộp `{ current }` **giữ nguyên qua các render**; sửa nó **không** gây render.
 > - Không đọc/ghi `ref.current` trong lúc render.
 > - React 19: `ref` là **prop bình thường** của function component, không cần `forwardRef`.

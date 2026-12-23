@@ -5,7 +5,7 @@ status: done
 
 # Terraform: state, module và quy trình nhóm
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **State** ánh xạ địa chỉ trong code với tài nguyên thật; chứa cả dữ liệu nhạy cảm.
 > - Nhóm phải dùng **remote backend** có mã hoá, versioning và **lock**. S3: `use_lockfile = true`, DynamoDB lock đã deprecated.
 > - Đổi tên bằng `moved`, nhập tài nguyên có sẵn bằng `import`, thôi quản lý bằng `removed`.

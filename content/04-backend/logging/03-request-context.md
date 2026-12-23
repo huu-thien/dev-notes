@@ -5,7 +5,7 @@ status: done
 
 # Request context: correlation ID và AsyncLocalStorage
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Server xử lý xen kẽ nhiều request, log trộn vào nhau. **Request ID** gom chúng lại.
 > - **`AsyncLocalStorage`** (`node:async_hooks`) giữ ngữ cảnh theo chuỗi bất đồng bộ, không phải truyền tham số qua mọi hàm.
 > - ID phải **truyền tiếp** qua HTTP header và message queue. Chuẩn liên service là `traceparent` (W3C Trace Context).

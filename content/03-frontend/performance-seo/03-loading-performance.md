@@ -5,7 +5,7 @@ status: done
 
 # Loading performance: resource hints, ảnh, font, bundle
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thứ tự ưu tiên: **bỏ bớt** → **nén/thu nhỏ** → **tải sau** → **tải sớm** đúng thứ quan trọng.
 > - Ảnh LCP: có trong HTML, không lazy, `fetchpriority="high"`.
 > - Preload quá nhiều thì không còn gì được ưu tiên.

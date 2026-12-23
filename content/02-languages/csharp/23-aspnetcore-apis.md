@@ -5,7 +5,7 @@ status: done
 
 # Minimal API và Controller
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Hai cách viết API: **Minimal API** (hàm gắn vào route) và **Controller** (class + attribute).
 > - Tham số được **bind** từ route, query, header, body, DI.
 > - `[ApiController]` tự trả 400 khi model không hợp lệ.

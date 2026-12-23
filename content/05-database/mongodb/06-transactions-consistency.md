@@ -5,7 +5,7 @@ status: done
 
 # Transaction, read concern, write concern
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Một document đã atomic. **Transaction** cần khi phải sửa nhiều document cùng lúc, chạy trên replica set hoặc sharded cluster.
 > - **Write concern**: bao nhiêu node xác nhận ghi. Mặc định `w: "majority"`.
 > - **Read concern**: độ "bền" của dữ liệu đọc. Mặc định `local`.

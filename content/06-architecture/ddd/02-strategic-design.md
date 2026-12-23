@@ -5,7 +5,7 @@ status: done
 
 # Strategic design: subdomain, bounded context, context map
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Domain** là lĩnh vực doanh nghiệp hoạt động, chia thành **core**, **supporting** và **generic subdomain**.
 > - **Ubiquitous language**: một bộ thuật ngữ mà expert, tài liệu, code và test cùng dùng.
 > - **Bounded context**: ranh giới trong đó một từ chỉ có **một nghĩa** và một model nhất quán.

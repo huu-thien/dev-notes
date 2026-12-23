@@ -5,7 +5,7 @@ status: done
 
 # MFA: xác thực đa yếu tố
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - MFA yêu cầu ≥ 2 yếu tố **khác loại**, nên lộ mật khẩu chưa đủ để vào.
 > - Độ mạnh: **passkey / security key** (chống phishing) > TOTP, push có number matching > SMS. Email không được NIST chấp nhận làm yếu tố out-of-band.
 > - **TOTP** = HMAC(secret, số khoảng 30 giây), lấy 6 chữ số.

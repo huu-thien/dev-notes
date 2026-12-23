@@ -5,7 +5,7 @@ status: done
 
 # Linux cơ bản: filesystem, user và quyền
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mọi thứ nằm trong **một cây thư mục** bắt đầu từ `/`. Đĩa, thiết bị, thông tin kernel đều được **mount** vào cây đó.
 > - Tên file chỉ là một mục trong thư mục trỏ tới **inode**. Metadata và quyền nằm ở inode, không nằm ở tên.
 > - Mỗi process chạy với một **UID/GID**. Kernel so với owner, group, others của file rồi mới cho `r`, `w`, `x`.

@@ -5,7 +5,7 @@ status: done
 
 # Repository, Application Service, transaction và outbox
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Repository** cho cảm giác một "bộ sưu tập" aggregate: mỗi aggregate root một repository.
 > - **Application Service** điều phối một use case: nạp → gọi domain → lưu. Không chứa luật.
 > - **Transaction** bao một use case, thường một aggregate.

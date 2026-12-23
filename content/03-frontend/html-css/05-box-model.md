@@ -5,7 +5,7 @@ status: done
 
 # Box model, formatting context, float và overflow
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi hộp gồm **content → padding → border → margin**.
 > - `content-box` (mặc định): `width` chỉ tính content. `border-box`: `width` gồm cả padding và border.
 > - Margin dọc của block trong normal flow có thể **collapse**.

@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import StageRail from '@/components/cert/StageRail';
 import StageView from '@/components/cert/StageView';
 import { COURSES } from '@/lib/cert/courses';
+import { partName } from '@/lib/cert/meta';
 
 type Props = { params: Promise<{ course: string; stage: string }> };
 
@@ -37,13 +38,13 @@ export default async function StagePage({ params }: Props) {
         <h1>{stage.title}</h1>
         <p className="lead">{stage.summary}</p>
       </header>
-      {/* key: đổi chặng thì làm mới toàn bộ trạng thái bài học, kịch bản, câu hỏi. */}
+      {/* key: đổi part thì làm mới toàn bộ trạng thái bài học, kịch bản, câu hỏi. */}
       <StageView key={`${course.id}/${stage.id}`} courseId={course.id} stage={stage} />
-      <nav className="stage-pager" aria-label="Chặng trước và sau">
-        {prev?.ready ? <Link href={`${base}/${prev.id}/`}><small>Chặng trước</small>{prev.title}</Link> : <span />}
+      <nav className="stage-pager" aria-label="Part trước và sau">
+        {prev?.ready ? <Link href={`${base}/${prev.id}/`}><small>Part trước</small>{partName(prev.title)}</Link> : <span />}
         {next?.ready
-          ? <Link className="next" href={`${base}/${next.id}/`}><small>Chặng sau</small>{next.title}</Link>
-          : <Link className="next" href={`${base}/exam/`}><small>Hết chặng</small>Thi thử {course.code}</Link>}
+          ? <Link className="next" href={`${base}/${next.id}/`}><small>Part sau</small>{partName(next.title)}</Link>
+          : <Link className="next" href={`${base}/${course.exam ? 'exam' : 'vocab'}/`}><small>Hết part</small>{course.exam ? `Thi thử ${course.code}` : 'Từ vựng theo chủ đề'}</Link>}
       </nav>
     </div>
   );

@@ -1,4 +1,4 @@
-// Chặng nền tảng của SAA-C03. Tra exam guide, docs.aws.amazon.com và aws.amazon.com ngày 2026-12-23.
+// Part nền tảng của SAA-C03. Tra exam guide, docs.aws.amazon.com và aws.amazon.com ngày 2026-12-23.
 // Số Region, AZ, edge location tăng theo thời gian; đề thi không hỏi các con số này.
 import type { Stage } from '../types';
 
@@ -158,10 +158,10 @@ Trả thêm hạ tầng, phí truyền dữ liệu giữa Region, và xử lý r
 | AMI, EBS snapshot | Copy sang Region đích |
 
 ## RPO và RTO trong một câu
-**RPO** là lượng dữ liệu tối đa chấp nhận mất, tính bằng thời gian. **RTO** là thời gian tối đa để dịch vụ chạy lại. Ví dụ copy snapshot mỗi 6 giờ thì RPO tệ nhất khoảng 6 giờ cộng thời gian copy. Chặng DR sẽ đi sâu bốn chiến lược.
+**RPO** là lượng dữ liệu tối đa chấp nhận mất, tính bằng thời gian. **RTO** là thời gian tối đa để dịch vụ chạy lại. Ví dụ copy snapshot mỗi 6 giờ thì RPO tệ nhất khoảng 6 giờ cộng thời gian copy. Part DR sẽ đi sâu bốn chiến lược.
 
 ## Mẹo đề thi
-- "Dữ liệu phải ở trong một nước" → chọn Region đó, và chặn Region khác bằng **SCP** (chặng IAM).
+- "Dữ liệu phải ở trong một nước" → chọn Region đó, và chặn Region khác bằng **SCP** (part IAM).
 - "Rẻ nhất mà vẫn khôi phục được khi mất Region" → copy backup sang Region khác, chưa cần chạy song song.
 
 ## Bẫy thường gặp

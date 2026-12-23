@@ -5,7 +5,7 @@ status: done
 
 # Resilience: timeout, retry, circuit breaker
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mọi lời gọi qua mạng sẽ có lúc chậm hoặc lỗi. **Luôn đặt timeout.**
 > - **Retry** chỉ cho lỗi tạm thời và thao tác idempotent, có **exponential backoff + jitter** và giới hạn.
 > - **Circuit breaker** ngừng gọi dịch vụ đang hỏng. **Bulkhead** cô lập tài nguyên. **Fallback** giảm chức năng thay vì sập.

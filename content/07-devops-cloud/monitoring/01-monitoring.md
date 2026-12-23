@@ -5,7 +5,7 @@ status: done
 
 # Monitoring và observability cho hạ tầng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Monitoring** trả lời "có hỏng không"; **observability** giúp trả lời "vì sao", kể cả câu chưa nghĩ trước.
 > - Ba tín hiệu chính: **metric, log, trace**; thêm profile.
 > - Đo theo khung: **Four Golden Signals**, **RED** (dịch vụ), **USE** (tài nguyên).

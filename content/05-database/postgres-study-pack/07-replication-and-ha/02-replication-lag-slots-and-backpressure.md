@@ -5,7 +5,7 @@ status: done
 
 # Replication lag, slot và backpressure
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lag là một **pipeline**: send → write → flush → replay. Mỗi chặng có nguyên nhân và cách sửa riêng.
 > - **Replication slot** giữ WAL cho consumer. Consumer chết mà slot còn thì **đĩa primary đầy dần**.
 > - Đặt `max_slot_wal_keep_size` (PG13+) và `idle_replication_slot_timeout` (PG18+) làm lưới an toàn.

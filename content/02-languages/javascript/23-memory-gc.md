@@ -5,7 +5,7 @@ status: done
 
 # Bộ nhớ và garbage collection
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bộ nhớ được cấp phát tự động và thu hồi khi giá trị **không còn reachable** từ root.
 > - GC là **mark-and-sweep** có phân thế hệ, không phải đếm tham chiếu, nên vòng tham chiếu không gây leak.
 > - **Leak** trong JavaScript = còn giữ reference tới thứ không cần nữa.

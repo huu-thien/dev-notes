@@ -5,7 +5,7 @@ status: done
 
 # Kafka Streams
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kafka Streams là **thư viện Java** chạy trong ứng dụng của bạn, không phải cluster riêng.
 > - Điểm đáng giá là **xử lý có trạng thái**: state store cục bộ được sao lưu vào **changelog topic** nên phục hồi được.
 > - Đơn vị song song là **task**, số task theo **số partition**.

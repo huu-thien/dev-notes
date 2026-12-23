@@ -5,7 +5,7 @@ status: done
 
 # Express 5 và Fastify 5
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Middleware** là hàm `(req, res, next)` chạy theo thứ tự đăng ký. Không gọi `next()` và không trả response thì request **treo**.
 > - **Express 5** tự chuyển promise bị reject tới error handler, đổi cú pháp path và bỏ nhiều API cũ.
 > - **Fastify 5** có validate và serialize bằng JSON Schema, plugin có **đóng gói** (encapsulation), logger pino sẵn.

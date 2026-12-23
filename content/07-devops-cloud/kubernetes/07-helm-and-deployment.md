@@ -5,7 +5,7 @@ status: done
 
 # Kubernetes: Helm, Kustomize và chiến lược triển khai
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Helm** đóng gói manifest thành **chart** có tham số; mỗi lần cài là một **release** có lịch sử và rollback.
 > - **Helm 4** là dòng hiện hành (4.3.x); release mới mặc định dùng **server-side apply**. Helm 3 chỉ còn bản vá.
 > - **Kustomize** (có sẵn trong `kubectl -k`) phủ lớp thay đổi lên YAML thuần, không template.

@@ -5,7 +5,7 @@ status: done
 
 # Kafka Study Pack
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bộ tài liệu Kafka bằng tiếng Việt để **thiết kế, vận hành và gỡ lỗi**, không phải để ôn chứng chỉ.
 > - Viết theo **Apache Kafka 4.4** (KRaft, không còn ZooKeeper), tra cứu ngày 23/12/2026.
 > - Lệnh CLI được thử chủ yếu trên Kafka 3.8. Tính năng mới hơn được ghi "từ bản N".

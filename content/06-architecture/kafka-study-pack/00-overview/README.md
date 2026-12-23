@@ -5,7 +5,7 @@ status: done
 
 # 00. Overview
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Trả lời các câu hỏi lớn trước khi vào chi tiết: Kafka là gì, khi nào nên và không nên dùng, và các khái niệm nối với nhau ra sao.
 
 ## Thứ tự đọc

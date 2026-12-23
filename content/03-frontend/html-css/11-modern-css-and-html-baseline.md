@@ -5,7 +5,7 @@ status: done
 
 # CSS và HTML hiện đại theo Baseline
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Baseline** cho biết một tính năng đã có trên bộ browser chính (Chrome, Edge, Firefox, Safari, gồm cả mobile) chưa.
 > - **Newly**: vừa đủ bộ. **Widely**: đã đủ bộ được 30 tháng. **Limited**: còn thiếu ít nhất một browser.
 > - Widely thì dùng thẳng. Newly thì xét người dùng của bạn. Limited thì chỉ progressive enhancement với `@supports`.

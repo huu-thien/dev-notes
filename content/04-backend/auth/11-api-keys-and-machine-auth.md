@@ -5,7 +5,7 @@ status: done
 
 # API key và xác thực máy với máy
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **API key** định danh một **ứng dụng/tích hợp**, đơn giản nhưng là bí mật dài hạn.
 > - Sinh ngẫu nhiên, có **prefix**, **lưu hash**, có scope, hạn, xoay vòng, thu hồi.
 > - Mạnh hơn: **OAuth client credentials**, `private_key_jwt`, **mTLS**, **DPoP**, workload identity.

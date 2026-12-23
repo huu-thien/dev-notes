@@ -5,7 +5,7 @@ status: done
 
 # Hiểu lầm hay gặp về PostgreSQL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Danh sách để tự kiểm tra trước phỏng vấn hoặc review. Bài [anti-pattern](../10-troubleshooting-and-anti-patterns/07-common-postgres-anti-patterns.md) nói về việc **làm** sai, bài này nói về việc **hiểu** sai.
 
 ## Mục lục

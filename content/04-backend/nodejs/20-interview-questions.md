@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn Node.js
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Câu hỏi nhóm theo chủ đề, từ cơ bản đến tình huống thực tế. Tự trả lời trước rồi mới mở đáp án.
 > - Mỗi nhóm có link về bài chi tiết.
 > - Trả lời tốt: nêu cơ chế, một ví dụ, và đánh đổi.

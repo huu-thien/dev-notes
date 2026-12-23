@@ -5,7 +5,7 @@ status: done
 
 # SOLID: năm nguyên tắc thiết kế
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 >
 > | Chữ | Nguyên tắc | Một câu |
 > |---|---|---|

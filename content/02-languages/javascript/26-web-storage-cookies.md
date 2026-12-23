@@ -5,7 +5,7 @@ status: done
 
 # Web Storage, cookie và session
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `localStorage` tồn tại tới khi bị xóa; `sessionStorage` sống theo **tab**; cookie có hạn và **tự gửi kèm request**.
 > - Web Storage chỉ lưu **chuỗi**, đồng bộ, JavaScript nào trên trang cũng đọc được.
 > - Token phiên nên để trong cookie `HttpOnly; Secure; SameSite`.

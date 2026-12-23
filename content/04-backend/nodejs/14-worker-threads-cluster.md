@@ -5,7 +5,7 @@ status: done
 
 # worker_threads và cluster: tận dụng nhiều core
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **worker_threads**: nhiều thread chạy JS trong một process, cho việc **tốn CPU**.
 > - **cluster**: nhiều process cùng nghe một cổng, cho việc phục vụ **nhiều request** trên nhiều core.
 > - Dữ liệu giữa thread được **copy** (structured clone), **transfer**, hoặc **chia sẻ** qua `SharedArrayBuffer` + `Atomics`.

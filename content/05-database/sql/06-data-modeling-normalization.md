@@ -5,7 +5,7 @@ status: done
 
 # Mô hình hóa dữ liệu và chuẩn hóa
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mô hình hóa: tìm **thực thể**, **quan hệ** (1-1, 1-N, N-N) và **luật nghiệp vụ**, rồi chuyển thành bảng, khóa, constraint.
 > - Chuẩn hóa: mỗi sự thật được ghi **một chỗ**, tránh anomaly khi thêm, sửa, xóa.
 > - Câu nhớ 3NF/BCNF: cột không phải khóa phụ thuộc vào "khóa, cả khóa, và không gì ngoài khóa".

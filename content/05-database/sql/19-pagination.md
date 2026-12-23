@@ -5,7 +5,7 @@ status: done
 
 # Phân trang
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `LIMIT n OFFSET m`: dễ làm, nhảy trang được, nhưng trang càng sâu càng chậm và có thể lặp / sót dòng.
 > - **Keyset** (cursor): lọc "sau dòng cuối đã thấy", tốc độ ổn định, không nhảy tới trang bất kỳ.
 > - `ORDER BY` phải **duy nhất** (thêm `id` phá hòa).

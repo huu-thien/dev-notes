@@ -5,7 +5,7 @@ status: done
 
 # WebSocket, microservices, CQRS và GraphQL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Gateway** là "controller" cho WebSocket (socket.io mặc định, hoặc `ws`).
 > - **Microservices** trong Nest là lớp transport: `@MessagePattern` (request-response) và `@EventPattern` (fire-and-forget) trên TCP, Redis, NATS, MQTT, RabbitMQ, Kafka, gRPC.
 > - **CQRS** tách đường ghi (command) và đường đọc (query). Chỉ dùng khi nghiệp vụ đủ phức tạp.

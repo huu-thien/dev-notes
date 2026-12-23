@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: utility types
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Utility type là kiểu generic **có sẵn** để biến đổi kiểu, không cần import.
 > - Theo object: `Partial`, `Required`, `Readonly`, `Pick`, `Omit`, `Record`.
 > - Theo union: `Exclude`, `Extract`, `NonNullable`.

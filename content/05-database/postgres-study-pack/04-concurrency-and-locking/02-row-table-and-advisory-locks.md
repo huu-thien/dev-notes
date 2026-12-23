@@ -5,7 +5,7 @@ status: done
 
 # Row lock, table lock và advisory lock
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `SELECT` thường không khoá row. `UPDATE`, `DELETE`, `SELECT FOR ...` thì có.
 > - Row lock nằm ngay trên tuple, **không có lock escalation**.
 > - DDL thường cần `ACCESS EXCLUSIVE`, và **người xếp hàng sau nó cũng bị chặn**.

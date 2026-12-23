@@ -5,7 +5,7 @@ status: done
 
 # Kubernetes: debug và vận hành
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trình tự: `get` → `describe` (đọc **Events**) → `logs --previous` → `exec`/`debug` → Service và mạng → node.
 > - `Pending` là vấn đề xếp lịch; `ImagePullBackOff` là image; `CrashLoopBackOff` là app; `OOMKilled` là memory.
 > - Quan sát: **Prometheus + Grafana** cho metrics, **Fluent Bit / OpenTelemetry** đẩy log tới Elasticsearch hoặc Loki.

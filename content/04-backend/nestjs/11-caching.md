@@ -5,7 +5,7 @@ status: done
 
 # Caching
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `@nestjs/cache-manager` (12.x) dùng `cache-manager`, lưu trữ qua **Keyv**. Mặc định: trong bộ nhớ process.
 > - **TTL tính bằng milliseconds**. Không đặt `ttl` (hoặc `0`) là không hết hạn.
 > - `CacheInterceptor` chỉ cache `GET`. Cái khó không phải ghi cache mà là **invalidate** đúng.

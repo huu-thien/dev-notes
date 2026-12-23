@@ -5,7 +5,7 @@ status: done
 
 # Monitoring và alerting
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Theo dõi theo **4 tầng**: broker/controller, topic, partition, client.
 > - Ba alert ưu tiên cao nhất: **offline partition**, **under-min-ISR partition**, **số active controller ≠ 1**.
 > - Lag phải xem **theo partition**, kèm **xu hướng** và **lag theo thời gian**.

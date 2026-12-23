@@ -5,7 +5,7 @@ status: done
 
 # Angular: resource, rxResource và httpResource
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Resource là **dữ liệu bất đồng bộ đọc bằng signal**: `value()`, `status()`, `error()`, `isLoading()`.
 > - `params` đổi thì load lại và **hủy** lần load cũ.
 > - `resource` (Promise), `rxResource` (Observable), `httpResource` (qua `HttpClient`). Stable ở v22.

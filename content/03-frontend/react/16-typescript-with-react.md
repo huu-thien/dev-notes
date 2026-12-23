@@ -5,7 +5,7 @@ status: done
 
 # TypeScript với React
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - File JSX đặt đuôi `.tsx`, cài `@types/react`, `@types/react-dom` (19.x), bật `strict`, `"jsx": "react-jsx"`.
 > - Khai báo kiểu cho **props**; phần còn lại phần lớn được suy luận.
 > - `ReactNode` là "thứ render được"; `ReactElement` là element.

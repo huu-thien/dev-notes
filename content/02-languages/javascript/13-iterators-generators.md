@@ -5,7 +5,7 @@ status: done
 
 # Iterator và generator
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Iterable**: có `[Symbol.iterator]()` trả về **iterator**. **Iterator**: có `next()` trả `{ value, done }`.
 > - `for...of`, spread, destructuring, `new Map/Set`, `Promise.all` đều dùng protocol này.
 > - **Generator** (`function*`) là cách viết iterator ngắn gọn, có thể tạm dừng.

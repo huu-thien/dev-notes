@@ -5,7 +5,7 @@ status: done
 
 # Domain-Driven Design: tổng quan
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **DDD** là cách thiết kế phần mềm xoay quanh **mô hình của nghiệp vụ**, xây cùng người hiểu nghiệp vụ (domain expert).
 > - **Strategic design**: chia bài toán lớn thành **subdomain** và **bounded context**, thống nhất **ubiquitous language**.
 > - **Tactical design**: các khối để viết code bên trong một context: Entity, Value Object, Aggregate, Repository, Domain Event…

@@ -5,7 +5,7 @@ status: done
 
 # Kịch bản kiến trúc thường gặp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Mỗi kịch bản đọc theo cùng khung: yêu cầu, pattern, anti-pattern dễ mắc, quyết định phải chốt, thứ cần theo dõi. Chốt danh sách theo dõi **trước** khi go-live.
 
 ## Mục lục

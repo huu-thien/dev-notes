@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: decorators (chuẩn mới và experimental)
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Decorator là **hàm** gắn bằng `@` vào class hoặc thành viên để bọc, thay thế hoặc ghi chú metadata. Nó chạy **khi class được định nghĩa**, không phải mỗi lần gọi.
 > - Có **hai hệ khác nhau**: chuẩn TC39 (mặc định từ TS 5.0) và `experimentalDecorators` (cũ).
 > - NestJS, Angular, TypeORM đời cũ dựa trên hệ experimental, thường kèm `emitDecoratorMetadata`.

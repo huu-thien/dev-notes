@@ -5,7 +5,7 @@ status: done
 
 # Pagination, filtering, sorting và versioning
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mọi endpoint trả danh sách phải **phân trang**, có `limit` tối đa.
 > - **Offset** dễ làm, nhảy trang được, nhưng chậm ở trang sâu và lệch khi dữ liệu thay đổi.
 > - **Cursor/keyset** ổn định và nhanh ở mọi độ sâu, không nhảy tới trang N được. Cần sort key **duy nhất**.

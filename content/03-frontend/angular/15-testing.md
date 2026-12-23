@@ -5,7 +5,7 @@ status: done
 
 # Angular: Testing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Dự án mới dùng **Vitest** + jsdom qua `ng test` (từ v21). Karma còn hỗ trợ nhưng không mặc định.
 > - `TestBed` là zoneless mặc định: ưu tiên `await fixture.whenStable()`.
 > - HTTP test bằng `HttpTestingController`. E2E dùng Playwright hoặc Cypress, **Protractor đã ngừng**.

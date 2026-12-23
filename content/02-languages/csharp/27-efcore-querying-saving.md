@@ -5,7 +5,7 @@ status: done
 
 # EF Core, truy vấn, lưu và transaction
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Query chỉ chạy khi materialize (`ToListAsync`, `FirstAsync`...).
 > - Chỉ đọc thì `AsNoTracking`; tốt hơn nữa là **projection** ra DTO.
 > - Nạp quan hệ: eager (`Include`), explicit (`Load`), lazy (**không bật mặc định**). Coi chừng **N+1**.

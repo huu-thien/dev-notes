@@ -5,7 +5,7 @@ status: done
 
 # GraphQL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - GraphQL là **ngôn ngữ truy vấn** và runtime: client chọn đúng field cần, qua thường là **một endpoint**.
 > - **Schema** có kiểu chặt. Ba loại operation: `query`, `mutation`, `subscription`.
 > - Đổi lại: **N+1**, caching HTTP khó hơn, phải chặn query đắt.

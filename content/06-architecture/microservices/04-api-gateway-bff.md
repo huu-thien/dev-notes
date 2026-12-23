@@ -5,7 +5,7 @@ status: done
 
 # API gateway và Backend for Frontend
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **API gateway** là cửa vào chung: routing, TLS, xác thực, rate limit, log. Không chứa nghiệp vụ.
 > - **BFF**: một backend riêng cho mỗi loại client (web, mobile), tổng hợp dữ liệu đúng nhu cầu màn hình.
 > - Trên Kubernetes, chuẩn mới cho traffic vào là **Gateway API**, project `ingress-nginx` đã nghỉ hưu (03/2026).

@@ -5,7 +5,7 @@ status: done
 
 # Reflection, attribute, expression tree và source generator
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Attribute** gắn metadata lên code; tự nó không làm gì, phải có ai đọc.
 > - **Reflection** đọc metadata và gọi member lúc chạy: mạnh nhưng chậm, mất kiểm tra kiểu.
 > - **Expression tree** là code biểu diễn thành dữ liệu; EF Core dịch nó sang SQL.

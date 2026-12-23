@@ -5,7 +5,7 @@ status: done
 
 # Execution plan và EXPLAIN ANALYZE
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `EXPLAIN` cho kế hoạch **dự kiến**. `EXPLAIN ANALYZE` **chạy thật** và kèm số đo.
 > - Plan là một cây: đọc từ node thụt sâu nhất lên trên.
 > - `cost` là đơn vị ước lượng, **không phải** mili giây.

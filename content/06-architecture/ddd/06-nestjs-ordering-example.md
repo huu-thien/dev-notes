@@ -5,7 +5,7 @@ status: done
 
 # Ví dụ NestJS: domain đặt hàng từ đầu đến cuối
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Một bounded context **Ordering** với bốn lớp: domain, application, infrastructure, interface.
 > - Domain và application là TypeScript thuần: **không import NestJS**, test bằng `node --test`.
 > - NestJS chỉ xuất hiện ở controller, filter và module (**composition root**).

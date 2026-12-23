@@ -5,7 +5,7 @@ status: done
 
 # Upsert, race condition và pattern an toàn
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `SELECT` rồi mới `INSERT` là race condition. **Unique constraint** mới là bảo vệ thật.
 > - `INSERT ... ON CONFLICT` xử lý xung đột nguyên tử.
 > - `MERGE` **không** tự chống được hai insert đồng thời.

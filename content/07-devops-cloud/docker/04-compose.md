@@ -5,7 +5,7 @@ status: done
 
 # Docker Compose
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Compose khai cả ứng dụng (services, networks, volumes) trong `compose.yaml` rồi `docker compose up`.
 > - Định dạng hiện hành là **Compose Specification**: **không viết `version:`** nữa.
 > - Lệnh là `docker compose` (plugin, viết bằng Go), không phải `docker-compose` (v1 đã ngừng từ 2023). Dòng mới nhất là **v5.x**.

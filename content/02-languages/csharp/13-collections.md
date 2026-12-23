@@ -5,7 +5,7 @@ status: done
 
 # Collections và độ phức tạp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mặc định: **`List<T>`** cho dãy, **`Dictionary<K,V>`** cho tra cứu theo key, **`HashSet<T>`** cho tập không trùng.
 > - `List.Contains` là O(n); `HashSet.Contains` trung bình O(1).
 > - `Dictionary` và `HashSet` **không đảm bảo thứ tự** và không truy cập theo vị trí.

@@ -5,7 +5,7 @@ status: done
 
 # Angular: Reactive Forms và Template-driven Forms
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Reactive**: cây `FormGroup`/`FormControl`/`FormArray` tạo trong TypeScript, có kiểu, `valueChanges` là Observable.
 > - **Template-driven**: `ngModel` trong template.
 > - Vẫn stable và rất phổ biến. App mới dùng signals nên cân nhắc [Signal Forms](./10-signal-forms.md).

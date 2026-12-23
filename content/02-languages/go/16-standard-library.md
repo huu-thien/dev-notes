@@ -5,7 +5,7 @@ status: done
 
 # Go: thư viện chuẩn, HTTP server, JSON, slog và Gin
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `net/http` đủ làm REST API: từ Go 1.22, `ServeMux` hỗ trợ method và path parameter.
 > - Production phải đặt **timeout**, đóng `Body`, và **graceful shutdown**.
 > - `encoding/json` chỉ thấy field export; kiểm soát bằng struct tag.

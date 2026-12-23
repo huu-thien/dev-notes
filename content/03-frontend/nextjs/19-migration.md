@@ -5,7 +5,7 @@ status: done
 
 # Migration: từ Pages Router và từ Next.js 14, 15
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Nâng cấp phiên bản **trước**, chuyển router **sau**. `pages/` và `app/` chạy song song được.
 > - 15: `params`, `searchParams`, `cookies()`, `headers()` thành async, `fetch` không cache mặc định.
 > - 16: bỏ truy cập đồng bộ, Turbopack mặc định, `proxy.ts`, Node 20.9+.

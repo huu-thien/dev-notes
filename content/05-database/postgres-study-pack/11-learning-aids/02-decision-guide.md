@@ -5,7 +5,7 @@ status: done
 
 # Bảng quyết định: index, isolation, pooling, partitioning, replication
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Mỗi bảng đi từ **điều kiện** tới **lựa chọn mặc định**. Đây là điểm khởi đầu, luôn kiểm chứng bằng `EXPLAIN` và số đo.
 
 ## Mục lục

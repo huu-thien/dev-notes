@@ -5,7 +5,7 @@ status: done
 
 # ASP.NET Core, khởi động và middleware
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `WebApplication.CreateBuilder` → đăng ký service → `Build()` → cấu hình pipeline → `Run()`.
 > - Request đi qua chuỗi **middleware**; mỗi cái làm việc trước và sau `await next()`, hoặc chặn lại.
 > - **Thứ tự đăng ký quyết định hành vi.**

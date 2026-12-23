@@ -5,7 +5,7 @@ status: done
 
 # Redis với Node.js và vận hành
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thư viện được Redis khuyến nghị: **node-redis** (package `redis`, bản 6.x). **ioredis** vẫn được hỗ trợ và ra bản mới.
 > - Cả hai từ bản 6 mặc định **RESP3** và yêu cầu **Node.js ≥ 20**.
 > - Một kết nối dùng chung là đủ cho lệnh thường. Lệnh blocking, subscribe, `WATCH` cần kết nối riêng.

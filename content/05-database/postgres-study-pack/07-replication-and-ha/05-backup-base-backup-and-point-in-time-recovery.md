@@ -5,7 +5,7 @@ status: done
 
 # Backup, base backup và point-in-time recovery
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Replication không phải backup**: lỗi logic (xoá nhầm, migration hỏng) được replay sang mọi standby.
 > - **PITR** = base backup + WAL archive liên tục + recovery target.
 > - PG17+ có **incremental backup**: `pg_basebackup --incremental` và `pg_combinebackup`.

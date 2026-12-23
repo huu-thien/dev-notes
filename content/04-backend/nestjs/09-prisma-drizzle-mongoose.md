@@ -5,7 +5,7 @@ status: done
 
 # Prisma, Drizzle và Mongoose
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Prisma**: schema riêng, client sinh tự động, kiểu rất chặt. Bản ổn định dùng ở đây là **Prisma 7** (`7.10.x`).
 > - **Drizzle**: schema bằng TypeScript, API sát SQL. `latest` là `0.45.x`, v1 đang ở **release candidate**.
 > - **Mongoose** (`9.x`): ODM cho MongoDB, schema + model.

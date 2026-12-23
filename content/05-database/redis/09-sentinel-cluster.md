@@ -5,7 +5,7 @@ status: done
 
 # Sentinel và Redis Cluster
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Sentinel**: giám sát và **failover tự động** cho mô hình một primary + replica. Không chia dữ liệu.
 > - **Cluster**: chia dữ liệu thành **16384 hash slot** trên nhiều primary, mỗi primary có replica, failover tích hợp.
 > - Lệnh nhiều key trong Cluster chỉ chạy khi các key **cùng slot**: dùng hash tag `{...}`.

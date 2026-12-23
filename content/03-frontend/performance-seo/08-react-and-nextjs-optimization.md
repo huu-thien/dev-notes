@@ -5,7 +5,7 @@ status: done
 
 # Tối ưu performance và SEO với React và Next.js
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Phiên bản áp dụng: **React 19.3**, **Next.js 16.5** (App Router), React Compiler 1.x.
 > - Thứ tự: gửi ít JS (Server Components) → tải đúng lúc (`lazy`, Suspense) → render ít lại (state đúng chỗ, Compiler).
 > - `next/image`: `priority` **deprecated** từ Next 16, dùng `preload` hoặc `loading="eager"` + `fetchPriority="high"`.

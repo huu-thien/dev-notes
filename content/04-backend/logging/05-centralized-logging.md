@@ -5,7 +5,7 @@ status: done
 
 # Log tập trung
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Nhiều instance, container sống ngắn: phải gom log về **một nơi tìm kiếm được**.
 > - Đường ống: **app → stdout → collector/agent → storage → UI và cảnh báo**.
 > - Stack phổ biến: **ELK/OpenSearch**, **Grafana Loki**, dịch vụ cloud hoặc SaaS.

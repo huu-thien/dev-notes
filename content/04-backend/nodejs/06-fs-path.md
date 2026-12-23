@@ -5,7 +5,7 @@ status: done
 
 # File system (node:fs) và path
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `node:fs` có ba kiểu API: **promise** (`node:fs/promises`, nên dùng), **callback**, **sync** (chỉ cho script và lúc khởi động).
 > - File lớn dùng [stream](09-streams.md), đừng `readFile` cả file.
 > - Ghép đường dẫn bằng `path.join` / `path.resolve`, không cộng chuỗi.

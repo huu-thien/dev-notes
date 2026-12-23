@@ -5,7 +5,7 @@ status: done
 
 # 02. Core internals
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Write path, read path, replication, rebalancing, storage và exactly-once: cơ chế bên trong Kafka.
 
 Chương này mở hộp đen: record đi vào log thế nào, được sao chép ra sao, consumer đọc lại bằng cơ chế gì, partition được chia lại khi nào, dữ liệu nằm trên đĩa thế nào, và "exactly-once" đúng tới đâu. Nội dung theo Apache Kafka 4.4 (KRaft). Lệnh kiểm chứng chạy trên cp-kafka 7.8.7 (nền 3.8). Phần nào chưa chạy được ghi rõ trong bài.

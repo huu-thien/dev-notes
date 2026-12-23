@@ -13,6 +13,7 @@ const clock = (ms: number) => {
 
 export default function Exam({ courseId, questions }: { courseId: string; questions: Question[] }) {
   const meta = META[courseId];
+  const exam = meta.examInfo!;
   const { progress, ready, update } = useProgress(courseId);
   const [index, setIndex] = useState(0);
   const [now, setNow] = useState(0);
@@ -50,14 +51,14 @@ export default function Exam({ courseId, questions }: { courseId: string; questi
   const patch = (fn: (d: ExamDraft) => ExamDraft) => update((p) => (p.draft ? { ...p, draft: fn(p.draft) } : p));
   const start = () => {
     setReview(null); setIndex(0);
-    update((p) => ({ ...p, draft: { answers: {}, flags: [], endsAt: Date.now() + meta.minutes * 60_000 } }));
+    update((p) => ({ ...p, draft: { answers: {}, flags: [], endsAt: Date.now() + exam.minutes * 60_000 } }));
   };
   const last = progress.exams.at(-1);
 
   if (!draft && !review) {
     return (
       <div className="panel">
-        <p>{questions.length} câu, {meta.minutes} phút, {meta.examIntro}. Đóng tab giữa chừng thì bài vẫn được lưu và đồng hồ vẫn chạy.</p>
+        <p>{questions.length} câu, {exam.minutes} phút, {exam.intro}. Đóng tab giữa chừng thì bài vẫn được lưu và đồng hồ vẫn chạy.</p>
         <button className="btn on" onClick={start}>Bắt đầu thi</button>
         {progress.exams.length > 0 && (
           <>
@@ -90,7 +91,7 @@ export default function Exam({ courseId, questions }: { courseId: string; questi
               ))}
             </tbody>
           </table>
-          <p className="meta">{meta.examNote}</p>
+          <p className="meta">{exam.note}</p>
           <button className="btn" onClick={start}>Thi lại</button>
         </div>
       )}

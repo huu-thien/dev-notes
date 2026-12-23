@@ -5,7 +5,7 @@ status: done
 
 # Outbox, inbox và idempotency
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Dual write**: ghi database rồi publish broker bằng hai lời gọi rời sẽ có lúc lệch.
 > - **Outbox**: ghi dữ liệu và message vào **cùng một transaction**, một relay đẩy đi sau. Kết quả là giao **ít nhất một lần**.
 > - **Inbox**: consumer ghi ID message đã xử lý trong cùng transaction với tác động, nên trùng cũng không sao.

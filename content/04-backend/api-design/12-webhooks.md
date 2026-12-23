@@ -5,7 +5,7 @@ status: done
 
 # Webhook
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Webhook là **HTTP callback**: bên phát gọi `POST` tới URL của bên nhận khi có sự kiện.
 > - Bên nhận: **xác minh chữ ký trên raw body**, kiểm timestamp, trả `2xx` nhanh, xử lý bất đồng bộ, **chống trùng**.
 > - Bên phát: retry có backoff, ký, chống **SSRF**.

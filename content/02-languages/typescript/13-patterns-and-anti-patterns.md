@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: mẫu hay dùng và anti-pattern
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thiết kế kiểu sao cho **trạng thái sai không biểu diễn được**.
 > - Branded type chống lẫn các giá trị cùng kiểu nền; Result type đưa lỗi vào chữ ký.
 > - Một nguồn sự thật: dẫn xuất kiểu (`typeof`, `z.infer`, `Pick`) thay vì chép lại.

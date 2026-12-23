@@ -5,7 +5,7 @@ status: done
 
 # CRUD và query operator
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `insertOne/Many`, `find/findOne`, `updateOne/Many`, `replaceOne`, `deleteOne/Many`, `bulkWrite`.
 > - Ghi trên **một document là atomic**, kể cả nhiều field và mảng lồng.
 > - Update dùng operator (`$set`, `$inc`, `$push`). Muốn kiểm tra điều kiện an toàn thì đưa điều kiện **vào filter**.

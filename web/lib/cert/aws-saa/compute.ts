@@ -1,4 +1,4 @@
-// Chặng compute (EC2 và cách mua) của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
+// Part compute (EC2 và cách mua) của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
 // Đơn giá USD/giờ trong các ví dụ tính tiền là số giả định để minh hoạ cách tính, không phải bảng giá.
 import type { Stage } from '../types';
 

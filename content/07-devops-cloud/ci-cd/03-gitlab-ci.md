@@ -5,7 +5,7 @@ status: done
 
 # GitLab CI/CD
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Pipeline khai trong `.gitlab-ci.yml`: **job** thuộc **stage**, chạy bởi **GitLab Runner**.
 > - Job cùng stage chạy song song; `needs` tạo DAG để không phải chờ cả stage.
 > - Điều kiện chạy dùng `rules` (thay cho `only`/`except`); `workflow:rules` quyết định có tạo pipeline không.

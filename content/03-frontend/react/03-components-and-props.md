@@ -5,7 +5,7 @@ status: done
 
 # Component và props
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Component là **hàm** nhận `props`, trả về mô tả UI. Tên viết hoa.
 > - Props **chỉ đọc**, chảy một chiều từ cha xuống con. Con báo ngược lên bằng cách gọi **callback** được cha truyền xuống.
 > - Tái sử dụng bằng **composition** (`children`, prop chứa element, custom hook), không dùng kế thừa.

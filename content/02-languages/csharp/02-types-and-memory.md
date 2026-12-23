@@ -5,7 +5,7 @@ status: done
 
 # Kiểu dữ liệu và bộ nhớ trong C\#
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Value type** (`int`, `bool`, `struct`, `enum`): biến **chứa luôn dữ liệu**; gán là **sao chép**.
 > - **Reference type** (`class`, `string`, array, delegate): biến chứa **tham chiếu**; gán là sao chép tham chiếu, hai biến cùng trỏ một object.
 > - Câu "value type nằm trên stack, reference type nằm trên heap" là **đơn giản hóa quá mức**: value type là field của class thì nằm trên heap.

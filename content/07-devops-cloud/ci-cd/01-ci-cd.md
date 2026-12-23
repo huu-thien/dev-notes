@@ -5,7 +5,7 @@ status: done
 
 # CI/CD: khái niệm, pipeline và chiến lược deploy
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **CI**: gộp code thường xuyên, mỗi thay đổi được build và test tự động.
 > - **Continuous Delivery**: lúc nào cũng có bản sẵn sàng phát hành, bấm là lên. **Continuous Deployment**: tự lên production.
 > - **Build một lần, deploy cùng một artifact** qua các môi trường; khác nhau chỉ ở cấu hình.

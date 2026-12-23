@@ -5,7 +5,7 @@ status: done
 
 # Capacity planning
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - "Cần bao nhiêu broker?" là câu hỏi sai dạng. Phải tính riêng **disk, network, CPU, memory, partition**, rồi
 >   lấy tài nguyên **hẹp nhất** làm số broker.
 > - Disk ≈ `throughput ghi (sau compression) × retention × RF`, cộng headroom và phần dựng lại replica khi mất broker.

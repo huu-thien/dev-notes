@@ -5,7 +5,7 @@ status: done
 
 # Backend là gì
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Backend** là phần chạy trên server: nhận request, xác thực, thực hiện **business logic**, đọc ghi dữ liệu, tích hợp dịch vụ khác.
 > - Server là nơi **duy nhất đáng tin**: mọi kiểm tra quyền và dữ liệu phải làm ở đây, dù client đã làm.
 > - Một request đi qua: DNS → CDN → load balancer → app → cache/database → queue.

@@ -5,7 +5,7 @@ status: done
 
 # Web Streams, nén dữ liệu và tạo file ZIP
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Web Streams** (`ReadableStream`, `TransformStream`) là chuẩn web, `fetch` dùng nó. Chuyển qua lại bằng `Readable.fromWeb` / `toWeb`.
 > - `node:zlib` nén gzip, brotli, zstd (zstd còn experimental). Level cao tốn CPU nhiều hơn hẳn so với phần dung lượng tiết kiệm thêm.
 > - ZIP nhiều file: **archiver** (stream, phù hợp server), **JSZip** (giữ trong RAM, chạy cả trên browser). `node:zlib` đã có ZIP API nhưng **đang thử nghiệm**.

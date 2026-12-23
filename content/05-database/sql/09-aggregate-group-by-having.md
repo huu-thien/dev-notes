@@ -5,7 +5,7 @@ status: done
 
 # Aggregate, GROUP BY và HAVING
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Aggregate gộp **nhiều dòng thành một giá trị**: `count`, `sum`, `avg`, `min`, `max`...
 > - `GROUP BY` chia dòng thành nhóm, mỗi nhóm ra một dòng kết quả.
 > - `WHERE` lọc **dòng** trước khi gom. `HAVING` lọc **nhóm** sau khi gom.

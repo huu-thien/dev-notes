@@ -5,7 +5,7 @@ status: done
 
 # Biến, scope, hoisting và TDZ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `const` mặc định, `let` khi cần gán lại, tránh `var`.
 > - `var` có **function scope**; `let`/`const`/`class` có **block scope**.
 > - **Mọi** khai báo đều được hoisting. Khác nhau ở giá trị khởi đầu: `var` là `undefined`, `let`/`const`/`class` nằm trong **TDZ**, function declaration dùng được ngay.

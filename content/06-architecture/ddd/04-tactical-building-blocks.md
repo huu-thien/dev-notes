@@ -5,7 +5,7 @@ status: done
 
 # Tactical design: Entity, Value Object, Aggregate và các khối còn lại
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Entity** so sánh bằng danh tính, **Value Object** so sánh bằng giá trị và bất biến.
 > - **Aggregate** là ranh giới **nhất quán**: chỉ đi vào qua **aggregate root**, lưu trong một transaction.
 > - Aggregate nên nhỏ, tham chiếu aggregate khác bằng **ID**.

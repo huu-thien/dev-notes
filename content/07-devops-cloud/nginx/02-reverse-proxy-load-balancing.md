@@ -5,7 +5,7 @@ status: done
 
 # Nginx làm reverse proxy và load balancer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `proxy_pass` chuyển request tới backend; phải đặt đúng `Host` và `X-Forwarded-*`.
 > - Có hay không URI (dấu `/`) sau địa chỉ trong `proxy_pass` làm đường dẫn khác nhau.
 > - Từ **1.29.7** mặc định đã là HTTP/1.1 và keepalive tới upstream; bản cũ phải tự cấu hình.

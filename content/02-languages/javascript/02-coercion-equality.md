@@ -5,7 +5,7 @@ status: done
 
 # Ép kiểu (coercion) và so sánh bằng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Coercion** là đổi kiểu: tường minh (`Number(x)`) hoặc ngầm (`x * 2`).
 > - `+` nối chuỗi nếu **một** vế là chuỗi; `- * / %` luôn đổi về số.
 > - `===` không ép kiểu. `==` ép kiểu theo một thuật toán khó nhớ. Mặc định dùng `===`, ngoại lệ hay chấp nhận là `x == null`.

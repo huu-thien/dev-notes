@@ -5,7 +5,7 @@ status: done
 
 # Go: testing, benchmark và fuzz
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Test nằm trong file `*_test.go`, hàm `TestXxx(t *testing.T)`, chạy bằng `go test`.
 > - Phong cách chuẩn: **table-driven test** + `t.Run`.
 > - Không có assert trong stdlib: so sánh bằng `if` rồi `t.Errorf("got %v, want %v", ...)`.

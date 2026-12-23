@@ -5,7 +5,7 @@ status: done
 
 # C4 model: vẽ kiến trúc theo mức zoom
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - C4 (Simon Brown) có 4 mức: **System Context → Container → Component → Code**, như zoom bản đồ.
 > - "Container" là thứ **chạy được hoặc lưu dữ liệu** (app, service, database), **không phải** Docker container.
 > - Phần lớn đội chỉ cần mức 1 và 2.

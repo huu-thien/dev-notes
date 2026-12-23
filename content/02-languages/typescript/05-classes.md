@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: class
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Class là tính năng của JavaScript (ES2015); TypeScript thêm kiểu, modifier `public`/`protected`/`private`/`readonly`, `abstract`, `implements`, `override`.
 > - `private` của TypeScript chỉ chặn lúc compile; `#field` của JavaScript riêng tư thật lúc runtime.
 > - `implements` chỉ **kiểm tra**, không cho kế thừa code. Một class chỉ `extends` được một class.

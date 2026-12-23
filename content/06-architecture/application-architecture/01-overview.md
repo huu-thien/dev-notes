@@ -5,7 +5,7 @@ status: done
 
 # Kiến trúc ứng dụng: coupling, cohesion và dependency rule
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Kiến trúc** là các quyết định **khó đổi**: ranh giới, chiều phụ thuộc, cách các phần giao tiếp.
 > - Mục tiêu: **low coupling, high cohesion**. Thứ thay đổi cùng nhau thì ở cùng nhau.
 > - **Dependency rule**: chi tiết kỹ thuật phụ thuộc vào nghiệp vụ, không ngược lại.

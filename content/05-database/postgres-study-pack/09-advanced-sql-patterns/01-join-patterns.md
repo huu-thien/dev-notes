@@ -5,7 +5,7 @@ status: done
 
 # Join pattern: semi-join, anti-join, self-join và bẫy nhân dòng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - "Có tồn tại dòng liên quan không" thì dùng `EXISTS`, không dùng `JOIN` rồi `DISTINCT`.
 > - "Không tồn tại" thì dùng `NOT EXISTS`. `NOT IN` với subquery có `NULL` trả về **rỗng**.
 > - Join 1-nhiều làm dòng phía 1 bị **lặp**, `sum()` cộng trùng. Gom trước rồi mới join.

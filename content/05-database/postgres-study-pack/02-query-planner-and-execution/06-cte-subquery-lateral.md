@@ -5,7 +5,7 @@ status: done
 
 # CTE, subquery và LATERAL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Từ bản 12, CTE không đệ quy, không side effect, dùng **một lần** thì được **inline**.
 > - `MATERIALIZED` chặn inline, `NOT MATERIALIZED` ép inline.
 > - `NOT IN` với NULL trả rỗng. Dùng `NOT EXISTS`.

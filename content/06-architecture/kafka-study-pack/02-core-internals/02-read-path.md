@@ -5,7 +5,7 @@ status: done
 
 # Read path: fetch, xử lý, commit
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Consumer **kéo** (pull) dữ liệu. Broker không đẩy.
 > - **Fetch**, **xử lý** và **commit offset** là ba việc tách rời. Kafka không biết bạn xử lý xong hay chưa.
 > - Committed offset là offset **sẽ đọc tiếp**, không phải offset vừa xử lý.

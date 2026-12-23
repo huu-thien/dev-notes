@@ -5,7 +5,7 @@ status: done
 
 # Class component và lifecycle (code cũ)
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Class component vẫn được hỗ trợ ở React 19 nhưng **không khuyến nghị cho code mới**.
 > - Ba giai đoạn: **mounting → updating → unmounting**.
 > - `this.setState` **merge nông** vào state; `useState` thì **thay thế**.

@@ -5,7 +5,7 @@ status: done
 
 # MQTT: tổng quan, kiến trúc và gói tin
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - MQTT là giao thức **publish/subscribe** nhẹ chạy trên TCP (hoặc TLS, WebSocket). Mọi client chỉ nói chuyện với **broker**.
 > - Publisher gửi vào một **topic**, broker chuyển cho mọi subscription khớp. Hai bên không cần biết nhau và không cần online cùng lúc (nếu dùng session).
 > - Có 3 mức **QoS**, **retained message**, **Last Will**, **session**. Phiên bản đang dùng: **3.1.1** (phổ biến trên thiết bị cũ) và **5.0** (chuẩn OASIS từ 03/2019, nên chọn cho hệ thống mới).

@@ -5,7 +5,7 @@ status: done
 
 # Go: sync, context, worker pool và race detector
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Data race**: hai goroutine truy cập cùng biến, ít nhất một bên ghi, không đồng bộ. Phải sửa, không có race "vô hại".
 > - `sync.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Pool` và `sync/atomic` là công cụ đồng bộ cơ bản.
 > - `context.Context` truyền **tín hiệu huỷ, deadline** và giá trị theo request; luôn là tham số đầu tiên tên `ctx`.

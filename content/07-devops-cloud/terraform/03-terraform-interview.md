@@ -5,7 +5,7 @@ status: done
 
 # Phỏng vấn Terraform: câu hỏi và tình huống
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trọng tâm: state, lock, drift, module, `count`/`for_each`, secret, quy trình nhóm.
 > - Câu tình huống luôn bắt đầu bằng "em **không** apply vội, em đọc plan".
 

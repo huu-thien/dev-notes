@@ -5,7 +5,7 @@ status: done
 
 # Upgrades và compatibility
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kafka 4.x chỉ chạy **KRaft**. Lên 4.4 cần đang ở KRaft với version và `metadata.version` ≥ **3.3**, còn
 >   ZooKeeper phải migrate qua **3.9** trước.
 > - Rolling upgrade từng broker, sau đó mới **finalize** bằng `kafka-features.sh upgrade --release-version 4.4`.

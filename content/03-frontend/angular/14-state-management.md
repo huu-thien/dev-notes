@@ -5,7 +5,7 @@ status: done
 
 # Angular: Quản lý state
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bắt đầu từ nhỏ nhất: signal trong component → service với signal → NgRx SignalStore / NgRx Store.
 > - Phân loại: state UI cục bộ, state dùng chung, **server state** (dùng resource), state trên URL, state form.
 

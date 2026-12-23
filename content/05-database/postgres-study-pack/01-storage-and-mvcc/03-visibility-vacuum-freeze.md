@@ -5,7 +5,7 @@ status: done
 
 # Visibility, vacuum và freeze
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Vacuum dọn dead tuple, cập nhật visibility map và **freeze** tuple cũ.
 > - `VACUUM` thường **không trả đĩa** cho OS, chỉ để dùng lại.
 > - Dead tuple chỉ dọn được khi **không snapshot nào** trong database còn có thể cần nó.

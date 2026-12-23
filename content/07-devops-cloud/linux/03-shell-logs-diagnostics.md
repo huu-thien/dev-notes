@@ -5,7 +5,7 @@ status: done
 
 # Shell script, log và công cụ chẩn đoán
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mọi process có `stdin` (0), `stdout` (1), `stderr` (2). Pipe nối stdout của lệnh trước vào stdin lệnh sau.
 > - Script nghiêm túc: `set -Eeuo pipefail`, luôn **quote biến**, dọn dẹp bằng `trap ... EXIT`.
 > - `set -e` có nhiều ngoại lệ, không thay được việc kiểm tra lỗi ở chỗ quan trọng.

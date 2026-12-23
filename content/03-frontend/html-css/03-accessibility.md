@@ -5,7 +5,7 @@ status: done
 
 # Accessibility (a11y)
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Chuẩn tham chiếu: **WCAG 2.2**, mức thường yêu cầu là **AA**. Bốn nguyên tắc **POUR**: Perceivable, Operable, Understandable, Robust.
 > - Quy tắc số một của ARIA: **dùng HTML native trước**. ARIA chỉ đổi cái screen reader nghe, không thêm hành vi.
 > - Mọi thứ làm được bằng chuột phải làm được bằng bàn phím, và focus phải nhìn thấy.

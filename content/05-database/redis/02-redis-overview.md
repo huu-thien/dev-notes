@@ -5,7 +5,7 @@ status: done
 
 # Redis: kiến trúc, phiên bản, license và Valkey
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Redis** là server lưu dữ liệu **trong RAM** theo mô hình key → cấu trúc dữ liệu (không chỉ chuỗi).
 > - Lệnh được thực thi **lần lượt trên một thread chính**, nên mỗi lệnh là atomic, và một lệnh chậm làm mọi client chờ.
 > - Tại 12/2026: Redis Open Source **8.12** (bản vá 8.12.2), license ba lựa chọn **RSALv2 / SSPLv1 / AGPLv3** từ bản 8.0.

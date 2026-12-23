@@ -5,7 +5,7 @@ status: done
 
 # Method và tham số
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mặc định mọi tham số truyền **theo giá trị**. Với reference type, giá trị được copy là **tham chiếu**.
 > - `ref`: đọc và ghi biến của người gọi. `out`: method bắt buộc gán. `in`: truyền tham chiếu, chỉ đọc.
 > - `params` nhận số tham số tùy ý (C# 13 cho cả `Span<T>`, `List<T>`...).

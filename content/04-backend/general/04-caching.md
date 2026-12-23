@@ -5,7 +5,7 @@ status: done
 
 # Caching trong backend
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cache lưu bản sao dữ liệu ở nơi đọc nhanh hơn, đổi lấy nguy cơ **dữ liệu cũ**.
 > - Mẫu phổ biến: **cache-aside** + **TTL** + xoá key khi ghi.
 > - Phải tính tới **stampede**, **penetration**, **avalanche**, hot key.

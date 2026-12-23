@@ -5,7 +5,7 @@ status: done
 
 # Angular: HttpClient, interceptor và RxJS interop
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `HttpClient` inject được ngay từ v21, dùng `fetch` mặc định. `provideHttpClient(...)` chỉ để cấu hình.
 > - Trả về Observable **lazy**: không subscribe thì không gửi.
 > - Interceptor là **hàm**. Cầu nối RxJS ↔ signals: `@angular/core/rxjs-interop`.

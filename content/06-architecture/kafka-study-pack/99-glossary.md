@@ -5,7 +5,7 @@ status: done
 
 # Glossary Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Giữ nguyên thuật ngữ tiếng Anh, giải thích bằng tiếng Việt. Dòng **Quy tắc** nói cách dùng từ đúng trong bộ tài liệu.
 
 ## Mục lục

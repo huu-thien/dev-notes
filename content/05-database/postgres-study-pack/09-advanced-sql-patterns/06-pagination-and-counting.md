@@ -5,7 +5,7 @@ status: done
 
 # Pagination và đếm trên bảng lớn
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `OFFSET n` vẫn đọc và bỏ đi `n` dòng: trang càng sâu càng chậm, và lệch khi dữ liệu thay đổi.
 > - **Keyset pagination** nhớ dòng cuối và đi tiếp bằng index: chi phí không đổi theo độ sâu.
 > - `count(*)` chính xác phải đếm thật. Thường ước lượng hoặc đếm có giới hạn là đủ.

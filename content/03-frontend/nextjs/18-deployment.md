@@ -5,7 +5,7 @@ status: done
 
 # Deploy: Node server, Docker, static export và self-host
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `next build` rồi `next start` trên Node server, hoặc Docker với `output: 'standalone'`: đủ mọi tính năng.
 > - `output: 'export'` tạo site tĩnh, **mất** tính năng cần server.
 > - Chạy nhiều instance: dùng chung cache, khóa mã hóa Server Action và `deploymentId`.

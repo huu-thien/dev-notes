@@ -5,7 +5,7 @@ status: done
 
 # Bài thực hành: shop với JSONB
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Một schema shop nhỏ (`users`, `orders`, `products`, `order_items`) để luyện join, aggregate, CTE và JSONB.
 > - Tự viết trước, rồi mở lời giải. Mọi kết quả dưới đây là kết quả chạy thật.
 > - Hai câu cuối là bài "soi dữ liệu": đề bài đẹp chưa chắc dữ liệu đúng.

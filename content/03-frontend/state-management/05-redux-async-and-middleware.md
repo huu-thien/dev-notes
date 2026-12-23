@@ -5,7 +5,7 @@ status: done
 
 # Redux bất đồng bộ: thunk, createAsyncThunk, listener, saga
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Reducer không được làm side effect; logic bất đồng bộ nằm ở **middleware**.
 > - **Thunk**: dispatch một hàm. `createAsyncThunk` sinh sẵn `pending` / `fulfilled` / `rejected`.
 > - **Listener middleware**: phản ứng khi có action hoặc khi state đổi.

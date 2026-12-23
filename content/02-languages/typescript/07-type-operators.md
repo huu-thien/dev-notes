@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: keyof, mapped, conditional và template literal type
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `typeof` lấy kiểu từ giá trị, `keyof` lấy union các key, `T[K]` lấy kiểu của thuộc tính.
 > - **Mapped type** lặp qua key; **conditional type** là if/else ở mức kiểu; `infer` bắt một phần của kiểu ra biến.
 > - **Template literal type** ghép chuỗi ở mức kiểu.

@@ -5,7 +5,7 @@ status: done
 
 # gRPC và Protocol Buffers
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - gRPC gọi hàm từ xa trên **HTTP/2**, contract viết bằng **Protocol Buffers** (binary, sinh code).
 > - Bốn kiểu: unary, server streaming, client streaming, bidirectional.
 > - Luôn đặt **deadline**. Lỗi là **status code riêng** của gRPC.

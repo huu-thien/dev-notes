@@ -5,7 +5,7 @@ status: done
 
 # DNS, HTTP và TLS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **DNS** đổi tên thành địa chỉ theo cây phân cấp, có **cache theo TTL**. "DNS chưa cập nhật" thường là cache.
 > - **HTTP** có cùng ngữ nghĩa qua các phiên bản. HTTP/2 ghép nhiều stream trên một TCP, HTTP/3 chạy trên QUIC.
 > - **TLS 1.3** bắt tay 1 RTT, xác thực server bằng certificate chain, khoá phiên sinh từ trao đổi khoá tạm thời.

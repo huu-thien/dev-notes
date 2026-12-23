@@ -5,7 +5,7 @@ status: done
 
 # Quản lý secrets
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Secret** = thứ lộ ra là bị mạo danh: mật khẩu DB, khoá ký JWT, API key, client secret, private key.
 > - Không nằm trong code, git, Docker image, log.
 > - Lớn dần: biến môi trường → **secret manager** → **credential ngắn hạn / workload identity** (không còn secret tĩnh).

@@ -5,7 +5,7 @@ status: done
 
 # Go: package, tổ chức dự án và Clean Architecture
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Một thư mục = một package. Export bằng chữ hoa. **Cấm import vòng**.
 > - `cmd/` chứa điểm vào, `internal/` chứa code không cho module ngoài import. Bắt đầu phẳng, tách khi cần.
 > - Đặt tên package theo **thứ nó cung cấp** (`user`, `postgres`), không đặt `utils`, `common`.

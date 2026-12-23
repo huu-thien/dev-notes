@@ -5,7 +5,7 @@ status: done
 
 # Scaling: broker, partition, consumer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Thêm broker** tăng hạ tầng, nhưng broker mới **rỗng** cho tới khi bạn reassign partition.
 > - **Thêm consumer** chỉ có tác dụng khi số instance < số partition (với consumer group).
 > - **Thêm partition** tăng trần song song, nhưng đổi ánh xạ key → partition và **không giảm lại được**.

@@ -5,7 +5,7 @@ status: done
 
 # Phỏng vấn Linux: câu hỏi và tình huống
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Người phỏng vấn muốn nghe **quy trình điều tra**, không chỉ tên lệnh.
 > - Trả lời theo khung: quan sát triệu chứng → giả thuyết → lệnh kiểm chứng → khắc phục → phòng ngừa.
 > - Nắm chắc: quyền file, inode, process/signal, systemd, log, SSH.

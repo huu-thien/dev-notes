@@ -5,7 +5,7 @@ status: done
 
 # RTK Query: fetch và cache trong Redux Toolkit
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - RTK Query là phần fetch và cache có sẵn trong Redux Toolkit; khai báo endpoint, nhận hook tự sinh.
 > - Cache theo **endpoint + tham số**; nhiều component cùng tham số chỉ gọi một request.
 > - Làm mới sau mutation bằng **tags**: `providesTags` và `invalidatesTags`.

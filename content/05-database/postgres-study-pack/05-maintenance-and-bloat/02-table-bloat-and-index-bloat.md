@@ -5,7 +5,7 @@ status: done
 
 # Table bloat và index bloat
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bảng "to" có ba nguyên nhân: **dữ liệu thật**, **free space có chủ đích**, hoặc **bloat**. Chỉ cái cuối cần xử lý.
 > - Table bloat đến từ dead tuple không được dọn kịp. Index bloat còn đến từ **page thưa** sau xoá và page split.
 > - `VACUUM` không co file. Index bloat chữa bằng `REINDEX CONCURRENTLY`, table bloat nặng bằng cách viết lại bảng.

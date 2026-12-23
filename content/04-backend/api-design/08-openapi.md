@@ -5,7 +5,7 @@ status: done
 
 # OpenAPI 3.2
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **OpenAPI** mô tả HTTP API bằng YAML/JSON để sinh tài liệu, client, mock, kiểm thử hợp đồng.
 > - Dòng mới nhất là **3.2** (3.2.0 tháng 9/2025, bản vá 3.2.1). Schema dùng JSON Schema 2020-12 từ 3.1.
 > - Mới ở 3.2: operation `query`, `additionalOperations`, `itemSchema` cho stream (SSE), tag lồng nhau.

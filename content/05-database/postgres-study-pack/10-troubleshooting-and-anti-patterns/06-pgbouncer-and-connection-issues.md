@@ -5,7 +5,7 @@ status: done
 
 # Sự cố connection và PgBouncer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - "Too many connections" và "chờ pool" là hai vấn đề khác nhau ở hai tầng.
 > - Tăng pool hiếm khi chữa được: tìm vì sao connection bị giữ lâu.
 > - Lỗi lạ sau khi bật transaction pooling thường do **session state**.

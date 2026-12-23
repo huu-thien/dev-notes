@@ -5,7 +5,7 @@ status: done
 
 # PgBouncer: session, transaction và statement pooling
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - PgBouncer đứng giữa ứng dụng và PostgreSQL: rất nhiều **client connection** dùng chung ít **server connection**.
 > - Khác biệt giữa ba chế độ là **lúc nào server connection được trả về pool**: khi client ngắt (session), khi transaction kết thúc (transaction), khi câu lệnh kết thúc (statement).
 > - Transaction pooling tiết kiệm nhất trong thực tế, đổi lại **không được dựa vào session state**.

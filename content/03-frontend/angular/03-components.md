@@ -5,7 +5,7 @@ status: done
 
 # Angular: Component, input, output, model, query và lifecycle
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Dữ liệu đi **xuống** bằng `input()`, sự kiện đi **lên** bằng `output()`, hai chiều bằng `model()`.
 > - `viewChild`, `contentChild` trả về **signal**.
 > - `ngOnInit`, `ngOnDestroy` vẫn dùng, nhưng `computed`/`effect`/`DestroyRef`/`afterNextRender` thay được nhiều trường hợp.

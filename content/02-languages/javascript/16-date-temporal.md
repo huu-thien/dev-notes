@@ -5,7 +5,7 @@ status: done
 
 # Date và Temporal
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `Date` chỉ là **số mili giây** từ 1970-01-01T00:00:00Z. Múi giờ chỉ xuất hiện khi đọc/hiển thị.
 > - Tháng của `Date` bắt đầu từ **0**; object **sửa được**.
 > - **Temporal** là API mới: bất biến, tách kiểu theo ý nghĩa, hỗ trợ múi giờ IANA. Đã đạt Stage 4, nằm trong kế hoạch **ES2027**; Node 26 đã bật sẵn, browser cần kiểm tra trước khi dùng.

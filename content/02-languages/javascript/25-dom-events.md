@@ -5,7 +5,7 @@ status: done
 
 # DOM và sự kiện trong browser
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **DOM** là cây object biểu diễn tài liệu, là **Web API** chứ không thuộc ngôn ngữ JavaScript.
 > - Cây gồm **node**: element, text, comment; element có attribute.
 > - Sự kiện đi 3 pha: capture → target → bubble.

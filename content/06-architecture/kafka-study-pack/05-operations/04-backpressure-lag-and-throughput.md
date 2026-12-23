@@ -5,7 +5,7 @@ status: done
 
 # Backpressure, lag và throughput
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lag là khoảng cách giữa "đã ghi" và "đã commit". Nó nói **có** khoảng cách, không nói **vì sao**.
 > - Kafka không để consumer chậm làm chậm producer: phần chênh lệch nằm lại trong log, **tới khi retention xoá**.
 > - Backpressure có thật ở hai chỗ: **producer** (buffer đầy, `send()` bị chặn, quota) và **trong chính consumer**

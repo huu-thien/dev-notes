@@ -5,7 +5,7 @@ status: done
 
 # Kubernetes: Pod và workload
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Pod** là đơn vị triển khai nhỏ nhất: một hay vài container chung IP và volume, luôn nằm cùng một node.
 > - **Deployment** cho app stateless, **StatefulSet** khi cần danh tính và ổ đĩa riêng, **DaemonSet** mỗi node một bản, **Job/CronJob** cho việc chạy xong là thôi.
 > - Rolling update điều khiển bằng `maxSurge` và `maxUnavailable`.

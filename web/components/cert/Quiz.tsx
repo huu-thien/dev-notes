@@ -57,7 +57,7 @@ export default function Quiz({ courseId, questions, onDone }: { courseId: string
     return (
       <div className="panel">
         <h3>Kết quả: {score}/{questions.length}</h3>
-        <p>{score / questions.length >= 0.8 ? 'Nắm chắc chặng này.' : 'Đọc lại các bài có câu sai rồi làm lại, mốc nên đạt là 80%.'}</p>
+        <p>{score / questions.length >= 0.8 ? 'Nắm chắc part này.' : 'Đọc lại các bài có câu sai rồi làm lại, mốc nên đạt là 80%.'}</p>
         <button className="btn" onClick={restart}>Làm lại</button>
       </div>
     );

@@ -5,7 +5,7 @@ status: done
 
 # JSON và JSONB: kiểu dữ liệu, toán tử, hàm và index
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `json` lưu **nguyên văn text**. `jsonb` lưu **dạng nhị phân đã phân tích**, có toán tử chứa và index GIN. Mặc định chọn `jsonb`.
 > - `->` trả `jsonb`, `->>` trả `text`.
 > - Index GIN phục vụ `@>`, `?`. Nó **không** phục vụ `data->>'k' = 'v'`: cái đó cần expression index.

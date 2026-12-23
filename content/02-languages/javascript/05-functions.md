@@ -5,7 +5,7 @@ status: done
 
 # Hàm: khai báo, tham số, arrow, higher-order
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Hàm là **object gọi được**, có thể gán, truyền, trả về (**first-class**).
 > - **Declaration** được hoisting; **expression** và **arrow** thì không.
 > - Arrow function **không có** `this`, `arguments`, `prototype`; không dùng được với `new`.

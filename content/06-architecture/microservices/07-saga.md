@@ -5,7 +5,7 @@ status: done
 
 # Saga: giao dịch nghiệp vụ qua nhiều service
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Saga là chuỗi **transaction cục bộ**. Bước sau lỗi thì chạy **compensation** cho các bước đã xong.
 > - Hai cách điều phối: **choreography** (qua event) và **orchestration** (một bộ điều phối ra lệnh).
 > - Saga **không có isolation**: người khác thấy trạng thái giữa chừng, phải xử lý bằng trạng thái nghiệp vụ.

@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn Performance và SEO
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Câu trả lời tốt luôn bắt đầu bằng **đo**, chỉ ra nút thắt, rồi mới chọn kỹ thuật.
 > - Nêu được đánh đổi: preload, SSR, cache, memo đều có giá.
 

@@ -5,7 +5,7 @@ status: done
 
 # Git: mô hình, lệnh thường dùng và cứu nguy
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Commit là **ảnh chụp** toàn bộ dự án, trỏ về commit cha. Branch chỉ là **con trỏ** tới một commit.
 > - Ba khu vực: **working tree** → `add` → **index (staging)** → `commit` → **repository**.
 > - `merge` giữ lịch sử, `rebase` viết lại lịch sử. **Không rebase commit người khác đang dùng.**

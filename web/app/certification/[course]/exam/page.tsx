@@ -8,7 +8,7 @@ import { COURSES } from '@/lib/cert/courses';
 type Props = { params: Promise<{ course: string }> };
 
 export const dynamicParams = false;
-export const generateStaticParams = () => Object.keys(COURSES).map((course) => ({ course }));
+export const generateStaticParams = () => Object.values(COURSES).filter((c) => c.exam).map((c) => ({ course: c.id }));
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return { title: `Thi thử ${COURSES[(await params).course]?.code}` };
@@ -16,7 +16,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function ExamPage({ params }: Props) {
   const course = COURSES[(await params).course];
-  if (!course) notFound();
+  if (!course?.exam) notFound();
   return (
     <div className="cert-page narrow" data-course={course.id}>
       <Link href={`/certification/${course.id}/`} className="back"><ChevronLeft size={15} /> Lộ trình {course.short}</Link>

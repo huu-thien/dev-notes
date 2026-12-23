@@ -5,7 +5,7 @@ status: done
 
 # Tối ưu ảnh, font và script
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `next/image` tự chọn kích thước, đổi định dạng, lazy load và giữ chỗ để không xô layout.
 > - `src` và `alt` bắt buộc. `width` + `height` cũng bắt buộc **trừ khi** import tĩnh hoặc dùng `fill`.
 > - Ảnh ngoài phải được cho phép bằng `images.remotePatterns`. Từ Next.js 16, `quality` phải nằm trong `images.qualities`.

@@ -5,7 +5,7 @@ status: done
 
 # Transaction, migration và N+1
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Transaction: mọi câu lệnh phải đi qua **cùng một kết nối** (`manager`, `tx`, `session`). Dùng nhầm repository/client bên ngoài là lệnh nằm ngoài transaction.
 > - Migration: thay đổi schema có phiên bản, chạy như **một bước deploy riêng**.
 > - N+1: 1 query lấy danh sách + N query lấy quan hệ. Sửa bằng join hoặc nạp theo `IN`.

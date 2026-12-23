@@ -5,7 +5,7 @@ status: done
 
 # Serverless trong kiến trúc service
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Serverless: nhà cung cấp lo máy chủ và co giãn, bạn trả theo mức dùng. Gồm FaaS (Lambda), container serverless (Cloud Run, Fargate) và dịch vụ quản lý (SQS, DynamoDB).
 > - Mạnh: tải thất thường, việc theo event, ít vận hành. Yếu: cold start, giới hạn thời gian và kết nối, khoá nhà cung cấp, chi phí khi tải đều và cao.
 > - Vẫn là hệ phân tán: cần idempotency, timeout, tracing như mọi nơi.

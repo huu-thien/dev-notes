@@ -5,7 +5,7 @@ status: done
 
 # Window function
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Window function tính trên một **cửa sổ** các dòng liên quan nhưng **không gộp dòng**.
 > - `OVER (PARTITION BY ... ORDER BY ... <frame>)`: chia nhóm, sắp xếp, chọn khung.
 > - Có `ORDER BY` mà không ghi frame thì mặc định là từ đầu partition đến **các dòng ngang hàng** với dòng hiện tại.

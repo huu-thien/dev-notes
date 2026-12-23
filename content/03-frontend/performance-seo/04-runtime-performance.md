@@ -5,7 +5,7 @@ status: done
 
 # Runtime performance: long task, worker, virtualization, memory
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Task trên main thread **> 50ms** là **long task**: trong lúc đó trang không phản hồi.
 > - Ba lựa chọn: **làm ít đi**, **chia nhỏ và nhường**, **chuyển sang worker**.
 > - `debounce` đợi ngừng, `throttle` giới hạn tần suất, `requestAnimationFrame` theo nhịp vẽ.

@@ -5,7 +5,7 @@ status: done
 
 # Kiểu dữ liệu và NULL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Tiền dùng `numeric` (hoặc số nguyên đơn vị nhỏ nhất), **không** dùng `float`.
 > - Thời điểm dùng `timestamptz`. Chuỗi trong PostgreSQL cứ dùng `text`, giới hạn độ dài bằng constraint.
 > - `NULL` là "không biết". So sánh với `NULL` cho `UNKNOWN`, và `WHERE` chỉ giữ dòng `TRUE`.

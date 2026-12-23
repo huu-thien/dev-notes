@@ -5,7 +5,7 @@ status: done
 
 # Mental model tổng thể của Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Producer ghi vào **một partition** của topic. Partition là log, đơn vị của thứ tự và song song.
 > - Mỗi partition có một **leader** và các **follower**. Follower theo kịp thì nằm trong **ISR**.
 > - **Consumer group** chia partition cho các thành viên. Các group độc lập với nhau.

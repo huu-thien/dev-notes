@@ -5,7 +5,7 @@ status: done
 
 # OpenAPI và Swagger
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `@nestjs/swagger` (12.x) sinh tài liệu **OpenAPI** từ controller, DTO và schema.
 > - Bật **CLI plugin** để khỏi viết `@ApiProperty()` cho từng field.
 > - Zod 4.2+ được đọc trực tiếp từ `@Body({ schema })`.

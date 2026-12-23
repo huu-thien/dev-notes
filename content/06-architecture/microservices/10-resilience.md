@@ -5,7 +5,7 @@ status: done
 
 # Resilience trong hệ nhiều service
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cơ chế cơ bản (timeout, retry, circuit breaker, bulkhead) đã có ở [bài resilience phía backend](../../04-backend/general/07-resilience.md). Bài này lo phần **xuyên service**.
 > - Retry **nhân** theo tầng, cần **retry budget** và chỉ retry ở một tầng.
 > - Truyền **deadline** qua các hop để không làm việc mà người gọi đã bỏ.

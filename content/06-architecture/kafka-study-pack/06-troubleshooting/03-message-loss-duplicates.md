@@ -5,7 +5,7 @@ status: done
 
 # Message loss và duplicates
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trước tiên trả lời: record **có nằm trong log không**? Có → lỗi phía consumer. Không → producer, broker,
 >   retention.
 > - Trùng: **hai offset** (producer gửi hai lần) hay **một offset xử lý hai lần** (consumer)?

@@ -5,7 +5,7 @@ status: done
 
 # child_process: chạy chương trình khác
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `spawn` trả stream (output lớn), `execFile` gom output vào buffer, `exec` chạy **qua shell**, `fork` chạy file Node khác kèm kênh message.
 > - **Không bao giờ** ghép input của người dùng vào lệnh shell: dùng `execFile` / `spawn` với mảng tham số.
 > - Luôn đặt `timeout`, xử lý cả `error` (không chạy được) và exit code khác 0.

@@ -5,7 +5,7 @@ status: done
 
 # Lock và deadlock
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - PostgreSQL kết hợp **MVCC** và lock: `SELECT` thường không khóa dòng, chỉ lấy lock bảng nhẹ nhất.
 > - `UPDATE`, `DELETE`, `SELECT ... FOR UPDATE` khóa dòng đến khi transaction kết thúc.
 > - **Deadlock**: các transaction chờ nhau thành vòng. Database phát hiện và hủy một bên.

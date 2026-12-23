@@ -5,7 +5,7 @@ status: done
 
 # LINQ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - LINQ truy vấn dữ liệu bằng một bộ toán tử chung: object trong bộ nhớ, database, XML.
 > - Đa số toán tử **deferred**: chỉ chạy khi được duyệt, và chạy **lại** mỗi lần duyệt.
 > - `ToList`, `Count`, `First`, `Sum`... **thực thi ngay**.

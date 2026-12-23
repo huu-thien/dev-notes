@@ -5,7 +5,7 @@ status: done
 
 # Window function: xếp hạng, luỹ kế, top N và gaps-and-islands
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `GROUP BY` gộp nhiều dòng thành một. Window function tính trên một nhóm nhưng **giữ nguyên từng dòng**.
 > - Frame mặc định khi có `ORDER BY` là `RANGE ... CURRENT ROW`: các dòng **bằng nhau** được tính cùng lúc.
 > - Muốn lọc theo kết quả window phải bọc subquery hoặc CTE.

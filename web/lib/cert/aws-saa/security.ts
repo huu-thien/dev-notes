@@ -1,4 +1,4 @@
-// Chặng bảo vệ dữ liệu và ứng dụng của SAA-C03. Tra docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
+// Part bảo vệ dữ liệu và ứng dụng của SAA-C03. Tra docs.aws.amazon.com và trang giá AWS ngày 2026-12-23.
 // Giá là giá công bố tại ngày tra, thay đổi theo Region và thời gian.
 import type { Stage } from '../types';
 

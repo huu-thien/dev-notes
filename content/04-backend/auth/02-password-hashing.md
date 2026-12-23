@@ -5,7 +5,7 @@ status: done
 
 # Password hashing: lưu mật khẩu đúng cách
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Không lưu mật khẩu dạng thô, không mã hoá hai chiều, không dùng hash nhanh (MD5, SHA-256).
 > - Dùng hàm **chậm và tốn bộ nhớ** có salt: **Argon2id** (ưu tiên), rồi scrypt. bcrypt chỉ cho hệ thống cũ, PBKDF2 khi cần FIPS.
 > - Lưu **thuật toán + tham số + salt + hash** trong một chuỗi để nâng cấp dần.

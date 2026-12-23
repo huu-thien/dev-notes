@@ -5,7 +5,7 @@ status: done
 
 # Dockerfile, layer, cache và BuildKit
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `RUN`, `COPY`, `ADD` tạo **layer**; các lệnh như `ENV`, `CMD`, `USER` chỉ đổi metadata.
 > - Cache bị mất từ layer đầu tiên thay đổi trở xuống. Đặt thứ **ít đổi lên trước**.
 > - **Multi-stage** tách môi trường build khỏi image chạy.

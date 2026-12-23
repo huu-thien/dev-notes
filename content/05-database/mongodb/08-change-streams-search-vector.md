@@ -5,7 +5,7 @@ status: done
 
 # Change streams, Search và Vector Search
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Change stream**: đăng ký nhận thay đổi theo thời gian thực, dựa trên oplog, có **resume token**.
 > - **`$search`**: full-text kiểu Lucene. **`$vectorSearch`**: tìm theo embedding.
 > - Search chạy ở tiến trình **`mongot`**: có trên Atlas và, theo công bố GA 06/2026, cả bản self-managed (kể cả Community).

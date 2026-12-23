@@ -5,7 +5,7 @@ status: done
 
 # Join strategies: Nested Loop, Hash Join, Merge Join
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Nested Loop**: phía ngoài ít row, phía trong có index.
 > - **Hash Join**: hai tập lớn, điều kiện `=`, đủ bộ nhớ.
 > - **Merge Join**: hai input đã sắp sẵn theo khoá join.

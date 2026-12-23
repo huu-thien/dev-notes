@@ -5,7 +5,7 @@ status: done
 
 # Caching và revalidation: use cache, cacheLife, cacheTag
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Với `cacheComponents: true`, mọi dữ liệu **động theo mặc định**. Muốn cache thì ghi `'use cache'`.
 > - `cacheLife` đặt thời gian sống, `cacheTag` gắn nhãn để xóa theo yêu cầu.
 > - Sau khi ghi dữ liệu: `updateTag` (người dùng thấy ngay, chỉ trong Server Action), `revalidateTag(tag, 'max')` (stale-while-revalidate), `refresh`, `revalidatePath`.

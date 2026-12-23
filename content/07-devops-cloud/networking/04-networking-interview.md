@@ -5,7 +5,7 @@ status: done
 
 # Phỏng vấn mạng: câu hỏi và tình huống
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trả lời theo **tầng** và nói rõ cách kiểm chứng.
 > - Câu kinh điển: "gõ URL rồi Enter", `refused` vs `timeout`, chia subnet, 502/504, DNS đổi chưa ăn.
 

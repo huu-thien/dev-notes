@@ -5,7 +5,7 @@ status: done
 
 # Phỏng vấn CI/CD: câu hỏi và tình huống
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trả lời bằng **trade-off**: tốc độ phản hồi, độ tin cậy, chi phí, bảo mật.
 > - Chuẩn bị kể một pipeline bạn từng làm: các bước, thời gian chạy, sự cố, cải tiến.
 

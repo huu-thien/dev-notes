@@ -5,7 +5,7 @@ status: done
 
 # Chọn database
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mặc định hợp lý cho ứng dụng nghiệp vụ: **một database quan hệ** (PostgreSQL hoặc MySQL).
 > - Thêm hệ khác khi có **nhu cầu đo được** mà database hiện tại không đáp ứng, không phải vì xu hướng.
 > - Chọn theo **cách đọc ghi dữ liệu** (access pattern), yêu cầu nhất quán và khả năng vận hành của đội.

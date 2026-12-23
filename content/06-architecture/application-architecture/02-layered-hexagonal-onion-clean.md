@@ -5,7 +5,7 @@ status: done
 
 # Layered, Hexagonal, Onion và Clean Architecture
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Layered**: trên gọi dưới, database nằm đáy. Đơn giản, nhưng nghiệp vụ phụ thuộc hạ tầng.
 > - **Hexagonal** (Ports and Adapters): ứng dụng ở giữa, thế giới ngoài nối qua **port** bằng **adapter**.
 > - **Onion** và **Clean**: cùng ý, vẽ thành các vòng đồng tâm, **phụ thuộc chỉ hướng vào trong**.

@@ -5,7 +5,7 @@ status: done
 
 # Kế thừa, đa hình và interface
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Class chỉ kế thừa **một** class, nhưng implement **nhiều** interface. Mọi type đều bắt nguồn từ `object`.
 > - `virtual` + `override` cho đa hình lúc chạy; `new` chỉ **che** member, không đa hình.
 > - `abstract`: chưa có cài đặt, không `new` được. `sealed`: không cho kế thừa hoặc override tiếp.

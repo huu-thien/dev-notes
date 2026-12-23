@@ -5,7 +5,7 @@ status: done
 
 # Angular: Hiệu năng và bảo mật
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Tải: lazy route, `@defer`, `NgOptimizedImage`, SSR + incremental hydration.
 > - Chạy: signals, OnPush, zoneless, `track`, virtual scroll.
 > - Đo trước khi tối ưu: Angular DevTools, Chrome Performance, Lighthouse.

@@ -5,7 +5,7 @@ status: done
 
 # PostgreSQL và MySQL: khác biệt cần biết
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cả hai đều tốt cho OLTP. Chọn theo đội ngũ, hệ sinh thái, tính năng cần dùng.
 > - Khác biệt hay gây lỗi khi chuyển: **isolation mặc định**, **phân biệt hoa thường**, `||`, DDL có rollback được không, cú pháp upsert, không có `FULL JOIN` / `RETURNING` ở MySQL.
 > - Lưu trữ: PostgreSQL dùng heap + MVCC trong bảng (cần vacuum); InnoDB dùng clustered index + undo log.

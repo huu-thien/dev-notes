@@ -5,7 +5,7 @@ status: done
 
 # Metrics
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Metric** là số đo tổng hợp theo thời gian, rẻ và phù hợp để cảnh báo.
 > - Ba loại chính: **counter** (chỉ tăng), **gauge** (lên xuống), **histogram** (phân bố).
 > - Theo dõi **RED** cho service (Rate, Errors, Duration), **USE** cho tài nguyên.

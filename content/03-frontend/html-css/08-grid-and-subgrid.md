@@ -5,7 +5,7 @@ status: done
 
 # CSS Grid và subgrid
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Layout **hai chiều**: định nghĩa track (cột, hàng), item đặt vào theo **line** hoặc **area**.
 > - `fr` chia **phần còn lại** sau track cố định và gap.
 > - `repeat(auto-fit, minmax(min(16rem, 100%), 1fr))` là lưới responsive không cần media query.

@@ -5,7 +5,7 @@ status: done
 
 # Kiến trúc CSS: BEM, SCSS, CSS Modules, Tailwind
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Vấn đề gốc: CSS **global**, dễ đụng tên, leo thang specificity, không biết dòng nào còn dùng.
 > - **BEM** giải bằng quy ước tên, **CSS Modules** bằng công cụ, **Tailwind** bằng utility, `@layer`/`@scope` bằng chính CSS.
 > - Phiên bản áp dụng (22/12/2026): Tailwind CSS **4.3.5**, Dart Sass **2.3.0**.

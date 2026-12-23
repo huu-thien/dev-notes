@@ -5,7 +5,7 @@ status: done
 
 # High consumer lag
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lag là **triệu chứng**, không phải nguyên nhân.
 > - Câu hỏi rẻ nhất trước: lag **đều** hay **lệch** giữa các partition? Offset có **nhích** không?
 > - Rồi mới xét rebalance, thời gian xử lý, broker, traffic producer.

@@ -5,7 +5,7 @@ status: done
 
 # Tính năng mới của Node.js và lịch LTS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Node 26** (05/2026) vào LTS ngày 28/10/2026: bật sẵn **Temporal**, V8 14.6, undici 8.
 > - Từ **Node 27**: mỗi năm một bản major (tháng 4), **bản nào cũng thành LTS** (tháng 10), có giai đoạn **alpha**.
 > - Nhiều thứ từng cần package nay có sẵn: fetch, WebSocket client, test runner, watch, `.env`, glob, TypeScript.

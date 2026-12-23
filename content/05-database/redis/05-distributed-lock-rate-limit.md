@@ -5,7 +5,7 @@ status: done
 
 # Distributed lock và rate limiting
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lock đơn giản: `SET key token NX PX ttl`, mở khoá bằng script **so token rồi mới xoá**.
 > - Lock có TTL **không** đảm bảo loại trừ tuyệt đối (GC pause, failover). Cần đúng tuyệt đối thì dùng **fencing token** hoặc ràng buộc ở DB.
 > - Rate limit: fixed window (dễ, bị burst ở ranh giới), sliding window (chính xác hơn), token bucket (cho phép burst có kiểm soát).

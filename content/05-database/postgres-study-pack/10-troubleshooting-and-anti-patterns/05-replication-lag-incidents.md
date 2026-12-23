@@ -5,7 +5,7 @@ status: done
 
 # Sự cố replication lag
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lag có bốn chặng: gửi, ghi, flush, **replay**. Chặng nào tăng quyết định nguyên nhân.
 > - `replay` tụt khi query trên replica gây conflict, hoặc một tiến trình replay không theo kịp tốc độ ghi.
 > - Triệu chứng người dùng: ghi xong đọc lại không thấy. Sửa bằng routing, không chỉ bằng tuning.

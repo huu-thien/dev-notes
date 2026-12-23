@@ -5,7 +5,7 @@ status: done
 
 # Set operation: UNION, INTERSECT, EXCEPT
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - JOIN ghép bảng theo **chiều ngang** (thêm cột). Set operation ghép kết quả theo **chiều dọc** (thêm dòng).
 > - Các vế phải có **cùng số cột**, kiểu tương thích. Tên cột lấy theo vế đầu.
 > - Không có `ALL` thì loại dòng trùng. Dùng `UNION ALL` khi không cần khử trùng: rẻ hơn.

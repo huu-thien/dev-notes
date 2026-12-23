@@ -5,7 +5,7 @@ status: done
 
 # Persistence và replication
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **RDB**: snapshot định kỳ, gọn, restart nhanh, mất dữ liệu từ snapshot cuối.
 > - **AOF**: ghi log mọi lệnh ghi. `everysec` mất tối đa khoảng 1 giây (khi đĩa bình thường).
 > - **Replication** bất đồng bộ: replica phục vụ HA và đọc, **không** thay backup.

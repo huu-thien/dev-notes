@@ -5,7 +5,7 @@ status: done
 
 # Routing với React Router v8
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Phiên bản áp dụng: **react-router 8.5** (v8.0 ra 06/2026). Yêu cầu React 19.2.7+, Node 22.22+, Vite 7+ (framework mode), chỉ ESM.
 > - `react-router-dom` **đã bị bỏ**: import từ `react-router` và `react-router/dom`.
 > - Ba mode: **Declarative**, **Data** (loader/action), **Framework** (thêm Vite plugin, SSR/SSG).

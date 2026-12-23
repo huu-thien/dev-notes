@@ -5,7 +5,7 @@ status: done
 
 # Sort, hash và materialize
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `ORDER BY`, `GROUP BY`, `DISTINCT`, `UNION`, window function đều có thể phải giữ dữ liệu trung gian.
 > - Giới hạn bộ nhớ là `work_mem` **cho mỗi node**, không phải cho cả query.
 > - Vượt giới hạn thì ghi file tạm: `external merge`, `Batches > 1`.

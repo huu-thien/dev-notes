@@ -5,7 +5,7 @@ status: done
 
 # Xử lý lỗi, not-found và loading
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Lỗi **dự kiến** (validation, không tìm thấy): trả về giá trị hoặc gọi `notFound()`.
 > - Lỗi **bất ngờ**: để `error.tsx` (error boundary) bắt. File này **phải** là Client Component.
 > - `error.tsx` không bắt lỗi của `layout.tsx` cùng segment. Lỗi root layout cần `global-error.tsx`.

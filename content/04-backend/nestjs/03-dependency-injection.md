@@ -5,7 +5,7 @@ status: done
 
 # Dependency Injection, custom provider và scope
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **DI**: class khai báo thứ nó cần, container tạo và đưa vào. Class không tự `new`.
 > - Provider = **token** + **cách tạo** (`useClass`, `useValue`, `useFactory`, `useExisting`).
 > - Scope: `DEFAULT` (singleton), `REQUEST` (mỗi request), `TRANSIENT` (mỗi nơi tiêm). Request scope **lan ngược lên** chuỗi phụ thuộc.

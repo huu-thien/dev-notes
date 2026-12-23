@@ -5,7 +5,7 @@ status: done
 
 # Go: struct, pointer, method receiver và embedding
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `struct` gom dữ liệu, là **value type**: gán là copy mọi field.
 > - Pointer giữ **địa chỉ** của một giá trị. `&` lấy địa chỉ, `*` dereference. Không có số học con trỏ.
 > - **Method** là hàm có receiver. **Value receiver** làm việc trên bản copy, **pointer receiver** trên bản gốc.

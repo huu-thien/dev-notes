@@ -5,7 +5,7 @@ status: done
 
 # Docker cho Node/NestJS: tối ưu và debug
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Image gọn: multi-stage, `npm ci --omit=dev`, base slim, `.dockerignore`.
 > - Chạy `node` trực tiếp bằng exec form và **tự xử lý `SIGTERM`**.
 > - Đặt giới hạn memory, kiểm tra heap và số CPU mà process thực sự thấy.

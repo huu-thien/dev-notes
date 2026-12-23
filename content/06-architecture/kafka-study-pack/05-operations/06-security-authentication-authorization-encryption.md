@@ -5,7 +5,7 @@ status: done
 
 # Security: authentication, authorization, encryption
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ba câu hỏi khác nhau: **bạn là ai** (authn: mTLS hoặc SASL), **được làm gì** (authz: ACL), **ai đọc lén được**
 >   (encryption: TLS).
 > - Mặc định Kafka **không bật gì cả**: listener `PLAINTEXT`, không authorizer.

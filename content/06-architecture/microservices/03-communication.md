@@ -5,7 +5,7 @@ status: done
 
 # Giao tiếp giữa service: đồng bộ và bất đồng bộ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Đồng bộ** (HTTP, gRPC): người gọi chờ kết quả, đơn giản, nhưng hai bên phải cùng sống.
 > - **Bất đồng bộ** (queue, log, pub/sub): tách thời gian, chịu lỗi tốt hơn, đổi lại eventual consistency và khó debug hơn.
 > - Phân biệt **command** (yêu cầu làm, một người nhận), **event** (việc đã xảy ra, ai quan tâm thì nghe), **query**.

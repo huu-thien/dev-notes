@@ -5,7 +5,7 @@ status: done
 
 # Thiết kế hệ thống cơ bản
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trình tự: **làm rõ yêu cầu → ước lượng → API → dữ liệu → kiến trúc → đào sâu nút cổ chai → đánh đổi**.
 > - Bắt đầu đơn giản (monolith + một database), thêm thành phần khi số liệu đòi hỏi.
 > - Không có đáp án duy nhất: điểm nằm ở lý do chọn.

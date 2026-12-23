@@ -5,7 +5,7 @@ status: done
 
 # Data fetching
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ưu tiên lấy dữ liệu trong **Server Component**: `async/await` với `fetch`, ORM hoặc driver database.
 > - `fetch` **không cache mặc định** (từ Next.js 15). Muốn cache phải khai báo rõ.
 > - Tránh **waterfall**: khởi tạo các request độc lập trước rồi `Promise.all`.

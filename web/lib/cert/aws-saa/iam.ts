@@ -1,4 +1,4 @@
-// Chặng IAM và quản trị nhiều account của SAA-C03. Tra docs.aws.amazon.com ngày 2026-12-23.
+// Part IAM và quản trị nhiều account của SAA-C03. Tra docs.aws.amazon.com ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {
@@ -304,7 +304,7 @@ Ví dụ: 30 account, 3 nhóm. Tự làm SAML cho từng account phải dựng 3
 |---|---|
 | Nhân viên vào AWS account | IAM Identity Center |
 | Một account lẻ, IdP SAML/OIDC | IAM identity provider + role |
-| **Khách hàng** của ứng dụng web/mobile | Amazon Cognito (chặng bảo mật) |
+| **Khách hàng** của ứng dụng web/mobile | Amazon Cognito (part bảo mật) |
 
 ## Active Directory trên AWS
 | Lựa chọn | Đặc điểm |

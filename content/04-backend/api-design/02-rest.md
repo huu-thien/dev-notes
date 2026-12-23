@@ -5,7 +5,7 @@ status: done
 
 # REST và thiết kế resource, URL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **REST** là một **kiểu kiến trúc** (Roy Fielding, 2000), không phải giao thức hay chuẩn.
 > - Ràng buộc: client-server, stateless, cacheable, uniform interface, layered system, code-on-demand (tuỳ chọn).
 > - URL là **danh từ** chỉ resource, **method** là động từ.

@@ -5,7 +5,7 @@ status: done
 
 # MQTT QoS 0, 1, 2 và thứ tự message
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - QoS 0: gửi một lần, không ACK. QoS 1: ít nhất một lần (có thể trùng). QoS 2: đúng một lần **trên một chặng** giữa hai bên của giao thức.
 > - QoS áp **riêng từng chặng**: publisher→broker và broker→subscriber. QoS giao tới subscriber là `min(QoS publish, QoS được cấp cho subscription)`.
 > - QoS không bảo đảm subscriber đã **xử lý** xong. Nghiệp vụ vẫn cần idempotency.

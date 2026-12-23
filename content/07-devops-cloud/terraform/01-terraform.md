@@ -5,7 +5,7 @@ status: done
 
 # Terraform và OpenTofu: Infrastructure as Code
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Khai **trạng thái mong muốn** bằng HCL; công cụ so với **state** và thực tế rồi lập **plan**.
 > - Vòng lặp: `init → plan → apply`. Đọc plan trước khi apply, đặc biệt dòng **destroy/replace**.
 > - **Provider** dịch resource thành lời gọi API. Ghim phiên bản, commit `.terraform.lock.hcl`.

@@ -5,7 +5,7 @@ status: done
 
 # Rendering: CSR, SSR, SSG, ISR, PPR và streaming
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Câu hỏi cốt lõi: HTML được tạo **ở đâu** (server hay trình duyệt) và **khi nào** (lúc build hay lúc request).
 > - **Static** (SSG) tạo lúc build, **Dynamic** (SSR) tạo mỗi request, **ISR** tạo tĩnh rồi làm mới định kỳ, **CSR** tạo ở trình duyệt.
 > - Next.js 16 với `cacheComponents` dùng **Partial Prerendering**: một trang có cả phần tĩnh lẫn phần động.

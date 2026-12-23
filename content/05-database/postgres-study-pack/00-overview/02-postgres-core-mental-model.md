@@ -5,7 +5,7 @@ status: done
 
 # Mental model cốt lõi của PostgreSQL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bảng là **heap** gồm các page 8 KB. Index trỏ vào heap.
 > - `UPDATE`/`DELETE` không xoá ngay: tạo phiên bản mới, vacuum dọn sau.
 > - Planner chọn plan bằng **ước lượng** từ statistics.

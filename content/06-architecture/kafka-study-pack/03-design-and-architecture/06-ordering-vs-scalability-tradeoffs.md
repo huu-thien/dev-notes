@@ -5,7 +5,7 @@ status: done
 
 # Ordering và scalability: chọn phạm vi thứ tự
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kafka đảm bảo thứ tự **trong một partition**, không có thứ tự toàn topic.
 > - Thứ tự toàn cục = 1 partition = trần throughput cố định. Thứ tự **theo key** = vừa đúng nghiệp vụ vừa scale.
 > - Thứ tự có thể vỡ ở **ba tầng**: producer (retry), broker (đổi partition count, unclean election mất dữ liệu), consumer (xử lý song song, retry topic).

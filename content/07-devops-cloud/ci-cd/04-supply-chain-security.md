@@ -5,7 +5,7 @@ status: done
 
 # Bảo mật supply chain trong CI/CD
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Pipeline có quyền lên production, nên là mục tiêu tấn công: **dependency, action, runner, token, artifact**.
 > - Giảm quyền, bỏ credential dài hạn (**OIDC**, **trusted publishing**), ghim phiên bản, cô lập code không tin cậy.
 > - Tạo **SBOM** và **provenance**, ký artifact, và quan trọng nhất là **kiểm chứng trước khi deploy**.

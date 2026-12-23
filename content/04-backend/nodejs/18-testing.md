@@ -5,7 +5,7 @@ status: done
 
 # Testing với node:test
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `node:test` và `node:assert/strict` **stable**, không cần cài gì: `node --test`.
 > - Có sẵn `describe`, `it`, hook, mock function, **mock timers**, watch mode.
 > - Coverage (`--experimental-test-coverage`) và mock module (`mock.module`) vẫn còn experimental.

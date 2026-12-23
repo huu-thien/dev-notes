@@ -5,7 +5,7 @@ status: done
 
 # GitHub Actions
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Workflow** (YAML trong `.github/workflows/`) chạy theo **event**, gồm **job** chạy trên **runner**, job gồm **step**.
 > - Job chạy song song và **không chung filesystem**; nối bằng `needs`, truyền bằng output hoặc artifact.
 > - Khai `permissions` tối thiểu; lên cloud bằng **OIDC**, không lưu access key.

@@ -5,7 +5,7 @@ status: done
 
 # Routing trong App Router
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thư mục trong `app/` là **segment** của URL. Chỉ thư mục có `page.tsx` hoặc `route.ts` mới truy cập được.
 > - `layout.tsx` bọc các trang con và **không render lại** khi chuyển giữa chúng.
 > - Segment động: `[id]`, `[...slug]`, `[[...slug]]`. `params` và `searchParams` là **Promise**.

@@ -5,7 +5,7 @@ status: done
 
 # HTML: cấu trúc document và semantic
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `<!DOCTYPE html>` không phải thẻ: nó bật **no-quirks mode**. Thiếu nó, browser giả lập hành vi của trình duyệt đời cũ.
 > - HTML mô tả **ý nghĩa**, CSS mô tả **hình thức**. Chọn thẻ theo ý nghĩa thì được miễn phí keyboard, screen reader, SEO.
 > - HTML parser **không bao giờ báo lỗi**: nó tự sửa theo quy tắc của HTML Standard, nên DOM có thể khác với source bạn viết.

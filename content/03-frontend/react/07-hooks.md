@@ -5,7 +5,7 @@ status: done
 
 # Hooks: quy tắc, toàn cảnh và custom hook
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Hook là hàm `use...` cho function component dùng state và tính năng của React (từ 16.8).
 > - Chỉ gọi ở **top level** của component hoặc custom hook. React nhận diện hook theo **thứ tự gọi**.
 > - `use` (React 19) không phải hook theo nghĩa đó: được gọi trong `if`/loop.

@@ -5,7 +5,7 @@ status: done
 
 # Đa luồng, lock, Parallel và Channel
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Nhiều thread cùng sửa một dữ liệu mà không đồng bộ là **race condition**.
 > - Đồng bộ bằng `lock` (dùng `System.Threading.Lock` từ .NET 9), `Interlocked`, `SemaphoreSlim` (cho async), concurrent collections.
 > - **Parallel / PLINQ** cho việc nặng CPU; `Parallel.ForEachAsync` cho nhiều việc IO có giới hạn.

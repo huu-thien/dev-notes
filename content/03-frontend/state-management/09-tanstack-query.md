@@ -5,7 +5,7 @@ status: done
 
 # TanStack Query: quản lý server state
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - TanStack Query (trước là React Query) là **bộ quản lý cache** cho dữ liệu bất đồng bộ.
 > - Cache theo **query key**; key giống nhau thì chung dữ liệu và chung request.
 > - Mặc định: `staleTime: 0`, `gcTime` 5 phút, retry 3 lần (server: 0), refetch khi mount, focus lại cửa sổ, có mạng lại.

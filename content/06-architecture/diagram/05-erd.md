@@ -5,7 +5,7 @@ status: done
 
 # ERD: sơ đồ quan hệ thực thể
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - ERD mô tả **thực thể**, **thuộc tính**, **quan hệ** và **bản số** (cardinality).
 > - Ký hiệu phổ biến: **crow's foot** (chân quạ).
 > - Ba mức: conceptual (nghiệp vụ), logical (khoá, thuộc tính), physical (kiểu dữ liệu, index).

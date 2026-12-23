@@ -5,7 +5,7 @@ status: done
 
 # PlantUML: vẽ sơ đồ bằng code
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - PlantUML sinh sơ đồ từ văn bản: sequence, class, use case, activity, component, state, deployment, ERD và nhiều loại khác.
 > - Sơ đồ là code: diff được, review được, đặt cạnh mã nguồn.
 > - Cần Java (khuyến nghị từ 11) hoặc PlantUML Server. GitHub và website này **không** tự render PlantUML, cần xuất ra SVG/PNG.

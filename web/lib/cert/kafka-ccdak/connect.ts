@@ -1,4 +1,4 @@
-// Chặng Kafka Connect (CCDAK). Số liệu tra từ kafka.apache.org/44 và docs.confluent.io ngày 2026-12-23.
+// Part Kafka Connect (CCDAK). Số liệu tra từ kafka.apache.org/44 và docs.confluent.io ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

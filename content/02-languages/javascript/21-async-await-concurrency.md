@@ -5,7 +5,7 @@ status: done
 
 # async/await, concurrency và hủy tác vụ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `async` làm hàm trả promise; `await` tạm dừng **hàm đó**, không chặn thread.
 > - Việc độc lập thì khởi động trước rồi `await Promise.all`.
 > - Hủy là **hợp tác**: `AbortController` phát tín hiệu, tác vụ phải tự nghe.

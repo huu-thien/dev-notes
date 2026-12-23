@@ -5,7 +5,7 @@ status: done
 
 # Xử lý lỗi và graceful shutdown
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Phân biệt **lỗi vận hành** (dự kiến được, xử lý và đi tiếp) với **lỗi lập trình** (bug, nên để process chết và khởi động lại).
 > - `try/catch` chỉ bắt lỗi đồng bộ và lỗi của promise được `await`. Callback, event, stream có kênh lỗi riêng.
 > - `unhandledRejection` làm process thoát theo mặc định (từ Node 15).

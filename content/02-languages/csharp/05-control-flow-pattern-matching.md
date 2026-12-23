@@ -5,7 +5,7 @@ status: done
 
 # Control flow, mảng và pattern matching
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `&&`, `||` **short-circuit**; `&`, `|` luôn đánh giá cả hai vế.
 > - `foreach` chỉ cần type có `GetEnumerator()` đúng mẫu, không bắt buộc `IEnumerable`.
 > - **Switch expression** trả về giá trị; **pattern** kiểm tra được kiểu, giá trị, property, thứ tự phần tử.

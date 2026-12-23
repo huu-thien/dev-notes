@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: cài đặt, tsc và tsconfig
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - TypeScript = JavaScript + **hệ thống kiểu tĩnh**. Kiểu chỉ tồn tại lúc kiểm tra, bị **xoá** khi ra JavaScript.
 > - `tsc` làm hai việc độc lập: **type-check** và **emit**. Có lỗi kiểu vẫn sinh ra file `.js`, trừ khi bật `noEmitOnError`.
 > - TS **6.0** đổi nhiều mặc định (`strict: true`, `types: []`…). TS **7.0** là compiler viết lại bằng Go, nhanh hơn khoảng 8–12 lần, và xoá hẳn các tuỳ chọn đã deprecated.

@@ -5,7 +5,7 @@ status: done
 
 # Kafka là gì thật sự?
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kafka là một **distributed, partitioned, append-only commit log**: nhiều producer ghi, nhiều consumer đọc độc lập.
 > - Đọc xong **không xoá** dữ liệu. Dữ liệu còn đó theo retention, nên **replay** được.
 > - Thứ tự chỉ được đảm bảo **trong một partition**.

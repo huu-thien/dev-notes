@@ -5,7 +5,7 @@ status: done
 
 # CQRS và Event Sourcing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **CQRS**: tách model **ghi** (command) và model **đọc** (query). Có thể chung database.
 > - **Event Sourcing**: lưu **chuỗi sự kiện** làm nguồn sự thật, trạng thái là kết quả fold các sự kiện.
 > - Hai thứ độc lập: CQRS không cần event sourcing. Event sourcing thì hầu như cần CQRS để truy vấn.

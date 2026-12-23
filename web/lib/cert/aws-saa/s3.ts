@@ -1,4 +1,4 @@
-// Chặng Amazon S3 của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá / price list AWS ngày 2026-12-23.
+// Part Amazon S3 của SAA-C03. Số liệu tra từ docs.aws.amazon.com và trang giá / price list AWS ngày 2026-12-23.
 // Giá là ví dụ công bố cho US East (N. Virginia), thay đổi theo Region và thời gian.
 import type { Stage } from '../types';
 

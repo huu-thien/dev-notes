@@ -5,7 +5,7 @@ status: done
 
 # Khi nào nên dùng Kafka?
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Dấu hiệu mạnh nhất: **nhiều bên độc lập** cần cùng dữ liệu, **tốc độ khác nhau**, và/hoặc cần **replay**.
 > - Sáu nhóm bài toán hợp: event-driven, decoupling quy mô lớn, audit/event log, stream processing, CDC và data pipeline, fan-out có replay.
 > - Đúng bài toán vẫn phải trả giá: vận hành cluster, thiết kế partition, quản lý schema.

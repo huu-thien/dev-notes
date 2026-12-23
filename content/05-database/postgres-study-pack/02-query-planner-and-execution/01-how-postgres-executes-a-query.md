@@ -5,7 +5,7 @@ status: done
 
 # Vòng đời của một query
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - SQL đi qua **parse → analyze → rewrite → plan → execute**.
 > - Planner chỉ làm việc với metadata và statistics, nó **đoán**.
 > - Executor chạy cây plan theo kiểu kéo: node cha xin node con **từng row**.

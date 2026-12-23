@@ -5,7 +5,7 @@ status: done
 
 # Core Web Vitals: LCP, INP, CLS
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Ba chỉ số: **LCP** (tải) ≤ 2.5s, **INP** (phản hồi) ≤ 200ms, **CLS** (ổn định hình ảnh) ≤ 0.1.
 > - Đánh giá ở **phân vị 75** của lượt truy cập thật, tách mobile và desktop.
 > - INP đã **thay FID** (03/2024). FID không còn dùng.

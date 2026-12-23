@@ -5,7 +5,7 @@ status: done
 
 # Stack, Queue và Linked List
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Stack** vào sau ra trước (LIFO): ngoặc, undo, call stack.
 > - **Queue** vào trước ra trước (FIFO): hàng đợi công việc, BFS.
 > - **Linked list** chèn/xoá `O(1)` khi đã đứng đúng nút, truy cập theo chỉ số `O(n)`.

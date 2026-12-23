@@ -5,7 +5,7 @@ status: done
 
 # Request lifecycle: middleware, guard, interceptor, pipe, filter
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Thứ tự: **Middleware → Guard → Interceptor (trước) → Pipe → Handler → Interceptor (sau) → Response**. Lỗi ở bất kỳ đâu đi tới **Exception filter**.
 > - Guard, interceptor, pipe chạy theo **global → controller → route**. Interceptor chiều về chạy ngược. Filter đi từ **route → controller → global**.
 > - Middleware không biết handler nào sẽ chạy; guard và interceptor biết nhờ `ExecutionContext`.

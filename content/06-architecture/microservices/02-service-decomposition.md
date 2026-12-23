@@ -5,7 +5,7 @@ status: done
 
 # Tách service: ranh giới theo nghiệp vụ
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Cắt theo **năng lực nghiệp vụ** và **bounded context**, không theo tầng (controller/DB) hay theo bảng.
 > - Ranh giới tốt: cohesion cao bên trong, coupling thấp ra ngoài, một thay đổi nghiệp vụ thường chỉ đụng một service.
 > - Kiểm tra bằng dữ liệu thật: lịch sử commit, luồng nghiệp vụ, transaction nào phải nguyên tử.

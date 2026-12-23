@@ -1,4 +1,4 @@
-// Bảy chặng TOEIC, mỗi chặng là một phần của đề thi.
+// Bảy part TOEIC, mỗi part là một phần của đề thi.
 import { lessons } from '../lessons';
 import type { Stage } from '../types';
 import part1 from './part1.md';

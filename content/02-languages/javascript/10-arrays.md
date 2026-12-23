@@ -5,7 +5,7 @@ status: done
 
 # Array và các method
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Array là object với key số và `length` tự cập nhật.
 > - Nhớ method nào **sửa mảng gốc** (`push`, `splice`, `sort`, `reverse`) và method nào trả **bản mới** (`map`, `filter`, `slice`, `toSorted`).
 > - `sort()` mặc định so theo **chuỗi**: luôn truyền comparator cho số.

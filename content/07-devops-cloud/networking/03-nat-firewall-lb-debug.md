@@ -5,7 +5,7 @@ status: done
 
 # NAT, firewall, load balancing và debug mạng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **NAT** viết lại địa chỉ/port; máy riêng đi ra được, bên ngoài không tự đi vào được.
 > - Firewall **stateful** tự cho gói trả lời; **stateless** phải mở cả hai chiều.
 > - Load balancer **L4** chuyển kết nối, **L7** hiểu HTTP và chia theo request.

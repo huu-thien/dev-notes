@@ -5,7 +5,7 @@ status: done
 
 # Concurrency và transaction ở mức ứng dụng
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Nhiều request chạy xen kẽ (kể cả trên một thread) nên **đọc rồi ghi** dễ sai.
 > - Ưu tiên: **câu lệnh nguyên tử** và **constraint** → optimistic lock → pessimistic lock → distributed lock.
 > - **Transaction** gói nhiều thay đổi thành tất cả hoặc không (ACID). Isolation level quyết định thấy gì của nhau.

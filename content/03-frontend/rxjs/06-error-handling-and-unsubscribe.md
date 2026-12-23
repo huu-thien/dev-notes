@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Error handling, retry và chống memory leak
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `error` **kết thúc** luồng. `catchError` thay luồng đã chết bằng luồng khác, không "hồi sinh" luồng cũ.
 > - Đặt `catchError` ở **inner** để outer sống tiếp.
 > - `retry({ count, delay })` subscribe lại nguồn. `retryWhen` đã deprecated.

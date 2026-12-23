@@ -1,4 +1,4 @@
-// Chặng database và caching của SAA-C03. Số liệu tra từ docs.aws.amazon.com ngày 2026-12-23.
+// Part database và caching của SAA-C03. Số liệu tra từ docs.aws.amazon.com ngày 2026-12-23.
 // Tính năng và giới hạn thay đổi theo Region, engine và phiên bản.
 import type { Stage } from '../types';
 

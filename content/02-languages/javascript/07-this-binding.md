@@ -5,7 +5,7 @@ status: done
 
 # this, call, apply và bind
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Với hàm thường, `this` được quyết định bởi **cách gọi**, không phải nơi viết.
 > - Ưu tiên: `new` > `bind` > `call`/`apply` > `obj.method()` > gọi trần.
 > - Arrow function không có `this` riêng, không đổi được bằng `call`/`bind`.

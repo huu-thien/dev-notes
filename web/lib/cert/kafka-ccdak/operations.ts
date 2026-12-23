@@ -1,4 +1,4 @@
-// Chặng vận hành phía developer (CCDAK). Số liệu tra từ kafka.apache.org/44 ngày 2026-12-23.
+// Part vận hành phía developer (CCDAK). Số liệu tra từ kafka.apache.org/44 ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {

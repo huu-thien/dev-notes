@@ -5,7 +5,7 @@ status: done
 
 # Go: hàm, nhiều giá trị trả về và closure
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Hàm trả được **nhiều giá trị**; quy ước `(kết quả, error)` với `error` đứng cuối.
 > - Không có overload, tham số mặc định hay tham số đặt tên. Thay bằng variadic, struct config hoặc **functional options**.
 > - Hàm là **giá trị**: gán, truyền, trả về được.

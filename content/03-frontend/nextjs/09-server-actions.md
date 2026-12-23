@@ -5,7 +5,7 @@ status: done
 
 # Server Actions: mutation, form và validation
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Server Function** là hàm `async` đánh dấu `'use server'`, client gọi được qua mạng. Khi dùng cho form hoặc mutation thì gọi là **Server Action**.
 > - Đó là **endpoint công khai**: kiểm tra đăng nhập, quyền và validate input **bên trong từng hàm**.
 > - Lỗi dự kiến được thì **trả về** dưới dạng giá trị (`useActionState`), lỗi bất ngờ thì `throw`.

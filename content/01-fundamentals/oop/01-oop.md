@@ -5,7 +5,7 @@ status: done
 
 # OOP: lập trình hướng đối tượng với TypeScript
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Object gộp **dữ liệu** và **hành vi** thao tác trên dữ liệu đó.
 > - Bốn tính chất: **đóng gói**, **trừu tượng**, **kế thừa**, **đa hình**.
 > - Giá trị lớn nhất nằm ở đóng gói (giữ dữ liệu luôn hợp lệ) và đa hình (thêm biến thể mà không sửa code cũ).

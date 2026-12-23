@@ -5,7 +5,7 @@ status: done
 
 # Angular: Change detection, zoneless và OnPush
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Change detection (CD) đồng bộ state ra DOM.
 > - **Zoneless** mặc định từ v21: CD chạy khi Angular được **thông báo** (signal đổi, event trong template, `markForCheck`...), không vá API của browser.
 > - **OnPush** mặc định từ v22. Chiến lược cũ `Default` đổi tên thành `Eager`.

@@ -5,7 +5,7 @@ status: done
 
 # Pool sizing, queueing và backpressure
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Pool size tính theo **năng lực của database**, không theo số thread hay số request của ứng dụng.
 > - Điểm bắt đầu thường dùng: khoảng `2 × số core` cho workload ngắn, rồi **đo** và chỉnh.
 > - Request dư phải chờ ở đâu đó. Chờ ở pool, có timeout, là backpressure lành mạnh.

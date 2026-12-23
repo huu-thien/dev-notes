@@ -5,7 +5,7 @@ status: done
 
 # HTTP caching, CDN và Service Worker
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - File có **hash trong tên**: `Cache-Control: public, max-age=31536000, immutable`.
 > - HTML: `Cache-Control: no-cache` + `ETag`, luôn hỏi lại, không đổi thì nhận **304**.
 > - `no-cache` = được lưu nhưng phải revalidate. `no-store` = không lưu.

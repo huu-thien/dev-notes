@@ -5,7 +5,7 @@ status: done
 
 # Cách học bộ tài liệu PostgreSQL này
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bộ tài liệu dành cho người đã biết `SELECT`, `JOIN`, `GROUP BY` và muốn hiểu PostgreSQL chạy thế nào bên trong.
 > - Có 3 cách đọc: **tuần tự**, **tra cứu theo sự cố**, **ôn phỏng vấn**.
 > - Đọc mà không tự chạy `EXPLAIN` thì mất phần lớn giá trị. Phần [thực hành](#3-dựng-môi-trường-thực-hành) mất vài phút.

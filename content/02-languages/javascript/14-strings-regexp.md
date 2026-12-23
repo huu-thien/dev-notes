@@ -5,7 +5,7 @@ status: done
 
 # String và RegExp
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - String **bất biến**; mọi method trả chuỗi mới.
 > - Chuỗi là dãy **code unit UTF-16**: emoji chiếm 2, `length` không phải số ký tự người đọc thấy.
 > - Tiếng Việt có dạng **tổ hợp** và **dựng sẵn**: `normalize` trước khi so sánh.

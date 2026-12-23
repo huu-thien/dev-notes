@@ -5,7 +5,7 @@ status: done
 
 # Sự cố lock contention và deadlock
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `pg_blocking_pids(pid)` cho biết ai chặn ai. Lần theo tới **gốc** của chuỗi.
 > - Lock **đang chờ** cũng chặn người đến sau: một `ALTER TABLE` chờ có thể làm đứng cả bảng.
 > - Gỡ: `pg_cancel_backend` trước, `pg_terminate_backend` sau.

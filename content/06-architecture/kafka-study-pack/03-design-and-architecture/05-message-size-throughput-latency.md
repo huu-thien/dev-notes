@@ -5,7 +5,7 @@ status: done
 
 # Message size, throughput và latency
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Một byte message được trả nhiều lần: network vào, ghi `replication.factor` bản, replicate, gửi cho **từng** consumer group.
 > - Giới hạn mặc định khoảng **1 MB** (`message.max.bytes=1048588`, `max.request.size=1048576`).
 > - Broker tính giới hạn theo batch **sau khi nén**; producer tính `max.request.size` trên dữ liệu **chưa nén**.

@@ -5,7 +5,7 @@ status: done
 
 # TypeScript: validate dữ liệu lúc runtime
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kiểu bị xoá khi chạy. Mọi dữ liệu **từ bên ngoài** (HTTP, file, env, database, message queue) là `unknown`.
 > - Validate **một lần tại ranh giới**, bên trong tin vào kiểu.
 > - Dùng schema (Zod, Valibot, ArkType…) để có **một nguồn** cho cả kiểm tra lẫn kiểu; NestJS truyền thống dùng `class-validator`.

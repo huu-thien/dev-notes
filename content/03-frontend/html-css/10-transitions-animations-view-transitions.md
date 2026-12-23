@@ -5,7 +5,7 @@ status: done
 
 # Transform, transition, animation và view transition
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Transition**: đi từ A sang B khi giá trị thay đổi. **Animation**: `@keyframes` nhiều mốc, tự chạy, lặp được.
 > - Animate `transform` và `opacity` để tránh layout và paint.
 > - Vào/ra từ `display: none`: `@starting-style` + `transition-behavior: allow-discrete`.

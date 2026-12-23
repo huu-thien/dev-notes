@@ -5,7 +5,7 @@ status: done
 
 # Styling trong React
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - CSS import thường là **global**: class trùng tên sẽ đè nhau.
 > - Cách cô lập: **CSS Modules**, **utility CSS** (Tailwind 4), **CSS-in-JS** (runtime như styled-components, hoặc zero-runtime).
 > - `style={{}}` hợp cho giá trị động, không hợp làm cách style chính.

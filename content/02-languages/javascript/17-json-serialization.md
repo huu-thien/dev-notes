@@ -5,7 +5,7 @@ status: done
 
 # JSON và serialization
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - JSON là **định dạng văn bản**, không phải object JavaScript.
 > - Kiểu hợp lệ: object, array, string, number, `true`, `false`, `null`.
 > - `JSON.stringify` bỏ `undefined`/function/symbol, đổi `NaN` thành `null`, gọi `toJSON`.

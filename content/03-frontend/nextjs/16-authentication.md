@@ -5,7 +5,7 @@ status: done
 
 # Authentication: nguyên tắc thiết kế, session, DAL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Server render được trang chỉ khi request **tự mang** thông tin đăng nhập, tức là **cookie**. `localStorage` không tới được server.
 > - Lưu session trong cookie `HttpOnly`, `Secure`, `SameSite=Lax`. **Đừng** trả token về cho JavaScript.
 > - Kiểm tra quyền ở **Data Access Layer**, sát dữ liệu. Proxy và layout chỉ là lớp lọc phụ.

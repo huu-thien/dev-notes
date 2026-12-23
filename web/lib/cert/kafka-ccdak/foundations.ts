@@ -1,4 +1,4 @@
-// Chặng nền tảng và kiến trúc Kafka (hướng CCDAK). Tra từ kafka.apache.org (docs 4.4) ngày 2026-12-23.
+// Part nền tảng và kiến trúc Kafka (hướng CCDAK). Tra từ kafka.apache.org (docs 4.4) ngày 2026-12-23.
 import type { Stage } from '../types';
 
 export const STAGE: Stage = {
@@ -266,7 +266,7 @@ Với f+1 replica, partition chịu được f lỗi mà không mất record đ�
 | 2 | Chịu 1 lỗi | 200 GB |
 | 3 | Chịu 2 lỗi | 300 GB |
 
-RF=3 là thiết lập production phổ biến. Mức chịu lỗi **khi vẫn muốn ghi** còn phụ thuộc min.insync.replicas, học ở chặng lưu trữ.
+RF=3 là thiết lập production phổ biến. Mức chịu lỗi **khi vẫn muốn ghi** còn phụ thuộc min.insync.replicas, học ở part lưu trữ.
 
 ## Giới hạn
 - RF không thể lớn hơn số broker: 2 broker thì không tạo được topic RF=3.

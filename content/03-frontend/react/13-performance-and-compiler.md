@@ -5,7 +5,7 @@ status: done
 
 # Hiệu năng: memo, React Compiler, profiling
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Đo trước** (Profiler), rồi mới tối ưu. Phần lớn re-render rẻ.
 > - `memo` bỏ qua render khi props bằng nhau; `useMemo` nhớ giá trị; `useCallback` nhớ hàm.
 > - **React Compiler 1.0** (10/2025) tự memo ở bước build, giảm hẳn việc viết tay.

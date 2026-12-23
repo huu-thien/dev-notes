@@ -5,7 +5,7 @@ status: done
 
 # Go: biến, kiểu dữ liệu, zero value, hằng và iota
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Khai báo bằng `var` hoặc `:=` (chỉ trong hàm). Kiểu cố định từ lúc khai báo.
 > - Mọi biến đều có **zero value**, không có `undefined`.
 > - **Không ép kiểu ngầm**: `int` cộng `int64` là lỗi biên dịch.

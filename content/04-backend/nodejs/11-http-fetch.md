@@ -5,7 +5,7 @@ status: done
 
 # HTTP server, URL và HTTP client (fetch)
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `node:http` là nền của mọi framework web trên Node: `req` là Readable stream, `res` là Writable stream.
 > - Parse URL bằng `new URL()`, không dùng `url.parse()` cũ.
 > - `fetch` có sẵn (undici). Nó **không** reject khi nhận 4xx/5xx và **nên** luôn đặt timeout bằng `AbortSignal.timeout`.

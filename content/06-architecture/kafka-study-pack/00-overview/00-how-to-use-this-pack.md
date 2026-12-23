@@ -5,7 +5,7 @@ status: done
 
 # Cách dùng Kafka Study Pack
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Pack viết theo **Apache Kafka 4.4** (tháng 10/2026): chỉ còn KRaft, không còn ZooKeeper.
 > - Ba cách dùng: **học lần đầu** (đọc theo thứ tự), **tra cứu khi làm việc**, **ôn định kỳ**.
 > - Chọn lộ trình theo mục tiêu, đừng đọc một mạch từ đầu đến cuối.
@@ -73,7 +73,7 @@ Thuật ngữ tra ở [Glossary](../99-glossary.md).
 
 ## 4. Đọc một bài cho hiệu quả
 
-1. **Đọc "Tóm tắt 30 giây"** trước. Nếu đã giải thích lại được từng gạch đầu dòng, lướt nhanh phần còn lại.
+1. **Đọc "Tóm tắt"** trước. Nếu đã giải thích lại được từng gạch đầu dòng, lướt nhanh phần còn lại.
 2. **Đọc phần cơ chế cùng sơ đồ.** Thử tự vẽ lại sơ đồ mà không nhìn.
 3. **Với mỗi config**, trả lời bốn câu: nó quyết định hành vi gì, đánh đổi gì, đặt sai thì hỏng kiểu nào, liên quan gì tới mất, trùng hay sai thứ tự.
 4. **Với mini scenario**, tự quyết định trước khi đọc kết luận.

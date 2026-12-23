@@ -168,7 +168,7 @@ export default function StageView({ courseId, stage }: { courseId: string; stage
       {flat ? (
         <div className={tab === 'lesson' ? 'flat-grid with-toc' : 'flat-grid'}>
           {tab === 'lesson' && (
-            <nav className="toc" aria-label="Các bài trong chặng">
+            <nav className="toc" aria-label="Các bài trong part">
               <ol>
                 {stage.lessons.map((l, i) => (
                   <li key={l.id}>

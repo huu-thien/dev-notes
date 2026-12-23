@@ -5,7 +5,7 @@ status: done
 
 # Chọn cách quản lý state
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Câu hỏi đầu tiên không phải "dùng thư viện nào" mà là **"state này thuộc loại nào"**.
 > - Dữ liệu của server là **cache**, không phải state của bạn: dùng TanStack Query, RTK Query hoặc data loader của framework.
 > - Phần client state còn lại thường nhỏ: `useState` → đưa lên cha → Context → store ngoài (Zustand, Jotai, Redux Toolkit).

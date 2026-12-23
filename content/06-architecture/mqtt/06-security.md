@@ -5,7 +5,7 @@ status: done
 
 # Bảo mật MQTT: TLS, xác thực và ACL
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - MQTT không tự mã hoá: cổng 1883 gửi cả mật khẩu dạng rõ. Ra ngoài mạng tin cậy phải dùng **TLS** (8883).
 > - Xác thực: username/password, **client certificate (mTLS)**, token, hoặc MQTT 5 Enhanced Authentication.
 > - Phân quyền bằng **ACL theo topic**, mỗi thiết bị chỉ đụng được nhánh của mình.

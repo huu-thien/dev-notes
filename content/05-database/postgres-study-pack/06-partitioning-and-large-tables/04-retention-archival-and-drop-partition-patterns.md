@@ -5,7 +5,7 @@ status: done
 
 # Retention, archival và drop partition
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Bỏ cả partition là thao tác catalog: không quét dòng, không dead tuple, gần như không sinh WAL, trả lại đĩa ngay.
 > - PostgreSQL không có lệnh `DROP PARTITION`. Bạn `DETACH PARTITION` rồi `DROP TABLE` (hoặc `DROP TABLE` thẳng partition).
 > - `DROP`/`DETACH` thường cần `ACCESS EXCLUSIVE` trên **bảng cha**. Nhanh khi có được lock, nhưng lúc chờ lock nó chặn cả query mới. Luôn đặt `lock_timeout`.

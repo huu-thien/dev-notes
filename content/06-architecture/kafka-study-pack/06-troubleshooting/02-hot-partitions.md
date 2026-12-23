@@ -5,7 +5,7 @@ status: done
 
 # Hot partitions
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Một partition nhận nhiều traffic hơn hẳn → lag và tải dồn vào một broker leader và một consumer.
 > - Thêm consumer **không giúp**. Thêm partition **không tách được** một key nóng.
 > - Gốc rễ thường là **phân bố dữ liệu theo key**. Sửa bằng cách đổi key hoặc salting, và trả giá bằng ordering.

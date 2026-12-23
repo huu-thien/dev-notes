@@ -5,7 +5,7 @@ status: done
 
 # Render có điều kiện, list và key
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Điều kiện trong JSX là JavaScript thường: `if`, ternary, `&&`, `??`.
 > - Danh sách render bằng `map`; mỗi phần tử cần `key` **ổn định và duy nhất giữa anh em**.
 > - `key` cho React biết phần tử nào là phần tử nào giữa hai lần render, để giữ đúng state và DOM.

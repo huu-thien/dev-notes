@@ -5,7 +5,7 @@ status: done
 
 # Distributed tracing với OpenTelemetry
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Trace** = hành trình một request; gồm nhiều **span** (mỗi thao tác), nối nhau cha-con.
 > - **OpenTelemetry (OTel)** là chuẩn trung lập: API, SDK, giao thức **OTLP**, Collector. Đổi backend không phải sửa code.
 > - Node: `NodeSDK` + auto-instrumentation, **nạp trước** ứng dụng bằng `--import`.

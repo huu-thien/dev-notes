@@ -5,7 +5,7 @@ status: done
 
 # Câu hỏi phỏng vấn microservices
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Người phỏng vấn muốn nghe **trade-off** và cách xử lý khi **hỏng**, không phải danh sách pattern.
 > - Khung trả lời: bối cảnh → lựa chọn → đánh đổi → khi lỗi thì sao → đo bằng gì.
 > - Câu hỏi theo từng chủ đề nằm cuối mỗi bài, trang này là câu tổng hợp và tình huống.

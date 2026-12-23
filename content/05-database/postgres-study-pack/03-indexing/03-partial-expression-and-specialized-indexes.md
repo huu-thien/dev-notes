@@ -5,7 +5,7 @@ status: done
 
 # Partial index, expression index và operator class
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Partial index** chỉ chứa row thoả `WHERE`. Nhỏ, rẻ, nhưng query phải **suy ra được** predicate đó.
 > - Với tham số hoá và generic plan, partial index có thể không được dùng.
 > - **Expression index** phải khớp đúng biểu thức trong query.

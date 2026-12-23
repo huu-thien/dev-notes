@@ -5,7 +5,7 @@ status: done
 
 # Tính năng theo phiên bản C\#
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi bản .NET mới đi kèm một bản C#. Mới nhất: **C# 15** (.NET 11, 11/2026); bản LTS đang dùng: **C# 14** (.NET 10).
 > - Biết mốc phiên bản để hiểu vì sao code cũ viết khác.
 

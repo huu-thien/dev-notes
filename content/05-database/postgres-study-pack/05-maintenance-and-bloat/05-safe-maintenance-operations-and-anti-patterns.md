@@ -5,7 +5,7 @@ status: done
 
 # Thao tác maintenance an toàn và anti-pattern
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Tìm **cơ chế** (bloat, statistics, lock, transaction dài) trước, chọn thao tác sau.
 > - Thứ tự ít xâm lấn: `ANALYZE` → `VACUUM` → `REINDEX CONCURRENTLY` / `REPACK CONCURRENTLY` → `VACUUM FULL`.
 > - DDL nào cũng nên có `lock_timeout`: lệnh đang **chờ** lock mạnh sẽ chặn cả query đến sau.

@@ -5,7 +5,7 @@ status: done
 
 # Go: array và slice (len, cap, backing array)
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Array** `[N]T`: độ dài cố định, là một phần của kiểu, gán là copy toàn bộ.
 > - **Slice** `[]T`: "cửa sổ" nhìn vào một array, gồm **(con trỏ, len, cap)**.
 > - `append` còn chỗ (`len < cap`) thì **ghi vào array cũ**; hết chỗ thì cấp array mới và copy.

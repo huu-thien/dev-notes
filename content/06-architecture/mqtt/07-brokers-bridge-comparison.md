@@ -5,7 +5,7 @@ status: done
 
 # MQTT broker, bridge, mở rộng và so sánh giao thức
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Mosquitto**: nhẹ, một node, hợp edge. **EMQX, HiveMQ, VerneMQ**: hướng cluster lớn. Kiểm tra **license** trước khi chọn.
 > - **Bridge** nối hai broker, chuyển một phần cây topic, hay dùng cho edge → cloud khi mạng chập chờn.
 > - MQTT thường đi cùng Kafka: MQTT ở phía thiết bị, Kafka ở phía backend để lưu và xử lý.

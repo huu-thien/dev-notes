@@ -5,7 +5,7 @@ status: done
 
 # Partition Strategy: chọn số partition và sống chung với nó
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Với **consumer group**, số partition là **trần** của số consumer làm việc song song. (Share group không bị trần này nhưng đánh đổi thứ tự.)
 > - Ước lượng: `partitions ≥ max(T / P, T / C)` với `T` là throughput mục tiêu, `P` và `C` là throughput đo được của producer và consumer trên **một** partition.
 > - Partition **tăng được, không giảm được**. Tăng làm đổi mapping key → partition, phá thứ tự theo key.

@@ -5,7 +5,7 @@ status: done
 
 # RxJS: Pattern trong Angular
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Angular 22 dùng **signals cho state và template**, **RxJS cho sự kiện theo thời gian** (debounce, hủy, retry, WebSocket). Cầu nối là `@angular/core/rxjs-interop`. Angular 22 hỗ trợ RxJS `^6.5.3 || ^7.4.0`, chưa phải RxJS 9.
 >
 > Các đoạn code Angular trong bài **chưa được biên dịch** (repo không cài Angular).

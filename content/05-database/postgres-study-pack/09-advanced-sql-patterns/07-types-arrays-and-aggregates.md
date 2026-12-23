@@ -5,7 +5,7 @@ status: done
 
 # Kiểu dữ liệu, mảng và aggregate function
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Tiền dùng `numeric` hoặc số nguyên theo đơn vị nhỏ nhất. Thời điểm dùng `timestamptz`. Chuỗi dùng `text`.
 > - Khoá tự tăng dùng `GENERATED ... AS IDENTITY` thay `serial`.
 > - Aggregate bỏ qua `NULL`. Trên tập rỗng, `sum` trả `NULL` còn `count` trả 0.

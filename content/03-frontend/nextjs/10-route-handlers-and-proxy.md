@@ -5,7 +5,7 @@ status: done
 
 # Route Handlers và Proxy (tên cũ: Middleware)
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `route.ts` định nghĩa API bằng chuẩn Web `Request` / `Response`, export theo tên method.
 > - Next.js 16 đổi `middleware.ts` thành **`proxy.ts`**. Proxy chạy **trước** khi render, trên Node.js runtime.
 > - Proxy hợp để redirect, rewrite, đặt header. Nó **không phải ranh giới phân quyền**.

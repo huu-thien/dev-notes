@@ -5,7 +5,7 @@ status: done
 
 # Điều tra slow query: từ API chậm tới nguyên nhân
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trước hết xác định thời gian mất ở đâu: ứng dụng, pool, chờ lock, hay execution.
 > - Tìm query đáng sửa bằng `pg_stat_statements`: nhìn **tổng** thời gian, không chỉ query chậm nhất.
 > - `EXPLAIN (ANALYZE, BUFFERS)` với **đúng tham số**, so ước lượng với thực tế.

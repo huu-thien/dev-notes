@@ -5,7 +5,7 @@ status: done
 
 # Queue, scheduling và event
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Event** (`EventEmitter2`): trong một process, mất khi process chết.
 > - **Queue** (BullMQ): job được lưu lại, retry, chạy ở worker khác. Giao hàng **at-least-once** → handler phải idempotent.
 > - **Scheduling** (`@nestjs/schedule`): cron chạy trên **mọi** instance, cần lock nếu chỉ muốn chạy một lần.

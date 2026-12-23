@@ -11,13 +11,14 @@ export interface CourseMeta {
   /** Phần được tô màu cuối tiêu đề. */
   accent: string;
   lead: string;
+  /** Một câu giới thiệu trên card ở trang chủ. */
+  blurb: string;
   /** Cách gọi nhóm câu hỏi của đề. */
   domainLabel: string;
   domainPrefix: string;
   domains: Record<number, { name: string; weight: number }>;
-  minutes: number;
-  examIntro: string;
-  examNote: string;
+  /** Thi thử tính giờ. Khoá không có đề thì bỏ trống. */
+  examInfo?: { minutes: number; intro: string; note: string };
   /** Trang ghi chú đọc thêm (đường dẫn trong content/). */
   reading?: { rel: string; label: string };
   /** Ghi công nguồn. */
@@ -30,7 +31,8 @@ export const AWS_SAA_META: CourseMeta = {
   code: 'SAA-C03',
   title: 'AWS Solutions Architect',
   accent: 'Associate',
-  lead: 'Lộ trình SAA-C03: học theo chặng, nhìn kiến trúc bằng sa bàn 3D, thử tình huống hỏng hóc rồi làm câu hỏi.',
+  blurb: 'Từ IAM, VPC tới lưu trữ, mở rộng và chịu lỗi. Xem kiến trúc trên sa bàn 3D rồi thử cho nó hỏng.',
+  lead: 'Lộ trình SAA-C03: học theo từng part, nhìn kiến trúc bằng sa bàn 3D, thử tình huống hỏng hóc rồi làm câu hỏi.',
   domainLabel: 'Domain',
   domainPrefix: 'D',
   domains: {
@@ -39,9 +41,11 @@ export const AWS_SAA_META: CourseMeta = {
     3: { name: 'Design High-Performing Architectures', weight: 24 },
     4: { name: 'Design Cost-Optimized Architectures', weight: 20 },
   },
-  minutes: 130,
-  examIntro: 'đúng tỷ trọng 4 domain',
-  examNote: 'Đề thật chấm theo thang 100–1000, đậu từ 720. Điểm ở đây là tỷ lệ câu đúng, không quy đổi sang thang đó.',
+  examInfo: {
+    minutes: 130,
+    intro: 'đúng tỷ trọng 4 domain',
+    note: 'Đề thật chấm theo thang 100–1000, đậu từ 720. Điểm ở đây là tỷ lệ câu đúng, không quy đổi sang thang đó.',
+  },
   reading: { rel: '07-devops-cloud/aws/README.md', label: 'Tài liệu đọc thêm (bộ ghi chú AWS)' },
 };
 
@@ -52,6 +56,7 @@ export const ISTQB_CTFL_META: CourseMeta = {
   title: 'ISTQB Certified Tester',
   accent: 'Foundation Level',
   flat: true,
+  blurb: 'Sáu chương bám syllabus, hiểu qua tình huống đi làm thay vì học thuộc định nghĩa.',
   lead: 'Lộ trình theo syllabus CTFL v4.0.1: sáu chương, mỗi chương gồm bài đọc, tình huống thực tế và câu hỏi.',
   domainLabel: 'Chương',
   domainPrefix: 'C',
@@ -63,9 +68,11 @@ export const ISTQB_CTFL_META: CourseMeta = {
     5: { name: 'Managing the Test Activities', weight: 22.5 },
     6: { name: 'Test Tools', weight: 5 },
   },
-  minutes: 60,
-  examIntro: 'phân bổ theo 6 chương. Thi thật bằng tiếng Anh không phải tiếng mẹ đẻ được cộng 25% thời gian',
-  examNote: 'Đề thật 40 câu, đậu từ 26 câu đúng (65%). Đề ở đây tự soạn, không phải đề của ISTQB.',
+  examInfo: {
+    minutes: 60,
+    intro: 'phân bổ theo 6 chương. Thi thật bằng tiếng Anh không phải tiếng mẹ đẻ được cộng 25% thời gian',
+    note: 'Đề thật 40 câu, đậu từ 26 câu đúng (65%). Đề ở đây tự soạn, không phải đề của ISTQB.',
+  },
   credit: 'Biên soạn theo Certified Tester Foundation Level Syllabus v4.0.1, bản quyền thuộc các tác giả và International Software Testing Qualifications Board (ISTQB®). Đây không phải tài liệu chính thức hay được ISTQB công nhận.',
 };
 
@@ -75,6 +82,7 @@ export const KAFKA_CCDAK_META: CourseMeta = {
   code: 'CCDAK',
   title: 'Apache Kafka',
   accent: 'Developer',
+  blurb: 'Theo một message từ producer tới consumer, sao cho không mất, không trùng.',
   lead: 'Lộ trình Kafka 4.x theo hướng chứng chỉ Confluent Certified Developer: xem message chạy qua broker và partition trên sa bàn 3D, thử tình huống hỏng hóc rồi làm câu hỏi.',
   domainLabel: 'Domain',
   domainPrefix: 'D',
@@ -84,9 +92,11 @@ export const KAFKA_CCDAK_META: CourseMeta = {
     2: { name: 'Development', weight: 30 },
     3: { name: 'Deployment, Testing, Monitoring', weight: 30 },
   },
-  minutes: 90,
-  examIntro: 'chia theo ba domain của blueprint 2020',
-  examNote: 'Đề tự soạn, không phải đề của Confluent. Điểm đậu chưa tra được: xem trang chứng chỉ chính thức.',
+  examInfo: {
+    minutes: 90,
+    intro: 'chia theo ba domain của blueprint 2020',
+    note: 'Đề tự soạn, không phải đề của Confluent. Điểm đậu chưa tra được: xem trang chứng chỉ chính thức.',
+  },
   reading: { rel: '06-architecture/kafka-study-pack/README.md', label: 'Tài liệu đọc thêm (bộ ghi chú Kafka)' },
   credit: 'Tỷ trọng domain lấy từ blueprint CCDAK năm 2020 và có thể đã cũ: hãy kiểm lại trên trang chứng chỉ của Confluent trước khi thi. Đây không phải tài liệu chính thức của Confluent hay Apache Software Foundation.',
 };
@@ -98,7 +108,8 @@ export const TOEIC_META: CourseMeta = {
   code: 'TOEIC L&R',
   title: 'TOEIC Listening & Reading',
   accent: '',
-  lead: 'Bảy phần của đề TOEIC Listening & Reading: cách nhận dạng từng dạng câu, mẹo làm bài, ngữ pháp và từ vựng hay gặp, rồi làm câu hỏi và thi thử.',
+  blurb: 'Bảy part, mỗi part một cách làm: nhận ra dạng câu, tránh bẫy, nhớ từ vựng hay gặp.',
+  lead: 'Bảy phần của đề TOEIC Listening & Reading: cách nhận dạng từng dạng câu, mẹo làm bài, ngữ pháp, rồi làm câu hỏi và học từ vựng theo chủ đề.',
   domainLabel: 'Phần',
   domainPrefix: 'P',
   // Tỷ trọng theo số câu của đề thật: 100 câu nghe và 100 câu đọc.
@@ -111,10 +122,14 @@ export const TOEIC_META: CourseMeta = {
     6: { name: 'Điền vào đoạn văn', weight: 8 },
     7: { name: 'Đọc hiểu', weight: 27 },
   },
-  minutes: 18,
-  examIntro: 'rút gọn từ đề thật 200 câu, 120 phút, giữ đúng tỷ lệ số câu giữa các phần',
-  examNote: 'Đề thật 200 câu, 120 phút, thang điểm 10 đến 990. Đề ở đây tự soạn 30 câu, 18 phút, không phải đề của ETS.',
   credit: 'Nội dung biên soạn từ tài liệu luyện TOEIC của trung tâm Study4 và ghi chú cá nhân. Đây không phải tài liệu chính thức của ETS hay TOEIC Program.',
 };
 
 export const META: Record<string, CourseMeta> = Object.fromEntries([AWS_SAA_META, ISTQB_CTFL_META, KAFKA_CCDAK_META, TOEIC_META].map((m) => [m.id, m]));
+
+/** Tên part bỏ số thứ tự ở đầu. */
+export const partName = (title: string) => title.replace(/^\d+\.\s*/, '');
+
+/** Tên kèm số part. TOEIC có sẵn "Part 5: ..." trong tên nên không thêm lần nữa. */
+export const partLabel = (index: number, title: string) =>
+  /^Part \d/.test(partName(title)) ? partName(title) : `Part ${index + 1}: ${partName(title)}`;

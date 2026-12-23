@@ -1,6 +1,5 @@
 'use client';
 import { FileText, Search as SearchIcon } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -8,8 +7,7 @@ type Doc = { t: string; s: string; b: string };
 type Indexed = Doc & { ft: string; fb: string };
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
 
-export default function Search() {
-  const router = useRouter();
+export default function Search({ onGo }: { onGo: (href: string) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState(0);
@@ -27,7 +25,7 @@ export default function Search() {
   };
 
   const close = () => { setOpen(false); setQuery(''); setPicked(0); };
-  const go = (slug: string) => { close(); router.push(`/notes/${slug}/`); };
+  const go = (slug: string) => { close(); onGo(`/notes/${slug}/`); };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

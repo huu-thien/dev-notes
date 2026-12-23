@@ -5,7 +5,7 @@ status: done
 
 # B-tree index
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - B-tree là loại mặc định, phục vụ `=`, `<`, `>`, `BETWEEN`, `IN`, `IS NULL`, `ORDER BY`, unique.
 > - Cây cân bằng, vài tầng là đủ cho hàng triệu key. Các lá nối nhau nên quét khoảng và sắp xếp rẻ.
 > - Index lưu `(key, ctid)`, không biết tuple còn sống không.

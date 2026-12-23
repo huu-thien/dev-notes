@@ -5,7 +5,7 @@ status: done
 
 # Docker: bảo mật và registry
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Container **không phải hàng rào bảo mật tuyệt đối**: chung kernel với host.
 > - Bộ tối thiểu: chạy **non-root**, image nhỏ và cập nhật, `cap_drop: ALL`, `no-new-privileges`, filesystem chỉ đọc, không `--privileged`, **không mount docker socket**.
 > - Secret không nằm trong image.

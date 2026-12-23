@@ -5,7 +5,7 @@ status: done
 
 # Cheatsheet Kafka
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > Trang tra cứu, không phải bài học. Số liệu là mặc định của **Apache Kafka 4.4**. Muốn hiểu vì sao thì theo link.
 
 ## Mục lục

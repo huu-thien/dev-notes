@@ -5,7 +5,7 @@ status: done
 
 # Mermaid: sơ đồ ngay trong Markdown
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mermaid render sơ đồ từ code bằng JavaScript. GitHub, GitLab, Obsidian và website này hiển thị trực tiếp block `mermaid`.
 > - Loại hay dùng: `flowchart`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `C4Context`.
 > - **Phiên bản khác nhau giữa các nơi hiển thị**: cú pháp mới có thể chạy ở máy bạn mà lỗi trên GitHub.

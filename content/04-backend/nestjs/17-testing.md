@@ -5,7 +5,7 @@ status: done
 
 # Testing
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **Unit**: test một class, thay dependency bằng giả.
 > - **Integration**: nhiều class thật + database thật (container).
 > - **E2E**: dựng app, gọi HTTP bằng Supertest.

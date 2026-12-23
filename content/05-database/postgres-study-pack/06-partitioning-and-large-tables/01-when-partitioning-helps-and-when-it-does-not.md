@@ -5,7 +5,7 @@ status: done
 
 # Khi nào partitioning giúp, khi nào không
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Kích thước bảng **không** phải tiêu chí. Hỏi: dữ liệu có vòng đời theo một trục nào không, và query/retention/maintenance có đi đúng trục đó không?
 > - Lợi ích thật: retention rẻ, maintenance tách theo phần, pruning cho query đúng dạng, thao tác nhỏ hơn trên bảng rất lớn.
 > - Partitioning không sửa statistics cũ, thiếu index, join kém hay query viết sai.

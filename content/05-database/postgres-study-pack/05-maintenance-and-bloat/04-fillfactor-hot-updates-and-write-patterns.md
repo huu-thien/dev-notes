@@ -5,7 +5,7 @@ status: done
 
 # Fillfactor, HOT update và kiểu ghi dữ liệu
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Mỗi `UPDATE` tạo phiên bản dòng mới. Bình thường phải thêm entry vào **mọi index**.
 > - **HOT** (Heap-Only Tuple) bỏ qua việc đó khi: không đổi cột được index **và** page còn chỗ.
 > - `fillfactor` thấp hơn 100 chừa chỗ sẵn cho phiên bản mới. Đổi lại bảng to hơn.

@@ -5,7 +5,7 @@ status: done
 
 # SQL: tổng quan và lộ trình
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - SQL là ngôn ngữ **khai báo**: bạn mô tả kết quả muốn có, database tự chọn cách lấy.
 > - Dữ liệu nằm trong **bảng** (quan hệ): mỗi dòng là một bản ghi, mỗi cột có một kiểu. Bảng liên kết với nhau bằng **khóa**.
 > - Câu `SELECT` được xử lý theo thứ tự logic `FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT`, khác thứ tự bạn viết.

@@ -5,7 +5,7 @@ status: done
 
 # Transaction và snapshot
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Transaction là đơn vị **atomic**, đồng thời quyết định **snapshot** được lấy khi nào.
 > - `READ COMMITTED`: snapshot mới cho **mỗi câu lệnh**.
 > - `REPEATABLE READ`: một snapshot cho **cả transaction**, ghi đè thay đổi của người khác thì lỗi, phải retry.

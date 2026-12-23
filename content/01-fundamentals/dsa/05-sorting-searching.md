@@ -5,7 +5,7 @@ status: done
 
 # Sắp xếp và tìm kiếm
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - Trong dự án dùng `sort` / `toSorted` có sẵn và **luôn truyền hàm so sánh** cho số.
 > - `O(n²)`: bubble, selection, insertion. `O(n log n)`: merge, quick, heap.
 > - Mảng đã sắp xếp thì tìm bằng **binary search** `O(log n)`.

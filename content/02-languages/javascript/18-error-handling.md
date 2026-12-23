@@ -5,7 +5,7 @@ status: done
 
 # Xử lý lỗi
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `throw` được mọi giá trị, nhưng hãy luôn ném **`Error`** để có stack trace.
 > - `try/catch` chỉ bắt lỗi **đồng bộ** hoặc promise được **`await`**.
 > - Bọc lỗi kèm `{ cause }` để không mất nguyên nhân.

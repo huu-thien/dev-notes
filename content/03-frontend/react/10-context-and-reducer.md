@@ -5,7 +5,7 @@ status: done
 
 # Context và useReducer
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - **useReducer**: gom mọi cách đổi state vào một hàm thuần `(state, action) => newState`.
 > - **Context**: truyền giá trị xuống sâu mà không qua từng tầng props. Đó là cơ chế **vận chuyển**, không phải thư viện quản lý state.
 > - Khi `value` đổi, **mọi** component đọc context đó render lại, kể cả khi chỉ dùng một phần.

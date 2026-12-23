@@ -5,7 +5,7 @@ status: done
 
 # Toán tử và luồng điều khiển
 
-> [!summary] Tóm tắt 30 giây
+> [!summary] Tóm tắt
 > - `&&`, `||`, `??` **short-circuit** và trả về **một trong hai toán hạng**, không nhất thiết là boolean.
 > - `?.` dừng an toàn khi gặp `null`/`undefined`.
 > - `for...of` duyệt **giá trị** của iterable; `for...in` duyệt **key** kiểu chuỗi, gồm cả key kế thừa.
