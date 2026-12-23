@@ -1,182 +1,161 @@
-# Common Architecture Scenarios
+---
+title: "Kịch bản kiến trúc thường gặp"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Kịch bản kiến trúc thường gặp
 
-Sau khi đọc xong, bạn sẽ:
-- Thấy được cách **map 1 scenario kiến trúc thực tế → pattern nên chọn → anti-pattern cần tránh**, tổng hợp
-  toàn bộ kiến thức từ các phần trước vào tình huống cụ thể.
-- Biết **requirement** thực sự đứng sau mỗi loại kiến trúc phổ biến, không chỉ tên gọi.
-- Có danh sách **key design decisions** và **điều cần theo dõi ở production** cho từng scenario.
+> [!summary] Tóm tắt 30 giây
+> Mỗi kịch bản đọc theo cùng khung: yêu cầu, pattern, anti-pattern dễ mắc, quyết định phải chốt, thứ cần theo dõi. Chốt danh sách theo dõi **trước** khi go-live.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Event-driven microservices backbone](#-event-driven-microservices-backbone)
-- [CDC-based data sync](#-cdc-based-data-sync)
-- [Search/index sync](#-searchindex-sync)
-- [Analytics/event lake ingestion](#-analyticsevent-lake-ingestion)
-- [Notification fan-out](#-notification-fan-out)
-- [Payment/order/account per-entity ordering](#-paymentorderaccount-per-entity-ordering)
-- [Stream enrichment pipeline](#-stream-enrichment-pipeline)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Backbone event-driven giữa microservices](#1-backbone-event-driven-giữa-microservices)
+- [2. Đồng bộ dữ liệu bằng CDC](#2-đồng-bộ-dữ-liệu-bằng-cdc)
+- [3. Đồng bộ search index](#3-đồng-bộ-search-index)
+- [4. Đổ event vào data lake](#4-đổ-event-vào-data-lake)
+- [5. Fan-out thông báo](#5-fan-out-thông-báo)
+- [6. Thanh toán cần thứ tự theo entity](#6-thanh-toán-cần-thứ-tự-theo-entity)
+- [7. Pipeline enrichment](#7-pipeline-enrichment)
+- [8. Thiết kế mẫu: đặt hàng](#8-thiết-kế-mẫu-đặt-hàng)
+- [9. Câu hỏi phỏng vấn](#9-câu-hỏi-phỏng-vấn)
 
-## 🏗️ Event-driven microservices backbone
+## 1. Backbone event-driven giữa microservices
 
-**Requirement:** nhiều service độc lập cần biết về sự kiện xảy ra ở service khác mà không tạo dependency runtime
-trực tiếp (đồng bộ, đợi phản hồi ngay).
+| Mục | Nội dung |
+|---|---|
+| Yêu cầu | Service biết chuyện xảy ra ở service khác mà không gọi trực tiếp |
+| Pattern | Integration event (`OrderPlaced`), outbox, state transfer vừa đủ, schema compatibility |
+| Tránh | Topic `events`, ép request/response qua Kafka, topic không owner |
+| Phải chốt | Topic theo domain nào, key, compatibility mode, choreography hay orchestration |
+| Theo dõi | Lỗi schema, lag theo từng service, rebalance |
 
-**Recommended patterns:** integration event (không phải command) qua Kafka, event-carried state transfer khi
-consumer cần xử lý độc lập, schema versioning discipline để nhiều team không phá vỡ lẫn nhau.
+## 2. Đồng bộ dữ liệu bằng CDC
 
-**Dangerous anti-patterns:** event-driven everywhere (ép cả tương tác cần phản hồi tức thời qua async), no
-schema governance (nhiều team cùng dùng chung event contract không kiểm soát), generic "events" topic.
+| Mục | Nội dung |
+|---|---|
+| Yêu cầu | Đưa thay đổi từ database sang hệ khác mà không sửa ứng dụng nguồn |
+| Pattern | [Debezium](../04-ecosystem/05-debezium-cdc.md), upsert theo primary key, xử lý delete |
+| Tránh | Công khai row change làm API, snapshot lớn giờ cao điểm, downstream chỉ append |
+| Phải chốt | Snapshot mode, quy trình đổi DDL, `REPLICA IDENTITY`, giới hạn WAL của slot |
+| Theo dõi | Task `FAILED`, độ trễ so với nguồn, WAL bị giữ, lỗi schema |
 
-**Key design decisions:** topic theo domain nào, key theo entity nào để giữ ordering cần thiết, compatibility
-mode cho schema, choreography hay orchestration cho luồng nghiệp vụ nhiều bước — xem
-[`../03-design-and-architecture/08-kafka-for-microservices.md`](../03-design-and-architecture/08-kafka-for-microservices.md).
+## 3. Đồng bộ search index
 
-**What to watch in production:** schema compatibility errors khi 1 team deploy thay đổi, consumer lag của các
-service phụ thuộc (business impact trực tiếp nếu service downstream chậm nhận event), rebalance churn nếu số
-service consumer tăng nhanh.
+```mermaid
+flowchart LR
+    DB[("PostgreSQL")] --> DZ["Debezium"] --> K["shop.public.products"] --> SINK["Elasticsearch sink"] --> ES[("Search")]
+```
 
-## 🔄 CDC-based data sync
+| Mục | Nội dung |
+|---|---|
+| Yêu cầu | Index theo kịp database, không reindex định kỳ |
+| Pattern | Document id = primary key (ghi lại nhiều lần vẫn đúng), version chống ghi đè bằng dữ liệu cũ, tombstone xoá document |
+| Tránh | Connector không giám sát, nhồi logic vào SMT |
+| Phải chốt | Xử lý delete, bản ghi bị index từ chối (DLQ), cách dựng lại index (đọc lại topic compacted vào index mới rồi đổi alias) |
+| Theo dõi | Lag của sink, tỷ lệ lỗi ghi, độ trễ từ DB tới lúc tìm được |
 
-**Requirement:** đồng bộ thay đổi dữ liệu từ database nguồn sang các hệ thống khác (cache, search, service
-khác) mà không cần polling định kỳ hoặc sửa code ứng dụng nguồn.
+## 4. Đổ event vào data lake
 
-**Recommended patterns:** Debezium/CDC cho đồng bộ nội bộ, outbox pattern nếu cần business event có ngữ nghĩa
-rõ ràng cho consumer bên ngoài, xử lý tường minh tombstone event.
+| Mục | Nội dung |
+|---|---|
+| Yêu cầu | Giữ đầy đủ event để phân tích, chấp nhận trễ vài phút |
+| Pattern | Sink connector ghi file theo lô (Parquet), consumer group riêng, tiered storage nếu cần replay lâu |
+| Tránh | Mỗi record một file, over-partition vì "big data" |
+| Phải chốt | Retention, cách phân vùng theo ngày, tiến hoá schema, dữ liệu cá nhân |
+| Theo dõi | Lag so với retention (lag vượt retention là mất dữ liệu), số file nhỏ, tăng trưởng dung lượng |
 
-**Dangerous anti-patterns:** CDC row change bị hiểu nhầm là business event (dùng trực tiếp CDC event cho
-consumer bên ngoài mà không qua outbox), không xử lý snapshot lớn gây sốc hệ thống downstream, downstream
-không idempotent trong khi tin CDC "sạch tuyệt đối".
+Đọc khối lượng lớn dữ liệu cũ có thể ảnh hưởng page cache của luồng realtime. Đặt quota cho consumer phân tích.
 
-**Key design decisions:** snapshot strategy khi khởi tạo connector lần đầu, schema evolution của table nguồn
-ảnh hưởng thế nào tới consumer, ranh giới rõ ràng giữa "đồng bộ dữ liệu nội bộ" và "business event công khai" —
-xem [`../04-ecosystem/05-debezium-cdc.md`](../04-ecosystem/05-debezium-cdc.md).
+## 5. Fan-out thông báo
 
-**What to watch in production:** connector lag (khoảng cách giữa thay đổi ở DB và event xuất hiện ở Kafka),
-schema drift khi table nguồn thay đổi, tần suất tombstone event và cách downstream xử lý chúng.
+```mermaid
+flowchart LR
+    O["Order service"] --> T["order.events"]
+    T --> E["group email"]
+    T --> P["group push"]
+    T --> S["group sms"]
+```
 
-## 🔍 Search/index sync
+| Mục | Nội dung |
+|---|---|
+| Yêu cầu | Một sự kiện, nhiều kênh, nguồn không biết có kênh nào |
+| Pattern | Mỗi kênh một consumer group, DLQ riêng, khử trùng theo `eventId` và kênh |
+| Tránh | Gửi trùng sau restart, một kênh chậm kéo kênh khác (do chung group) |
+| Phải chốt | Key (thường `userId`), thông báo quá hạn thì bỏ hay vẫn gửi |
+| Theo dõi | Tỷ lệ gửi trùng, DLQ từng kênh, độ trễ tới người dùng |
 
-**Requirement:** giữ search index (Elasticsearch, OpenSearch...) đồng bộ với dữ liệu nguồn gần thời gian thực,
-mà không phải reindex toàn bộ định kỳ.
+Nếu mỗi thông báo độc lập và nhà cung cấp chậm, share group (Kafka 4.2+) cho phép số consumer nhiều hơn số partition.
 
-**Recommended patterns:** Kafka Connect sink connector cho Elasticsearch, CDC làm nguồn event nếu đồng bộ từ
-database, idempotent write ở tầng sink (dùng document ID ổn định để tránh trùng khi retry).
+## 6. Thanh toán cần thứ tự theo entity
 
-**Dangerous anti-patterns:** coi connector là black box không giám sát (không phát hiện lag hoặc lỗi write vào
-index), nhồi transformation phức tạp vào SMT thay vì xử lý ở tầng ứng dụng phù hợp hơn — xem
-[`../04-ecosystem/01-kafka-connect.md`](../04-ecosystem/01-kafka-connect.md).
+| Mục | Nội dung |
+|---|---|
+| Yêu cầu | Trạng thái một tài khoản hay đơn hàng không được xử lý lộn xộn, không trừ tiền hai lần |
+| Pattern | Key theo entity, `acks=all` với RF 3 và `min.insync.replicas=2`, idempotent consumer, state machine chỉ nhận chuyển trạng thái hợp lệ, outbox |
+| Tránh | Một partition cho tất cả, retry topic làm message sau vượt message đang lỗi |
+| Phải chốt | Entity nào cần thứ tự, khi lỗi thì dừng partition hay gạt riêng key đó |
+| Theo dõi | Hot partition, event bị state machine từ chối, đối soát định kỳ |
 
-**Key design decisions:** dùng document ID nào để write idempotent, xử lý delete/tombstone thế nào để xoá khỏi
-index đúng lúc, retry/error handling khi write vào search engine thất bại tạm thời.
+## 7. Pipeline enrichment
 
-**What to watch in production:** connector lag riêng biệt với consumer lag thông thường, tỉ lệ lỗi write vào
-search engine, độ trễ giữa thay đổi ở nguồn và khi search index phản ánh thay đổi đó.
+| Mục | Nội dung |
+|---|---|
+| Yêu cầu | Nhiều consumer cần order kèm thông tin khách |
+| Pattern | [Streams](../04-ecosystem/03-kafka-streams.md) hoặc [ksqlDB](../04-ecosystem/04-ksqldb.md) join stream với table, ghi derived topic |
+| Tránh | Gọi API đồng bộ cho mỗi event, derived topic chỉ có một consumer |
+| Phải chốt | Co-partitioning, dữ liệu khách đến muộn thì sao, kích thước state |
+| Theo dõi | Lag, thời gian restore state, số record join hụt |
 
-## 📊 Analytics/event lake ingestion
+## 8. Thiết kế mẫu: đặt hàng
 
-**Requirement:** thu thập toàn bộ event vào data lake/warehouse để phân tích lịch sử, không cần thời gian thực
-chặt chẽ như các use case operational khác.
+Yêu cầu giả định: 500 đơn mỗi giây lúc cao điểm, mỗi event khoảng 2 KB, cần xử lý thanh toán, kho, thông báo, phân tích.
 
-**Recommended patterns:** Kafka Connect sink connector cho object storage/warehouse, derived topics nếu cần
-enrichment trước khi ingest, retention/compaction phù hợp với nhu cầu replay lịch sử.
+```mermaid
+sequenceDiagram
+    participant U as Client
+    participant O as Order service
+    participant K as Kafka
+    participant P as Payment service
+    U->>O: POST /orders
+    O->>O: Ghi order và outbox
+    O-->>U: 202 Accepted
+    O->>K: OrderPlaced (qua CDC)
+    K->>P: OrderPlaced
+    P->>P: Khử trùng theo eventId
+    P->>K: PaymentCompleted hoặc PaymentFailed
+    K->>O: Cập nhật trạng thái đơn
+```
 
-**Dangerous anti-patterns:** dùng chung topic operational (đã tối ưu cho latency thấp) trực tiếp cho ingestion
-khối lượng lớn mà không tách biệt concern, over-partitioning "phòng hờ" cho khối lượng dữ liệu lớn khi chưa đo
-throughput thực tế.
+| Quyết định | Lựa chọn | Lý do |
+|---|---|---|
+| Topic | `order.events`, `payment.events` | Mỗi topic một owner |
+| Key | `orderId` | Thứ tự theo đơn, phân phối đều |
+| Partition | 36 | Xem phép tính bên dưới |
+| Độ bền | RF 3, `min.insync.replicas=2`, `acks=all` | Không được mất đơn |
+| Phản hồi cho client | 202 kèm trạng thái để hỏi lại | Thanh toán là bất đồng bộ |
+| Bù trừ | `PaymentFailed` huỷ giữ hàng | Saga kiểu choreography |
 
-**Key design decisions:** retention/replay strategy cho phép phân tích lại dữ liệu lịch sử, format lưu trữ tối
-ưu cho truy vấn phân tích (thường khác format tối ưu cho latency thấp ở topic operational), tần suất batch
-ingest.
+**Phép tính partition.** Theo dung lượng: 500 × 2 KB = 1 MB/s, không phải ràng buộc. Theo thời gian xử lý: nếu mỗi lần thanh toán mất 50 ms thì một consumer xử lý tuần tự được 20 đơn mỗi giây, nên cần ít nhất 500 × 0,05 = **25** consumer, tức ít nhất 25 partition. Chọn 36 để có biên. Chỉ nhìn MB/s rồi chọn 12 partition là hệ thống không theo kịp.
 
-**What to watch in production:** connector lag không ảnh hưởng SLA vận hành (chấp nhận trễ cao hơn nhiều so
-với use case operational), storage growth theo thời gian — xem
-[`../05-operations/01-capacity-planning.md`](../05-operations/01-capacity-planning.md).
+Cách khác là xử lý song song nhiều message trong một partition, đổi lại phải tự giữ thứ tự theo key và commit đúng offset.
 
-## 📣 Notification fan-out
+## 9. Câu hỏi phỏng vấn
 
-**Requirement:** 1 sự kiện nghiệp vụ cần kích hoạt nhiều hành động thông báo khác nhau (email, SMS, push
-notification, in-app) mà không làm service phát sinh sự kiện phải biết chi tiết từng kênh thông báo.
+> [!question]- Thiết kế fan-out thông báo cho sự kiện đặt hàng.
+> Integration event chứ không phải lệnh "gửi email", mỗi kênh một group, key theo user nếu cần thứ tự, khử trùng theo event và kênh, DLQ từng kênh, chính sách cho thông báo quá hạn.
 
-**Recommended patterns:** integration event mô tả sự kiện đã xảy ra (không phải command "gửi email"), mỗi kênh
-thông báo là 1 consumer độc lập tiêu thụ cùng event, idempotent consumer để tránh gửi trùng thông báo khi
-retry/duplicate.
+> [!question]- CDC và event-driven khác gì nhau khi thiết kế?
+> CDC là cơ chế chuyển thay đổi dữ liệu ở mức hàng. Event-driven là cách các service giao tiếp bằng sự kiện nghiệp vụ. Outbox nối hai thứ: dùng CDC để chuyển event được thiết kế có chủ đích.
 
-**Dangerous anti-patterns:** no idempotency around external side effects (gửi email/SMS trùng khi consumer xử
-lý lại sau restart), infinite retries khi 1 kênh thông báo lỗi tạm thời chặn toàn bộ pipeline.
+> [!question]- Ước lượng số partition cho consumer chậm thế nào?
+> Lấy số lớn hơn giữa hai cách tính: theo throughput mỗi partition, và theo tốc độ đến nhân thời gian xử lý. Cộng biên và kiểm tra phân phối key.
 
-**Key design decisions:** key theo entity nào (user ID thường hợp lý để giữ ordering thông báo cho cùng 1
-user), retry/DLQ riêng cho từng kênh thông báo (kênh email lỗi không nên ảnh hưởng kênh push notification).
+## Tham khảo
 
-**What to watch in production:** tỉ lệ gửi trùng thông báo (dấu hiệu thiếu idempotency), DLQ theo từng kênh có
-được xử lý định kỳ không.
+- [Apache Kafka: Use cases](https://kafka.apache.org/44/getting-started/uses/)
+- [Debezium architecture](https://debezium.io/documentation/reference/stable/architecture.html)
 
-## 💳 Payment/order/account per-entity ordering
+---
 
-**Requirement:** trạng thái của 1 entity nghiệp vụ (đơn hàng, tài khoản, giao dịch thanh toán) phải được xử lý
-đúng thứ tự tuyệt đối trong phạm vi entity đó, nhưng không cần ordering giữa các entity khác nhau.
-
-**Recommended patterns:** per-entity keying (dùng entity ID làm key), idempotent consumer cho side effect liên
-quan tới tiền/trạng thái quan trọng, outbox pattern nếu event phải đồng bộ chặt với transaction database.
-
-**Dangerous anti-patterns:** strict global ordering obsession (dùng 1 partition/key cố định cho toàn bộ topic
-"cho chắc ordering"), hot partition do 1 entity (ví dụ 1 tài khoản giao dịch rất nhiều) áp đảo traffic.
-
-**Key design decisions:** key chính xác là gì (order ID? account ID? cần cân nhắc entity nào thực sự cần
-ordering), xử lý retry/DLQ thế nào mà không phá vỡ ordering của các message hợp lệ khác cùng entity — xem
-[`../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md`](../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md).
-
-**What to watch in production:** hot partition cho entity có traffic bất thường cao, duplicate side effect liên
-quan tới tiền (rủi ro nghiệp vụ cao nhất trong toàn bộ pack này).
-
-## 🔬 Stream enrichment pipeline
-
-**Requirement:** nhiều consumer cần cùng 1 dạng dữ liệu đã được join/enrich từ nhiều nguồn khác nhau (ví dụ:
-order event join với customer profile để có đầy đủ thông tin trước khi xử lý).
-
-**Recommended patterns:** Kafka Streams/ksqlDB để enrich 1 lần, publish ra derived topic cho nhiều consumer
-dùng chung, state store + changelog topic để phục hồi trạng thái an toàn sau failure.
-
-**Dangerous anti-patterns:** derived topic cho use case chỉ có đúng 1 consumer (không cần tách pipeline riêng),
-không hiểu chi phí local state/recovery khi dùng Streams cho use case đơn giản chỉ cần transform không trạng
-thái — xem [`../04-ecosystem/03-kafka-streams.md`](../04-ecosystem/03-kafka-streams.md).
-
-**Key design decisions:** windowing/join strategy phù hợp với độ trễ dữ liệu chấp nhận được giữa các nguồn, kích
-thước state store và chi phí recovery khi rebalance, EOS trong Streams chỉ bảo vệ phạm vi Kafka-to-Kafka (không
-bảo vệ side effect ngoài).
-
-**What to watch in production:** thời gian recovery sau khi 1 instance Streams application restart (phụ thuộc
-kích thước state cần rebuild từ changelog topic), lag của derived topic so với topic nguồn.
-
-## 🎤 Interview lens
-
-**"Bạn thiết kế hệ thống notification fan-out cho 1 sự kiện đặt hàng như thế nào?"**
-> Câu trả lời tốt cần đi qua đủ các lớp: producer publish integration event (`OrderPlaced`, không phải command
-> "gửi email"), mỗi kênh thông báo là consumer riêng, key theo user ID để giữ ordering thông báo cho cùng 1
-> user, và **quan trọng nhất** — idempotent consumer để tránh gửi trùng khi có retry/rebalance.
-
-**"CDC và event-driven architecture khác nhau ở điểm nào khi thiết kế hệ thống?"**
-> Câu trả lời tốt cần phân biệt: CDC phản ánh **row-level change** ở database (mang tính kỹ thuật, gắn với cấu
-> trúc bảng), còn business event mang **ngữ nghĩa nghiệp vụ** rõ ràng — CDC phù hợp cho đồng bộ nội bộ (cache,
-> search), business event (qua outbox) phù hợp cho consumer bên ngoài cần hiểu ý nghĩa nghiệp vụ.
-
-## ✅ Key takeaways
-
-- Mỗi scenario kiến trúc có **requirement riêng biệt** quyết định pattern nào phù hợp — không có 1 công thức
-  chung cho mọi trường hợp dùng Kafka.
-- Anti-pattern nguy hiểm nhất khác nhau tuỳ scenario: event-driven everywhere nguy hiểm cho microservices
-  backbone, nhưng over-partitioning nguy hiểm hơn cho analytics ingestion.
-- "What to watch in production" luôn nên được xác định **trước khi go-live**, không phải đợi có sự cố mới nghĩ
-  ra cần theo dõi gì.
-
-## 🔗 Xem tiếp / Liên kết liên quan
-
-- [`01-good-patterns.md`](01-good-patterns.md) — chi tiết từng pattern được nhắc trong các scenario trên.
-- [`02-anti-patterns.md`](02-anti-patterns.md) — chi tiết từng anti-pattern cần tránh.
-- [`../03-design-and-architecture/README.md`](../03-design-and-architecture/README.md) — nguyên tắc thiết kế
-  nền tảng đứng sau các quyết định trong từng scenario.
-- [`README.md`](README.md) — quay lại tổng quan phần Patterns and Anti-patterns.
+← [Anti-patterns](02-anti-patterns.md) · [Cheatsheet](../08-learning-aids/01-cheatsheet.md) →

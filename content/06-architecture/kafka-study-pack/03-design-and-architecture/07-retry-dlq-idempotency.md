@@ -1,307 +1,326 @@
-# Retry, DLQ, Idempotency
+---
+title: "Retry, DLQ và idempotency"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Retry, DLQ và idempotency
 
-Sau khi đọc xong, bạn sẽ:
-- Thiết kế được **retry topic pattern** đúng cách, phân biệt immediate retry vs delayed retry.
-- Hiểu **DLQ dùng để làm gì và không dùng để làm gì** — DLQ không phải "thùng rác an toàn để quên".
-- Biết xử lý **poison message** mà không làm nghẽn toàn bộ consumer group.
-- Phân biệt rõ **idempotent producer** (Kafka-level, chống duplicate do retry ghi) và **idempotency ứng dụng**
-  (business-level, chống xử lý trùng side effect) — 2 khái niệm khác nhau hoàn toàn dù cùng tên.
-- Hiểu **operational burden thực tế** của retry/DLQ — đây không phải pattern "cài xong là xong".
+> [!summary] Tóm tắt 30 giây
+> - **Retry** cho lỗi tạm thời, **DLQ** cho message không xử lý được, **idempotency** để xử lý lại không gây hiệu ứng trùng. Cần cả ba.
+> - **Consumer group không có retry hay DLQ sẵn**: bạn tự viết. **Share group** có đếm số lần giao (mặc định 5) và, từ 4.4, có DLQ.
+> - Retry tại chỗ giữ thứ tự nhưng chặn partition. Retry topic không chặn nhưng mất thứ tự.
+> - `enable.idempotence` chỉ chống ghi trùng do producer retry. Nó **không** chống consumer xử lý trùng.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: 3 tầng bảo vệ khác nhau](#-mental-model-3-tầng-bảo-vệ-khác-nhau)
-- [Diagram 1: retry flow](#️-diagram-1-retry-flow)
-- [Diagram 2: retry topic / DLQ flow](#️-diagram-2-retry-topic--dlq-flow)
-- [Immediate retry vs delayed retry](#-immediate-retry-vs-delayed-retry)
-- [DLQ dùng để làm gì và không dùng để làm gì](#️-dlq-dùng-để-làm-gì-và-không-dùng-để-làm-gì)
-- [Poison message handling](#-poison-message-handling)
-- [Idempotent producer vs application idempotency](#-idempotent-producer-vs-application-idempotency)
-- [Duplicate suppression strategies](#-duplicate-suppression-strategies)
-- [Bảng: Problem → pattern → trade-off](#-bảng-problem--pattern--trade-off)
-- [Key decisions](#-key-decisions)
-- [Design trade-offs](#️-design-trade-offs)
-- [Failure modes](#-failure-modes)
-- [❌ Anti-patterns](#-anti-patterns)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Ba cơ chế, ba vấn đề](#1-ba-cơ-chế-ba-vấn-đề)
+- [2. Phân loại lỗi](#2-phân-loại-lỗi)
+- [3. Retry tại chỗ](#3-retry-tại-chỗ)
+- [4. Retry topic và DLQ](#4-retry-topic-và-dlq)
+- [5. NestJS](#5-nestjs)
+- [6. Share group và DLQ có sẵn](#6-share-group-và-dlq-có-sẵn)
+- [7. Vận hành DLQ](#7-vận-hành-dlq)
+- [8. Hai loại idempotency](#8-hai-loại-idempotency)
+- [9. Chống xử lý trùng](#9-chống-xử-lý-trùng)
+- [10. Trade-off và failure mode](#10-trade-off-và-failure-mode)
+- [11. Lỗi thường gặp](#11-lỗi-thường-gặp)
+- [12. Tình huống thực tế](#12-tình-huống-thực-tế)
+- [13. Câu hỏi phỏng vấn](#13-câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: 3 tầng bảo vệ khác nhau
+## 1. Ba cơ chế, ba vấn đề
 
-Retry, DLQ, và idempotency giải quyết **3 vấn đề khác nhau**, thường bị gộp chung nhầm thành "cứ làm đủ 3 cái
-là an toàn":
+| Cơ chế | Giải quyết | Thiếu nó thì |
+|---|---|---|
+| Retry | Lỗi tạm thời (timeout, DB failover, rate limit) | Lỗi thoáng qua thành mất việc hoặc vào DLQ oan |
+| DLQ | Message retry mãi vẫn lỗi | Một message chặn cả partition |
+| Idempotency | Xử lý lại do retry, crash, rebalance | Trừ tiền hai lần |
 
-1. **Retry**: xử lý **lỗi tạm thời** (transient failure) — downstream service tạm thời không phản hồi, timeout
-   mạng — bằng cách **thử lại**. Giả định: nếu thử lại, khả năng cao sẽ thành công.
-2. **DLQ (Dead Letter Queue)**: xử lý **message không thể xử lý được** dù đã retry đủ số lần, hoặc message có
-   lỗi cấu trúc/logic khiến retry vô nghĩa (retry mãi vẫn lỗi y hệt). Mục đích: **không chặn** các message
-   khác phía sau, đồng thời **không mất** message lỗi để xử lý thủ công sau.
-3. **Idempotency**: xử lý vấn đề **duplicate** — dù retry ở tầng nào (producer, consumer, hay side effect ra hệ
-   thống ngoài), đảm bảo xử lý trùng lặp **không tạo ra hiệu ứng phụ trùng lặp** (ví dụ trừ tiền 2 lần).
+Có retry mà không có idempotency thì retry tạo side effect trùng. Có DLQ mà không ai xử lý thì chỉ là hoãn vấn đề.
 
-📌 Ba cơ chế này **bổ sung cho nhau, không thay thế nhau**: có retry mà không có idempotency → retry tạo
-duplicate side effect; có DLQ mà không xử lý DLQ → DLQ chỉ là "trì hoãn vấn đề"; có idempotency mà không có
-retry → hệ thống fail nhanh nhưng không tận dụng được cơ hội tự phục hồi từ lỗi tạm thời.
+## 2. Phân loại lỗi
 
-## 🗺️ Diagram 1: retry flow
+```mermaid
+flowchart TD
+    M["Xử lý record"] --> R{"Kết quả"}
+    R -- "thành công" --> OK["Commit offset"]
+    R -- "sai schema, vi phạm rule" --> D["DLQ ngay"]
+    R -- "lỗi tạm thời" --> T["Retry có backoff"]
+    T -- "quá số lần" --> D
+    R -- "downstream sập hẳn" --> P["Pause và chờ"]
+```
+
+| Loại | Ví dụ | Xử lý |
+|---|---|---|
+| Vĩnh viễn (**poison message**) | Không parse được, thiếu field, `amount` là chữ | DLQ ngay, retry chỉ tốn thời gian |
+| Tạm thời, ngắn | Network blip, deadlock | Retry tại chỗ vài lần |
+| Tạm thời, dài | Đối tác bảo trì 10 phút | Retry topic có delay |
+| Toàn hệ thống | Database của chính service sập | **Pause consumer**, không đẩy hàng triệu message vào DLQ |
+
+## 3. Retry tại chỗ
+
+```ts
+class PermanentError extends Error {}
+
+async function withRetry<T>(job: () => Promise<T>, delays = [200, 500, 1000]): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await job();
+    } catch (err) {
+      if (err instanceof PermanentError || i >= delays.length) throw err;
+      const jitter = Math.random() * 100;
+      await new Promise(r => setTimeout(r, delays[i] + jitter));
+    }
+  }
+}
+```
+
+Trong lúc đợi, partition đứng yên, thứ tự được giữ. Giới hạn thời gian tuỳ client:
+
+| Client | Giới hạn khi xử lý lâu |
+|---|---|
+| Java, `@confluentinc/kafka-javascript` | Quá `max.poll.interval.ms` (mặc định 5 phút) thì bị rời group. Heartbeat chạy nền |
+| KafkaJS (NestJS đang dùng) | Không heartbeat trong `sessionTimeout` thì bị coi là chết: gọi `heartbeat()` giữa các bước dài |
+
+## 4. Retry topic và DLQ
 
 ```mermaid
 flowchart LR
-    M["Message"] --> H["Handler xử lý"]
-    H -->|thành công| Done["Commit offset"]
-    H -->|lỗi tạm thời| R["Retry n lần, backoff tăng dần"]
-    R -->|vẫn lỗi sau n lần| DLQ["Gửi sang DLQ"]
-    R -->|thành công ở lần retry| Done
+    Main["payments"] --> C["Consumer chính"]
+    C -- "lỗi tạm thời" --> R1["payments.retry.30s"]
+    R1 --> C1["Consumer retry 30s"]
+    C1 -- "vẫn lỗi" --> R2["payments.retry.5m"]
+    R2 --> C2["Consumer retry 5m"]
+    C2 -- "hết lượt" --> DLQ["payments.dlq"]
+    C -- "poison" --> DLQ
+    DLQ --> Ops["Alert, điều tra, replay"]
 ```
 
-- Retry **trong process** (không publish lại lên Kafka) phù hợp cho lỗi rất ngắn hạn (vài trăm ms tới vài
-  giây) — nhưng **giữ nguyên offset chưa commit** trong lúc retry, nghĩa là consumer bị **block** xử lý các
-  message tiếp theo trong cùng partition cho tới khi retry xong hoặc chuyển sang DLQ.
-- ⚠️ Đây là điểm dễ bị bỏ qua: retry trong process càng lâu, càng tăng nguy cơ **`max.poll.interval.ms` bị vượt
-  quá** → consumer bị coi là "chết", kích hoạt rebalance ngoài ý muốn (xem
-  [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)).
+Consumer chính publish sang topic kế tiếp rồi mới commit offset gốc. Kafka không có "giao sau N giây", nên consumer retry phải tự chờ. Mỗi mức delay một topic, để mọi record trong một topic cùng thời gian chờ và record đầu hàng luôn đến hạn sớm nhất.
 
-## 🗺️ Diagram 2: retry topic / DLQ flow
+Hàm quyết định tách riêng cho dễ test (đã chạy bằng Node):
 
-```mermaid
-flowchart LR
-    Main["Main topic"] --> C1["Consumer"]
-    C1 -->|lỗi tạm thời| RT1["retry-topic (delay 30s)"]
-    RT1 --> C2["Retry consumer"]
-    C2 -->|vẫn lỗi| RT2["retry-topic (delay 5m)"]
-    RT2 --> C3["Retry consumer"]
-    C3 -->|hết số lần retry| DLQ["DLQ topic"]
-    DLQ --> Ops["Xử lý thủ công / alerting"]
+```ts
+type Msg = { eventId: string; attempt: number; notBefore: number };
+const DELAYS_MS = [1_000, 30_000, 300_000];
+
+function route(msg: Msg, permanent: boolean, now: number) {
+  if (permanent || msg.attempt >= DELAYS_MS.length) return { topic: 'payments.dlq', msg };
+  const delay = DELAYS_MS[msg.attempt];
+  return {
+    topic: `payments.retry.${delay / 1000}s`,
+    msg: { ...msg, attempt: msg.attempt + 1, notBefore: now + delay },
+  };
+}
+
+let m: Msg = { eventId: 'e2', attempt: 0, notBefore: 0 };
+for (let i = 0; i < 4; i++) {
+  const r = route(m, false, 0);
+  console.log(r.topic, r.msg.attempt);
+  m = r.msg;
+}
+// payments.retry.1s 1
+// payments.retry.30s 2
+// payments.retry.300s 3
+// payments.dlq 3
 ```
 
-- Thay vì retry **trong process** (block partition), publish message lỗi sang **retry topic riêng** với delay
-  tăng dần (30s → 5 phút → ...), rồi **commit offset ở main topic ngay** — giải phóng consumer chính để tiếp
-  tục xử lý message khác không liên quan, không bị 1 message lỗi chặn cả partition.
-- 💡 Đây là lý do retry topic pattern phổ biến trong hệ thống throughput cao: tách hoàn toàn "đang retry 1
-  message" khỏi "đang xử lý các message bình thường khác" — đổi lại phải chấp nhận **mất thứ tự tuyệt đối**
-  giữa message đã retry và message mới (chấp nhận được vì message lỗi vốn đã là ngoại lệ).
+Consumer retry chờ bằng `pause`, không `sleep` trong handler (chưa chạy):
 
-## ⏱️ Immediate retry vs delayed retry
+```ts
+await retryConsumer.run({
+  eachMessage: async ({ topic, partition, message }) => {
+    const notBefore = Number(message.headers?.['x-not-before']?.toString() ?? 0);
+    const wait = notBefore - Date.now();
+    if (wait > 0) {
+      const tp = [{ topic, partitions: [partition] }];
+      retryConsumer.pause(tp);
+      setTimeout(() => retryConsumer.resume(tp), wait);
+      retryConsumer.seek({ topic, partition, offset: message.offset });
+      throw new Error('chưa đến hạn'); // không để offset này được commit
+    }
+    await handleOrForward(topic, message);
+  },
+});
+```
 
-| Loại retry | Khi nào dùng | Rủi ro nếu dùng sai chỗ |
+Cách xử lý "chưa đến hạn" (throw, `seek`, commit) khác nhau giữa các client: phải test kỹ với đúng thư viện bạn dùng.
+
+Giữ lại trong header: topic, partition, offset gốc, số lần thử, loại lỗi, stack rút gọn. Giữ nguyên **key** và value để replay được.
+
+⚠️ Cần thứ tự theo key thì retry topic phá nó. Lựa chọn: retry tại chỗ, hoặc đánh dấu key đang lỗi và chuyển **mọi** record sau của key đó theo cùng đường.
+
+## 5. NestJS
+
+`Transport.KAFKA` của NestJS dùng KafkaJS (thư viện đã nhiều năm không phát hành bản mới, cân nhắc khi chọn). Theo tài liệu NestJS hiện hành:
+
+- `@EventPattern`: exception không được bắt khiến KafkaJS **giao lại** record và không commit offset. Hãy kiểm tra hành vi này với đúng phiên bản bạn dùng.
+- `@MessagePattern` (request-response): muốn giao lại thì throw `KafkaRetriableException`.
+
+Vì giao lại không có giới hạn theo ý nghiệp vụ, một poison message sẽ chặn partition nếu bạn không tự bắt (chưa chạy):
+
+```ts
+@Controller()
+export class PaymentsController {
+  constructor(
+    private readonly payments: PaymentsService,
+    @Inject('KAFKA') private readonly client: ClientKafkaProxy,
+  ) {}
+
+  @EventPattern('payments')
+  async onPayment(@Payload() data: unknown, @Ctx() ctx: KafkaContext) {
+    try {
+      await this.payments.applyOnce(data);
+    } catch (err) {
+      if (!(err instanceof PermanentError)) throw err; // để giao lại
+      const source = ctx.getMessage();
+      await firstValueFrom(this.client.emit('payments.dlq', {
+        key: source.key?.toString(),
+        value: data,
+        headers: {
+          'x-origin': `${ctx.getTopic()}/${ctx.getPartition()}/${source.offset}`,
+          'x-error': String(err.message).slice(0, 500),
+        },
+      }));
+    }
+  }
+}
+```
+
+`firstValueFrom` là bắt buộc: `emit` trả Observable, cần chờ DLQ ghi xong trước khi coi record gốc đã xử lý.
+
+## 6. Share group và DLQ có sẵn
+
+Share group (KIP-932, production-ready từ Kafka 4.2) theo dõi **từng record**:
+
+| Thao tác | Ý nghĩa |
+|---|---|
+| accept | Xử lý xong |
+| release | Trả lại để giao lần nữa |
+| reject | Không xử lý được, không giao lại |
+| renew | Gia hạn khoá khi còn đang xử lý |
+| Không làm gì | Hết khoá (mặc định 30 giây) thì record được giao lại |
+
+Mỗi record chỉ được giao tối đa `share.delivery.count.limit` lần (mặc định 5). Từ **4.4** (nâng `share.version=2`) có DLQ (KIP-1191):
+
+- Đặt `errors.deadletterqueue.topic.name` cho group; tên mặc định phải bắt đầu bằng `dlq.`; topic DLQ phải có `errors.deadletterqueue.group.enable=true`.
+- Record DLQ mang header `__dlq.errors.*` (topic, partition, offset, group, số lần giao, lý do).
+- Mặc định **chỉ có header**; bật `errors.deadletterqueue.copy.record.enable=true` để chép cả key và value.
+
+Đánh đổi: không có thứ tự, không có delay tăng dần giữa các lần giao lại, và cần client hỗ trợ share consumer (Java có; kiểm tra client Node trước khi thiết kế dựa vào nó). Phần này **chưa chạy** vì broker kiểm chứng là 3.8.
+
+Ngoài ra: **Kafka Connect** sink connector có DLQ riêng (`errors.tolerance=all`, `errors.deadletterqueue.topic.name`), chỉ bắt lỗi convert và transform hoặc lỗi connector chủ động báo.
+
+## 7. Vận hành DLQ
+
+- Alert khi có record mới hoặc DLQ tăng nhanh.
+- Có người chịu trách nhiệm và thời hạn xử lý.
+- Retention DLQ **dài hơn** topic gốc.
+- Công cụ replay: sau khi sửa lỗi gốc, đẩy lại có chọn lọc, giới hạn tốc độ.
+- ACL chặt: DLQ chứa cùng dữ liệu nhạy cảm như topic gốc.
+- Replay message lỗi giữa chừng một luồng nhiều bước sẽ chạy lại các bước đã xong: các bước đó phải idempotent.
+
+## 8. Hai loại idempotency
+
+| | Idempotent producer | Idempotency ở ứng dụng |
 |---|---|---|
-| **Immediate retry** (retry ngay lập tức, trong process, vài lần) | Lỗi cực ngắn hạn (network blip, connection pool tạm hết) — khả năng cao đã hết lỗi ở lần thử tiếp theo | Nếu nguyên nhân lỗi kéo dài hơn vài giây (ví dụ downstream đang restart), immediate retry chỉ **dồn thêm tải** vào downstream đang gặp sự cố, làm chậm phục hồi |
-| **Delayed retry** (qua retry topic, delay tăng dần) | Lỗi có khả năng cần thời gian để tự phục hồi (downstream restart, rate limit tạm thời, maintenance window ngắn) | Nếu delay quá ngắn cho lỗi cần thời gian dài để phục hồi, tạo ra vòng lặp retry dày đặc không hiệu quả; nếu delay quá dài cho lỗi thực ra ngắn hạn, tăng latency xử lý không cần thiết |
+| Chống | Ghi trùng vào log do producer retry | Side effect trùng khi consumer xử lý lại |
+| Cơ chế | Producer ID + sequence | ID nghiệp vụ ổn định + lưu trạng thái đã xử lý |
+| Phạm vi | Một phiên producer, ghi vào Kafka | Toàn luồng, gồm DB, HTTP, email |
+| Ai làm | Client, bật sẵn ở Java | Bạn |
 
-📌 Nguyên tắc: **immediate retry cho lỗi đo bằng mili-giây/giây, delayed retry (qua topic riêng) cho lỗi đo
-bằng phút trở lên** — không dùng 1 chiến lược duy nhất cho mọi loại lỗi.
+**Transactions** cho exactly-once theo chuỗi đọc → xử lý → ghi **trong Kafka**. Chúng không rollback được email đã gửi.
 
-## ⚰️ DLQ dùng để làm gì và không dùng để làm gì
+## 9. Chống xử lý trùng
 
-**DLQ dùng để:**
-- Cô lập message **không thể xử lý được** (dù đã retry hợp lý), để không chặn message khác.
-- Giữ lại dữ liệu để **điều tra nguyên nhân** (lỗi code, dữ liệu sai định dạng, business rule vi phạm) mà không
-  làm mất message đó.
-- Cho phép **replay có kiểm soát** sau khi đã fix nguyên nhân gốc (sửa code, sửa dữ liệu, rồi đẩy lại message
-  từ DLQ vào main topic hoặc xử lý thủ công).
+Tình huống kinh điển: gọi API xong, crash **trước khi** commit offset, restart đọc lại đúng record đó.
 
-**DLQ không dùng để:**
-- ❌ "Giấu" message lỗi để tạm thời làm dashboard "xanh" — nếu không có quy trình xử lý DLQ định kỳ, DLQ chỉ là
-  nơi dữ liệu lỗi **tích tụ vô thời hạn** mà không ai biết.
-- ❌ Thay thế cho việc sửa lỗi gốc — DLQ chỉ là nơi **tạm giữ**, không tự động sửa được nguyên nhân khiến message
-  xử lý thất bại.
-- ❌ Xử lý message với side effect **không idempotent** một cách an toàn nếu chỉ đơn giản "replay lại từ DLQ" mà
-  không kiểm tra đã xử lý 1 phần trước đó hay chưa (ví dụ message lỗi ở bước thứ 3 trong 1 luồng 5 bước, replay
-  lại từ đầu có thể lặp lại 2 bước đã thành công).
+**Bảng processed_events**, cùng transaction với thay đổi nghiệp vụ:
 
-## ☠️ Poison message handling
+```ts
+// Prisma-like, chưa chạy. processed_events có khoá duy nhất (consumer, eventId)
+async function applyOnce(e: PaymentCaptured) {
+  await db.transaction(async tx => {
+    const inserted = await tx.query(
+      `INSERT INTO processed_events (consumer, event_id) VALUES ($1, $2)
+       ON CONFLICT DO NOTHING RETURNING 1`, ['billing', e.eventId]);
+    if (inserted.rowCount === 0) return; // đã làm rồi
+    await tx.query('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [e.amountMinor, e.accountId]);
+  });
+}
+```
 
-**Poison message** là message **luôn luôn lỗi** dù retry bao nhiêu lần (khác với lỗi tạm thời) — ví dụ dữ liệu
-sai schema, giá trị field vi phạm business rule không thể xử lý được bằng logic hiện tại.
+- ❌ `SELECT` kiểm tra rồi mới `INSERT` ngoài transaction: hai lần xử lý song song cùng lọt.
+- Dọn bảng theo thời gian dài hơn retention/khoảng replay.
 
-Chiến lược xử lý:
-1. **Giới hạn số lần retry rõ ràng** (ví dụ tối đa 5 lần với backoff tăng dần) — không retry vô hạn.
-2. **Phân biệt lỗi tạm thời vs lỗi cố hữu** khi có thể (ví dụ exception `DeserializationException` gần như chắc
-   chắn là poison message, nên đẩy thẳng sang DLQ **ngay lập tức**, không cần retry vì retry chắc chắn lỗi y
-   hệt).
-3. **Không để 1 poison message chặn toàn bộ partition vô thời hạn** — đây là failure mode nghiêm trọng nếu dùng
-   retry trong-process không giới hạn số lần.
+**Thao tác tự idempotent:** `UPSERT` theo khoá, gán giá trị tuyệt đối kèm `version` thay vì cộng dồn.
 
-## 🔐 Idempotent producer vs application idempotency
+**Hệ thống ngoài:** gửi idempotency key **ổn định qua mọi lần giao lại**, lấy từ event (`orderId:paymentAttemptId`), không sinh mới trong consumer.
 
-Đây là **cặp khái niệm dễ nhầm lẫn nhất** trong toàn bộ chủ đề này:
+```ts
+await gateway.charge({ amount: e.amountMinor, idempotencyKey: `${e.orderId}:${e.paymentAttemptId}` });
+```
 
-| | Idempotent producer (Kafka) | Application/business idempotency |
+**Phía ghi:** tránh "ghi DB rồi publish" bằng **transactional outbox**: ghi event vào bảng outbox trong cùng transaction, một relay (hoặc [Debezium](../04-ecosystem/05-debezium-cdc.md)) đọc và publish. Relay vẫn có thể gửi trùng, nên consumer vẫn cần dedup.
+
+## 10. Trade-off và failure mode
+
+| Cách | Được | Mất |
 |---|---|---|
-| **Giải quyết vấn đề gì** | Duplicate **ghi vào Kafka** do producer retry gửi batch (network timeout nhưng broker thực ra đã ghi thành công) | Duplicate **xử lý side effect** (trừ tiền, gửi email, gọi API bên ngoài) do consumer xử lý lại cùng 1 message (retry, rebalance, restart) |
-| **Cơ chế** | Producer ID + sequence number (xem [`../99-glossary.md`](../99-glossary.md#producer-id-pid)) | Idempotency key do ứng dụng tự quản lý (ví dụ `request_id`, `transaction_id`) + kiểm tra "đã xử lý chưa" trước khi thực thi side effect |
-| **Phạm vi bảo vệ** | Chỉ trong phạm vi **Kafka-to-Kafka** (đảm bảo message không bị ghi trùng vào partition) | Toàn bộ luồng xử lý, kể cả **side effect ra hệ thống ngoài Kafka** (DB, HTTP call, gửi tiền) |
-| **Ai chịu trách nhiệm** | Kafka client library (chỉ cần bật `enable.idempotence=true`) | Đội phát triển ứng dụng phải **tự thiết kế** (Kafka không làm thay được) |
+| Retry tại chỗ | Đơn giản, giữ thứ tự | Chặn partition |
+| Retry topic | Partition chính chạy tiếp | Mất thứ tự, thêm topic và consumer |
+| Share group | Ack từng record, có sẵn đếm lần và DLQ (4.4) | Không thứ tự |
+| Bảng dedup | An toàn cho mọi nguồn trùng | Thêm ghi DB mỗi record |
 
-⚠️ Sai lầm phổ biến nhất: tin rằng bật `enable.idempotence=true` là **đã giải quyết xong** vấn đề duplicate cho
-toàn hệ thống. Thực tế nó **chỉ** đảm bảo không ghi trùng message vào Kafka — **không** đảm bảo consumer không
-xử lý trùng 1 message hợp lệ (ví dụ consumer xử lý xong, thực hiện side effect, nhưng crash **trước khi** commit
-offset — khi restart, consumer đọc lại đúng message đó và **thực hiện lại side effect lần nữa**, dù message đó
-chưa từng bị Kafka ghi trùng).
-
-## 🧩 Duplicate suppression strategies
-
-Vì Kafka chỉ đảm bảo **at-least-once** ở phần lớn thiết kế thực tế (trừ khi dùng full exactly-once semantics
-Kafka-to-Kafka, xem
-[`../02-core-internals/06-exactly-once-idempotence-transactions.md`](../02-core-internals/06-exactly-once-idempotence-transactions.md)),
-việc suppress duplicate ở tầng ứng dụng thường cần:
-
-- **Idempotency key** đính kèm mỗi message (business-level, ví dụ `payment_id` không đổi dù retry bao nhiêu
-  lần) — consumer kiểm tra key này đã xử lý chưa (qua DB unique constraint, cache, hoặc bảng "processed
-  events") trước khi thực thi side effect.
-- **Idempotent side effect tự nhiên** khi có thể — ví dụ thay vì "cộng thêm 100 vào số dư" (không idempotent,
-  chạy 2 lần = cộng 200), dùng "đặt số dư = giá trị tuyệt đối tại thời điểm X" hoặc dùng thao tác `UPSERT` theo
-  key thay vì `INSERT` thuần.
-- **Transactional outbox** (khi cần side effect + ghi Kafka phải atomic với nhau) — vượt phạm vi file này, sẽ
-  mở rộng ở `04-ecosystem`.
-
-## 📊 Bảng: Problem → pattern → trade-off
-
-| Problem | Pattern | Trade-off |
+| Failure mode | Nguyên nhân | Hệ quả |
 |---|---|---|
-| Lỗi tạm thời downstream (vài giây) | Immediate retry, backoff ngắn | Nếu lỗi kéo dài hơn dự kiến, dồn thêm tải downstream đang gặp sự cố |
-| Lỗi cần thời gian phục hồi (phút trở lên) | Delayed retry qua retry topic | Mất ordering tuyệt đối giữa message retry và message mới; thêm topic/consumer cần vận hành |
-| Message luôn luôn lỗi (poison message) | Giới hạn retry + DLQ | Cần quy trình xử lý DLQ định kỳ, nếu không DLQ chỉ là "giấu vấn đề" |
-| Duplicate ghi Kafka do producer retry | `enable.idempotence=true` | Chỉ giải quyết duplicate ở tầng Kafka, không giải quyết duplicate side effect ứng dụng |
-| Duplicate side effect ứng dụng (charge tiền 2 lần) | Idempotency key + kiểm tra đã xử lý ở tầng ứng dụng | Cần thêm hạ tầng lưu trạng thái "đã xử lý" (DB/cache), tăng độ phức tạp logic xử lý |
+| Rebalance liên tục khi downstream lỗi | Retry tại chỗ quá lâu | Sự cố chồng sự cố |
+| Khách bị trừ tiền hai lần | Chỉ dựa vào `enable.idempotence` | Sự cố tài chính |
+| DLQ đầy hàng nghìn record | Không alert, không owner | Mất dữ liệu trên thực tế |
+| DLQ nuốt cả topic | Downstream sập nhưng xử lý như poison | Phải replay hàng loạt |
+| Downstream không hồi phục | Retry dày, không backoff, không jitter | Tự làm nặng thêm |
 
-## 🧭 Key decisions
+## 11. Lỗi thường gặp
 
-1. **Phân loại lỗi trước khi chọn chiến lược retry** — lỗi tạm thời ngắn hạn dùng immediate retry, lỗi cần thời
-   gian phục hồi dùng delayed retry qua topic riêng, lỗi cố hữu (poison message) đẩy thẳng DLQ không retry.
-2. **Luôn giới hạn số lần retry rõ ràng**, không bao giờ retry vô hạn trong production.
-3. **Bật `enable.idempotence=true` như baseline mặc định** cho mọi producer, nhưng **không** coi đó là giải
-   pháp cho duplicate ở tầng ứng dụng.
-4. **Thiết kế idempotency key ở tầng ứng dụng cho mọi side effect không tự nhiên idempotent** (đặc biệt các
-   side effect ra hệ thống ngoài Kafka: thanh toán, gửi email, gọi API bên thứ ba).
-5. **Có quy trình xử lý DLQ định kỳ** (alerting, dashboard, runbook) — DLQ không có quy trình xử lý = nợ kỹ
-   thuật âm thầm tích luỹ.
+❌ **Retry vô hạn.** ✅ Giới hạn lần, backoff tăng dần, có đích DLQ.
 
-## ⚖️ Design trade-offs
+❌ **`catch` rồi log, coi như xong.** Offset được commit, record mất. ✅ Hoặc xử lý được, hoặc DLQ, hoặc để giao lại.
 
-- ✅ Retry topic pattern → không chặn partition chính, throughput hệ thống ổn định dù có message lỗi.
-  ❌ Đổi lại: thêm topic/consumer cần vận hành, mất ordering tuyệt đối giữa message gốc và message được retry.
-- ✅ Idempotency key ở tầng ứng dụng → an toàn cho mọi loại duplicate, kể cả side effect ra ngoài Kafka.
-  ❌ Đổi lại: cần hạ tầng lưu trạng thái xử lý (DB/cache), thêm độ trễ kiểm tra trước mỗi lần xử lý, tăng độ
-  phức tạp code.
-- ✅ DLQ với quy trình xử lý rõ ràng → không mất dữ liệu lỗi, không chặn hệ thống.
-  ❌ Đổi lại: cần đầu tư vận hành liên tục (không phải "cài đặt 1 lần là xong") — nếu không đầu tư, DLQ trở
-  thành nợ kỹ thuật thay vì giải pháp.
+❌ **Commit offset gốc trước khi ghi xong retry/DLQ topic.** ✅ Ghi xong rồi mới commit.
 
-## 🚨 Failure modes
+❌ **Idempotency key sinh bằng `randomUUID()` trong consumer.** Mỗi lần giao lại một key mới, vô dụng. ✅ Lấy từ event.
 
-| Sự kiện | Nguyên nhân | Hệ quả |
-|---|---|---|
-| Consumer bị rebalance liên tục khi có lỗi downstream | Retry trong-process quá lâu, vượt `max.poll.interval.ms` | Rebalance storm chồng lên vấn đề gốc, càng khó phục hồi hơn |
-| Khách hàng bị trừ tiền 2 lần | Chỉ dựa vào `enable.idempotence=true`, không có idempotency key ở tầng ứng dụng | Sự cố tài chính nghiêm trọng, ảnh hưởng uy tín, cần hoàn tiền thủ công |
-| DLQ có hàng chục nghìn message không ai xử lý | Không có quy trình/alerting cho DLQ | Mất dữ liệu nghiệp vụ thực chất (dù "vẫn còn trong Kafka"), không ai biết để retry đúng lúc |
-| Retry vô hạn làm nghẽn downstream đang phục hồi | Không giới hạn số lần retry, không có backoff tăng dần | Kéo dài thời gian downstream phục hồi, tạo vòng lặp tự làm trầm trọng thêm sự cố |
+❌ **Coi DLQ là thùng rác.** ✅ Alert, owner, replay.
 
-## ❌ Anti-patterns
+## 12. Tình huống thực tế
 
-### ❌ Retry vô hạn
-**Biểu hiện:** vòng lặp retry không giới hạn số lần cho tới khi thành công, không có backoff tăng dần.
-**Tại sao người ta hay làm vậy:** cảm giác "cứ retry mãi thì cuối cùng sẽ thành công", đặc biệt hấp dẫn khi mới
-launch và ít gặp lỗi thực tế để nhận ra vấn đề.
-**Tại sao nó là vấn đề:** với poison message, retry vô hạn = **chặn vĩnh viễn** partition đó (nếu retry trong
-process) hoặc tạo vòng lặp tải vô ích (nếu qua retry topic); với lỗi downstream, retry dày đặc không backoff
-làm downstream **khó phục hồi hơn** vì liên tục bị dồn thêm tải.
-**Thay vào đó nên làm:** ✅ Luôn giới hạn số lần retry + backoff tăng dần (exponential backoff), có điểm dừng rõ
-ràng chuyển sang DLQ.
+**SMS gateway timeout.** Retry tại chỗ 3 lần (200 ms, 500 ms, 1 s); vẫn lỗi thì sang `...retry.2m` để rate limit reset; thêm 3 lần rồi vào DLQ.
 
-### ❌ DLQ thành bãi rác không ai xử lý
-**Biểu hiện:** message lỗi được đẩy vào DLQ, nhưng không có dashboard/alerting/runbook nào theo dõi, DLQ tích
-tụ hàng nghìn message qua nhiều tháng.
-**Tại sao người ta hay làm vậy:** implement DLQ để "xong việc kỹ thuật" (không crash, không block), nhưng bỏ
-quên phần vận hành (ai xử lý, khi nào, bằng quy trình gì).
-**Tại sao nó là vấn đề:** về bản chất tương đương **mất dữ liệu nghiệp vụ** — message vẫn "tồn tại" trong Kafka
-nhưng không có tác dụng gì nếu không ai xử lý; khi cần điều tra sự cố nghiệp vụ (ví dụ khách hàng khiếu nại đơn
-hàng không được xử lý), team mới phát hiện ra đơn hàng đó đã nằm im trong DLQ từ lâu.
-**Thay vào đó nên làm:** ✅ Alerting khi DLQ có message mới, dashboard theo dõi DLQ backlog, runbook rõ ràng về
-quy trình điều tra/replay.
+**Poison message.** `amount` là chuỗi không parse được do bug producer đã sửa, record cũ vẫn còn. Lỗi này ném `PermanentError`, vào DLQ ngay kèm vị trí gốc.
 
-### ❌ Tin rằng `enable.idempotence` giải quyết duplicate toàn hệ thống
-**Biểu hiện:** bật `enable.idempotence=true` rồi coi như đã "xử lý xong" bài toán duplicate, không thiết kế
-thêm idempotency key ở tầng ứng dụng cho các side effect quan trọng.
-**Tại sao người ta hay làm vậy:** tên gọi "idempotence" gây hiểu nhầm rằng nó bao phủ toàn bộ hệ thống, trong
-khi thực tế nó chỉ hoạt động ở phạm vi hẹp (Kafka ghi/producer retry).
-**Tại sao nó là vấn đề:** consumer vẫn có thể xử lý trùng 1 message hợp lệ (do crash trước khi commit offset,
-do rebalance, do cố ý replay) — nếu side effect không tự idempotent và không có kiểm tra ở tầng ứng dụng, hệ
-thống vẫn phát sinh duplicate side effect dù Kafka-level đã "an toàn".
-**Thay vào đó nên làm:** ✅ Luôn thiết kế idempotency key + kiểm tra "đã xử lý chưa" ở tầng ứng dụng cho mọi side
-effect không tự nhiên idempotent, coi `enable.idempotence` là lớp bảo vệ **bổ sung**, không phải thay thế.
+**Cổng thanh toán.** Consumer crash sau khi API trả thành công, trước khi commit. Lần giao lại gửi cùng `orderId:paymentAttemptId`, cổng trả kết quả cũ, không trừ tiền lần nữa.
 
-### ❌ Side effect ngoài Kafka nhưng không có idempotency key
-**Biểu hiện:** consumer gọi API thanh toán/gửi email trực tiếp trong logic xử lý message, không truyền kèm bất
-kỳ định danh nào để phía nhận (API thanh toán, dịch vụ email) có thể tự phát hiện và bỏ qua yêu cầu trùng lặp.
-**Tại sao người ta hay làm vậy:** logic xử lý "đường thẳng" (nhận message → gọi API) trông đơn giản và đủ dùng
-trong môi trường test/happy path, chưa tính tới trường hợp retry/duplicate xảy ra trong production.
-**Tại sao nó là vấn đề:** khi consumer xử lý lại message (do crash, rebalance, hoặc retry cố ý), side effect
-ngoài Kafka (không nằm trong tầm kiểm soát transaction của Kafka) **bị gọi lại lần nữa** mà không ai phát hiện
-— hệ quả tuỳ mức độ nghiêm trọng của side effect đó (từ gửi email trùng gây phiền tới trừ tiền trùng gây thiệt
-hại tài chính).
-**Thay vào đó nên làm:** ✅ Luôn truyền kèm 1 định danh ổn định (idempotency key) trong mọi lời gọi ra hệ thống
-ngoài Kafka, để phía nhận có thể tự nhận diện và từ chối request trùng lặp.
+## 13. Câu hỏi phỏng vấn
 
-## 🧪 Mini scenarios
+> [!question]- enable.idempotence=true có hết duplicate không?
+> Không. Chỉ hết bản ghi trùng do producer retry trong một phiên. Consumer crash trước commit vẫn xử lý lại; cần dedup hoặc thao tác idempotent.
 
-**Scenario 1 — Transient downstream failure:**
-Service gửi notification gọi 1 API bên thứ ba (SMS gateway) thỉnh thoảng timeout trong 5-10 giây do rate limit
-tạm thời. Team dùng immediate retry (3 lần, backoff 200ms/500ms/1s) trong process cho lỗi timeout — đủ ngắn để
-không vượt `max.poll.interval.ms`. Nếu vẫn lỗi sau 3 lần, message được đẩy sang retry topic với delay 2 phút
-(đủ thời gian rate limit reset), thử lại tối đa 3 lần nữa trước khi vào DLQ.
+> [!question]- Thiết kế DLQ cho hệ thống throughput cao?
+> Phân loại lỗi, retry có giới hạn, DLQ giữ key, value, vị trí gốc và lỗi; alert, owner, replay; downstream sập thì pause thay vì đổ vào DLQ.
 
-**Scenario 2 — Poison message:**
-Consumer nhận message có field `amount` là chuỗi không parse được thành số (dữ liệu bị lỗi ở phía producer do 1
-bug đã fix nhưng vẫn còn message cũ trong topic). Retry bao nhiêu lần cũng lỗi y hệt (`NumberFormatException`).
-Team cấu hình: bắt riêng loại exception này, **bỏ qua retry hoàn toàn**, đẩy thẳng vào DLQ kèm log chi tiết lỗi
-— tránh lãng phí thời gian retry vô ích cho lỗi chắc chắn không tự phục hồi.
+> [!question]- Kafka có DLQ sẵn không?
+> Consumer group thường thì không. Share group có từ 4.4. Kafka Connect sink có DLQ riêng.
 
-**Scenario 3 — External payment/API side effect:**
-Consumer xử lý message `orders.payment-requested`, gọi API cổng thanh toán để trừ tiền khách hàng. Consumer
-crash ngay sau khi API trả về thành công nhưng **trước khi** commit offset — khi restart, consumer đọc lại
-đúng message đó (Kafka at-least-once). Nhờ team đã thiết kế truyền `idempotency_key = order_id + payment_attempt_id`
-trong request gọi API cổng thanh toán, cổng thanh toán tự nhận diện đây là request trùng (đã xử lý trước đó) và
-trả về kết quả cached thay vì trừ tiền lần thứ hai — hệ thống an toàn dù xử lý lại đúng message.
+> [!question]- Cần retry có delay mà vẫn giữ thứ tự?
+> Không dùng retry topic cho từng record. Retry tại chỗ với pause partition, hoặc chuyển cả chuỗi của key đang lỗi đi cùng đường.
 
-## 🎤 Interview lens
+## Tham khảo
 
-**"`enable.idempotence=true` có giải quyết được vấn đề duplicate trong hệ thống không?"**
-> Interviewer đang test khả năng phân biệt phạm vi bảo vệ. Câu trả lời yếu: "Có, bật cái đó là hết duplicate."
-> Câu trả lời tốt: "Nó chỉ giải quyết duplicate ở tầng **ghi vào Kafka** do producer retry — không giải quyết
-> được duplicate ở tầng **xử lý** phía consumer (ví dụ consumer crash trước khi commit offset, xử lý lại side
-> effect). Cần thêm idempotency key ở tầng ứng dụng cho side effect quan trọng, đặc biệt khi side effect đó đi
-> ra ngoài Kafka."
+- [Apache Kafka: Design (share groups, delivery semantics)](https://kafka.apache.org/44/design/design/)
+- [KIP-1191: Dead-letter queues for share groups](https://cwiki.apache.org/confluence/display/KAFKA/KIP-1191%3A+Dead-letter+queues+for+share+groups)
+- [Apache Kafka: Group configs](https://kafka.apache.org/44/configuration/group-configs/)
+- [NestJS: Kafka](https://docs.nestjs.com/microservices/kafka)
 
-**"Bạn thiết kế DLQ như thế nào cho 1 hệ thống throughput cao?"**
-> Câu trả lời yếu chỉ nói "đẩy message lỗi vào 1 topic khác". Câu trả lời tốt phải nhắc tới: phân biệt lỗi tạm
-> thời (retry) vs lỗi cố hữu (thẳng DLQ), giới hạn số lần retry với backoff, và quan trọng nhất — **quy trình
-> vận hành DLQ** (alerting, ai xử lý, quy trình replay) — vì DLQ không có quy trình xử lý chỉ là nợ kỹ thuật
-> trá hình.
+---
 
-## ✅ Key takeaways
-
-- Retry, DLQ, idempotency giải quyết 3 vấn đề khác nhau (lỗi tạm thời, message không xử lý được, duplicate
-  side effect) — bổ sung cho nhau, không thay thế nhau.
-- Immediate retry cho lỗi ngắn hạn; delayed retry qua topic riêng cho lỗi cần thời gian phục hồi, tránh chặn
-  partition chính.
-- DLQ chỉ có giá trị khi có quy trình vận hành đi kèm (alerting, replay) — không có quy trình = bãi rác.
-- Idempotent producer (Kafka-level) và idempotency ứng dụng (business-level) là 2 khái niệm khác nhau, giải
-  quyết 2 phạm vi duplicate khác nhau — cần cả hai, không thể dùng 1 thay cho 2.
-- Mọi side effect ra ngoài Kafka (thanh toán, API bên thứ ba) cần idempotency key riêng, vì Kafka không thể
-  đảm bảo an toàn cho hệ thống ngoài phạm vi của nó.
-
-## 🔗 Xem tiếp / Liên kết liên quan
-
-- Trước đó: [`06-ordering-vs-scalability-tradeoffs.md`](06-ordering-vs-scalability-tradeoffs.md).
-- Tiếp theo: [`08-kafka-for-microservices.md`](08-kafka-for-microservices.md) — retry/DLQ trong bối cảnh
-  microservices event-driven.
-- [`../02-core-internals/06-exactly-once-idempotence-transactions.md`](../02-core-internals/06-exactly-once-idempotence-transactions.md)
-  — cơ chế idempotent producer/transactions ở mức internals.
-- [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
-  — liên hệ `max.poll.interval.ms` với retry trong-process.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu `idempotence`, `producer ID`, `sequence number`.
+- ← Trước: [Ordering và scalability](06-ordering-vs-scalability-tradeoffs.md)
+- → Sau: [Kafka cho microservices](08-kafka-for-microservices.md)

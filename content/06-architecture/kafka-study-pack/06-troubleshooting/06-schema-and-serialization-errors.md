@@ -1,194 +1,226 @@
-# Schema and Serialization Errors
+---
+title: "Lỗi schema và serialization"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Lỗi schema và serialization
 
-Sau khi đọc xong, bạn sẽ:
-- Phân biệt được **producer/consumer schema mismatch**, **serialization vs deserialization failure**, và
-  **registry compatibility issue** — 3 loại lỗi khác nhau dễ bị gộp chung thành "lỗi schema".
-- Hiểu vì sao **bad rollout sequencing** (thứ tự deploy sai) gây lỗi dù schema về mặt kỹ thuật tương thích.
-- Biết cách xử lý **tombstone/nullable/missing field surprises** — các trường hợp dễ gây crash không lường
-  trước.
-- Có debugging workflow để phân biệt: đây là lỗi schema, lỗi code, hay lỗi thứ tự rollout?
+> [!summary] Tóm tắt 30 giây
+> - Kafka chỉ lưu **byte**. Lệch nhau giữa cách ghi và cách đọc chỉ lộ ra ở consumer.
+> - Một record không deserialize được có thể **chặn cả partition**: phải có DLQ.
+> - `BACKWARD` → nâng **consumer trước**. `FORWARD` → nâng **producer trước**. `FULL` → thứ tự nào cũng được.
+> - Luôn xử lý tombstone (`value = null`).
 
-## 📖 Mục lục
+## Mục lục
 
-- [Symptom](#-symptom)
-- [Why this happens](#-why-this-happens)
-- [Likely cause families](#-likely-cause-families)
-- [Tombstone / nullable / missing field surprises](#-tombstone--nullable--missing-field-surprises)
-- [Debugging workflow](#-debugging-workflow)
-- [Common false assumptions](#-common-false-assumptions)
-- [Fix directions](#-fix-directions)
-- [Prevention / design fix](#-prevention--design-fix)
-- [❌ Anti-patterns](#-anti-patterns)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [Triệu chứng](#triệu-chứng)
+- [Nhóm nguyên nhân](#nhóm-nguyên-nhân)
+- [Compatibility và thứ tự rollout](#compatibility-và-thứ-tự-rollout)
+- [Tombstone, null và field thiếu](#tombstone-null-và-field-thiếu)
+- [Workflow điều tra](#workflow-điều-tra)
+- [Consumer chịu lỗi trong TypeScript](#consumer-chịu-lỗi-trong-typescript)
+- [Lỗi kích thước message](#lỗi-kích-thước-message)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Ba tình huống](#ba-tình-huống)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 
-## 🔍 Symptom
+## Triệu chứng
 
-- Consumer throw exception khi deserialize message (`SerializationException` hoặc tương đương).
-- Consumer chạy được nhưng dữ liệu sau khi deserialize **sai/thiếu field** so với kỳ vọng (không throw
-  exception, nhưng logic nghiệp vụ downstream sai).
-- Schema Registry từ chối đăng ký schema mới (`compatibility check failed`) khi producer cố deploy version mới.
-- Lỗi chỉ xuất hiện với **1 số consumer cụ thể** (ví dụ consumer cũ chưa deploy) trong khi consumer khác chạy
-  bình thường.
+- `SerializationException` / `RecordDeserializationException`, hoặc `SyntaxError: Unexpected token` ở Node.
+- Không lỗi nhưng field `undefined`, sai đơn vị, sai ý nghĩa.
+- Schema Registry trả HTTP 409 khi đăng ký schema mới.
+- Chỉ một số consumer lỗi (bản cũ chưa deploy).
+- Lag của một partition đứng yên.
 
-## 🧠 Why this happens
+Ví dụ thật: đọc value dạng JSON bằng `IntegerDeserializer`:
 
-Lỗi schema/serialization gần như luôn bắt nguồn từ **sự lệch pha giữa "producer đang ghi theo schema nào" và
-"consumer đang mong đợi đọc theo schema nào"** tại 1 thời điểm cụ thể — không phải lúc nào cũng là do schema
-"sai" về mặt kỹ thuật; rất nhiều trường hợp là do **thứ tự rollout** (deploy consumer sau khi lẽ ra phải deploy
-trước) gây ra lỗi tạm thời trong lúc migrate.
+```text
+org.apache.kafka.common.errors.SerializationException: Size of data received by IntegerDeserializer is not 4
+```
 
-## 🗂️ Likely cause families
+## Nhóm nguyên nhân
 
-| # | Cause family | Cơ chế |
-|---|---|---|
-| 1 | **Producer/consumer schema mismatch** | Producer đã đổi sang schema mới, consumer vẫn dùng schema cũ chưa được cập nhật (hoặc ngược lại) |
-| 2 | **Deserialization failure** | Message được ghi bằng format/schema mà consumer không có khả năng đọc (ví dụ đổi từ Avro sang Protobuf mà không có kế hoạch migrate) |
-| 3 | **Registry compatibility issue** | Schema mới vi phạm compatibility mode đang áp dụng cho subject đó (ví dụ xoá field bắt buộc trong khi mode là `BACKWARD`) |
-| 4 | **Bad rollout sequencing** | Deploy producer trước khi tất cả consumer sẵn sàng đọc schema mới (hoặc ngược lại tuỳ compatibility mode), gây lỗi tạm thời trong cửa sổ rollout |
-| 5 | **Tombstone/nullable/missing field không được xử lý** | Consumer logic giả định field luôn có giá trị, không xử lý trường hợp `null`/tombstone/field bị thiếu do version cũ |
-
-## 🧩 Tombstone / nullable / missing field surprises
-
-- **Tombstone** (message value = `null`) trong compacted topic hoặc CDC event biểu thị "record đã bị xoá" —
-  nếu consumer không xử lý tường minh trường hợp value `null`, code có thể crash (NullPointerException tương
-  đương) hoặc bỏ sót event xoá quan trọng.
-- **Field mới thêm dạng optional** đọc bởi consumer cũ sẽ **không thấy field đó tồn tại** — nếu code consumer
-  cũ vô tình được deploy lại (rollback) sau khi đã quen với field mới, có thể gây lỗi logic ẩn.
-- **Field bị xoá** trong schema mới, nếu compatibility mode không đúng chuẩn (`BACKWARD` cho phép xoá field có
-  default, nhưng không phải mọi trường hợp xoá đều an toàn), consumer cũ đọc message mới có thể nhận giá trị
-  default không như kỳ vọng nghiệp vụ.
-- 📌 Xem chi tiết compatibility mode ở
-  [`../04-ecosystem/02-schema-registry.md`](../04-ecosystem/02-schema-registry.md).
-
-## 🧭 Debugging workflow
-
-1. **Xác định lỗi xảy ra ở đâu**: producer (không ghi được / bị registry từ chối) hay consumer (deserialize
-   lỗi / dữ liệu sai)?
-2. **Nếu là consumer**: kiểm tra chính xác **schema version** của message gây lỗi (đọc trực tiếp schema ID gắn
-   kèm message, tra cứu trong registry) so với schema version mà consumer đang implement.
-3. **Kiểm tra timeline deploy**: producer/consumer nào deploy gần đây nhất, đúng thời điểm lỗi xuất hiện? Đây
-   thường là manh mối mạnh nhất để phân biệt "lỗi schema thật" và "lỗi thứ tự rollout tạm thời".
-4. **Kiểm tra compatibility mode** đang áp dụng cho subject đó trong registry — xác nhận thay đổi gần nhất có
-   thực sự tuân thủ mode này không (registry có thể đã cho phép đăng ký dù thực tế gây vấn đề runtime nếu
-   compatibility check không đủ chặt).
-5. **Kiểm tra dữ liệu cụ thể gây lỗi**: có phải tombstone, field null, hay field bị thiếu? Đọc trực tiếp message
-   thô (trước khi qua logic consumer) để xác nhận cấu trúc thực tế.
-6. **Không kết luận "cần rollback schema"** trước khi xác định rõ đây là vấn đề tạm thời (rollout sequencing,
-   sẽ tự hết khi mọi consumer đã deploy xong) hay vĩnh viễn (breaking change thực sự cần xử lý).
-
-## ⚠️ Common false assumptions
-
-- ❌ "Registry cho phép đăng ký nghĩa là an toàn 100%" — registry chỉ kiểm tra compatibility theo mode đã cấu
-  hình; không đảm bảo logic nghiệp vụ downstream vẫn đúng (ví dụ field đổi ý nghĩa nhưng type không đổi).
-- ❌ "JSON tự do an toàn hơn Avro/Protobuf vì không cần registry" — thực ra JSON tự do **rủi ro hơn** vì không
-  có compatibility check tự động nào cả; lỗi chỉ lộ ra khi runtime, không được chặn trước khi deploy.
-- ❌ "Lỗi deserialize chắc chắn là do schema" — có thể do bug code (ví dụ dùng sai deserializer class, sai
-  subject name khi tra registry) chứ không phải bản thân schema có vấn đề.
-- ❌ "Đổi 1 field nhỏ không đáng lo" — ngay cả thay đổi nhỏ (đổi kiểu dữ liệu field, đổi field từ required sang
-  removed) có thể phá vỡ consumer cũ nếu không đúng compatibility mode.
-
-## 🛠️ Fix directions
-
-| Nguyên nhân | Hướng fix |
+| Nhóm | Ví dụ |
 |---|---|
-| Producer/consumer mismatch tạm thời | Hoàn tất rollout theo đúng thứ tự (deploy consumer trước nếu backward compatibility, producer trước nếu forward) |
-| Registry compatibility issue | Sửa lại schema thay đổi cho tuân thủ compatibility mode, hoặc tạo subject/version mới có kế hoạch migrate rõ ràng |
-| Tombstone không xử lý | Thêm xử lý tường minh cho message value `null` trong logic consumer |
-| Field null/missing không lường trước | Dùng default value hợp lý trong schema, kiểm tra null-safety trong code deserialize |
-| Bad rollout sequencing | Có checklist rollout rõ ràng theo compatibility mode trước khi deploy thay đổi schema |
+| Sai serializer/deserializer | Producer gửi Avro, consumer `JSON.parse` |
+| Schema mismatch | Producer đã đổi, consumer chưa |
+| Registry từ chối | Thay đổi vi phạm compatibility mode |
+| Thứ tự rollout sai | Deploy producer trước khi mọi consumer sẵn sàng |
+| Cấu hình subject | Sai subject name strategy, trỏ nhầm registry/môi trường |
+| Dữ liệu bất thường | Tombstone, rỗng, record test bắn nhầm vào production |
 
-## 🧱 Prevention / design fix
+**Wire format** của Confluent serializer: 1 byte magic `0`, 4 byte schema ID (big-endian), rồi payload (Protobuf có
+thêm message index). Gọi `JSON.parse` thẳng lên đó sẽ lỗi ngay ở byte đầu. (Bản Confluent mới còn cho phép đặt
+định danh schema trong header: kiểm tra cấu hình serializer đang dùng.)
 
-- Luôn dùng schema có compatibility check tự động (Avro/Protobuf/JSON Schema qua Schema Registry) thay vì JSON
-  tự do không kiểm soát — xem
-  [`../03-design-and-architecture/04-schema-design-avro-protobuf-json.md`](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md).
-- Có **versioning discipline** rõ ràng: mọi thay đổi schema phải qua review, xác định đúng compatibility mode
-  áp dụng, và có kế hoạch rollout theo đúng thứ tự.
-- Luôn xử lý tường minh: tombstone (`null` value), field optional bị thiếu, và default value — không giả định
-  dữ liệu luôn "đầy đủ và sạch".
-- Test compatibility trên staging với **cả 2 chiều** (consumer cũ đọc message mới, và ngược lại nếu áp dụng)
-  trước khi rollout production.
+## Compatibility và thứ tự rollout
 
-## ❌ Anti-patterns
+| Mode | Đảm bảo | Được phép (Avro) | Nâng trước |
+|---|---|---|---|
+| `BACKWARD` (mặc định) | Schema mới đọc được dữ liệu ghi bằng schema trước | Xoá field, thêm field **có default** | **Consumer** |
+| `FORWARD` | Schema trước đọc được dữ liệu mới | Thêm field, xoá field **có default** | **Producer** |
+| `FULL` | Cả hai | Thêm/xoá field có default | Tuỳ |
+| `*_TRANSITIVE` | So với **mọi** version trước | Như trên | Như trên |
+| `NONE` | Không kiểm tra | Tất cả | Tự chịu |
 
-### ❌ Đổi schema breaking không có rollout strategy
-**Biểu hiện:** thay đổi schema (xoá field, đổi kiểu dữ liệu) và deploy producer ngay, không kiểm tra consumer
-nào đang chạy phiên bản nào.
-**Tại sao hay làm vậy:** thay đổi có vẻ nhỏ, không nghĩ cần lập kế hoạch rollout cho "chỉ 1 field".
-**Tại sao là vấn đề:** consumer cũ (kể cả chỉ 1 instance chưa deploy kịp) có thể crash hoặc xử lý sai ngay khi
-gặp message theo schema mới.
-**Thay vào đó nên làm:** ✅ Luôn xác định compatibility mode áp dụng và thứ tự rollout đúng trước khi thay đổi
-schema có khả năng breaking.
+- Dưới `BACKWARD`, xoá field là **hợp lệ**. Nhưng consumer còn chạy schema cũ có thể không đọc được dữ liệu mới
+  nếu field đó không có default. Đó là lý do phải nâng consumer trước.
+- Mode không transitive chỉ so với version **ngay trước**. Replay từ đầu topic cần `BACKWARD_TRANSITIVE`.
+- Protobuf nên dùng `BACKWARD_TRANSITIVE`. JSON Schema có quy tắc riêng, đừng suy từ Avro.
+- Registry chỉ kiểm tra **cấu trúc**. Đổi `amount` từ đồng sang nghìn đồng vẫn qua.
 
-### ❌ Assume JSON tự do là an toàn hơn
-**Biểu hiện:** chọn JSON không qua registry vì "đơn giản, linh hoạt, không bị ràng buộc bởi compatibility
-check".
-**Tại sao hay làm vậy:** JSON dễ viết, không cần học Avro/Protobuf, cảm giác linh hoạt hơn.
-**Tại sao là vấn đề:** thiếu compatibility check tự động nghĩa là **không có gì chặn** một thay đổi breaking
-trước khi nó gây lỗi ở production — rủi ro chuyển từ "bị chặn khi deploy" sang "phát hiện khi runtime", tốn kém
-hơn nhiều.
-**Thay vào đó nên làm:** ✅ Dùng JSON Schema qua Schema Registry nếu muốn giữ JSON nhưng vẫn cần compatibility
-check, hoặc chuyển sang Avro/Protobuf cho use case cần governance chặt.
+Chi tiết: [Schema Registry](../04-ecosystem/02-schema-registry.md) và
+[schema design](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md).
 
-### ❌ Không có versioning discipline
-**Biểu hiện:** thay đổi schema tuỳ tiện, không có quy trình review/approval, không ghi chú lại lý do thay đổi.
-**Tại sao hay làm vậy:** áp lực deadline khiến team bỏ qua bước review "chỉ để thêm 1 field".
-**Tại sao là vấn đề:** tích luỹ theo thời gian, không ai còn nắm được lịch sử thay đổi schema, khó truy vết khi
-có sự cố liên quan tới 1 version cụ thể.
-**Thay vào đó nên làm:** ✅ Có quy trình review schema thay đổi như review code, ghi chú rõ compatibility impact
-của mỗi thay đổi.
+## Tombstone, null và field thiếu
 
-## 🧪 Mini scenarios
+- **Tombstone** là record có key và `value = null`: yêu cầu xoá key trong topic compacted. Debezium mặc định phát
+  event `op: "d"` rồi thêm một tombstone ([CDC](../04-ecosystem/05-debezium-cdc.md)).
+- Tombstone bị dọn sau `delete.retention.ms` (24 giờ). Consumer dựng lại state chậm hơn thế có thể không thấy
+  lệnh xoá.
+- Event cũ trong topic **không có** field mới: code phải có default.
+- TypeScript type không kiểm tra gì lúc chạy: `JSON.parse(x) as OrderCreated` chỉ là lời hứa.
 
-**Scenario 1 — Consumer cũ crash sau khi producer deploy schema mới:**
-Producer xoá 1 field không có default value, deploy trước khi tất cả consumer instance kịp cập nhật. Compatibility
-mode là `BACKWARD` nhưng registry vẫn cho phép đăng ký (do field đó vốn optional ở phiên bản trước). Consumer cũ
-crash khi cố truy cập field đã bị xoá trong code (không kiểm tra null). Fix: rollback schema tạm thời, thêm
-null-check ở consumer, rồi rollout lại theo đúng thứ tự (consumer trước, producer sau).
+Thử tạo tombstone:
 
-**Scenario 2 — Registry từ chối đăng ký schema mới:**
-Producer cố đổi kiểu dữ liệu 1 field từ `string` sang `int`, registry từ chối vì vi phạm compatibility mode
-đang áp dụng. Team ban đầu định "ép" bằng cách hạ compatibility mode xuống `NONE` để deploy được ngay. Sau khi
-cân nhắc, team quyết định tạo field mới thay vì đổi kiểu field cũ, giữ nguyên compatibility mode chặt.
+```bash
+echo "user-1:NULL" | kafka-console-producer.sh --bootstrap-server localhost:9092 --topic users \
+  --property parse.key=true --property key.separator=: --property null.marker=NULL
+```
 
-**Scenario 3 — Tombstone không được xử lý trong CDC pipeline:**
-Consumer tiêu thụ CDC event từ Debezium, không xử lý tường minh trường hợp value `null` (biểu thị record đã bị
-xoá ở nguồn). Code cố truy cập field trong message null, gây exception liên tục mỗi khi có row bị xoá ở
-database nguồn. Fix: thêm xử lý riêng cho tombstone event (thực hiện xoá tương ứng ở downstream) trước khi
-truy cập bất kỳ field nào.
+## Workflow điều tra
 
-## 🎤 Interview lens
+1. Producer lỗi (serialize, 409) hay consumer lỗi (deserialize, dữ liệu sai)?
+2. Lấy đúng `topic-partition-offset` từ log lỗi, xem byte thô:
 
-**"Producer đổi schema, consumer bắt đầu lỗi. Bạn điều tra thế nào?"**
-> Câu trả lời tốt cần thể hiện: xác định schema version của message gây lỗi, so với schema mà consumer đang
-> implement, kiểm tra timeline deploy để phân biệt "lỗi tạm thời do rollout sequencing" và "breaking change
-> thực sự vi phạm compatibility mode" — không kết luận ngay là "schema bị lỗi" mà chưa kiểm tra thứ tự rollout.
+```bash
+kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders --partition 3 --offset 747 \
+  --max-messages 1 --property print.key=true --property print.headers=true
+```
 
-**"Bạn nghĩ JSON không cần Schema Registry có ổn không?"**
-> Câu trả lời tốt cần chỉ ra: JSON tự do không có gì sai về mặt kỹ thuật, nhưng đánh đổi mất khả năng phát hiện
-> breaking change **trước khi** deploy — rủi ro chuyển từ "bị chặn ở compile/registry-check time" sang "phát
-> hiện lúc runtime production", đây là chi phí ẩn cần cân nhắc kỹ khi chọn format.
+3. Nếu dùng registry: đọc schema ID ở byte 1–4 rồi tra:
 
-## ✅ Key takeaways
+```bash
+curl -s http://schema-registry:8081/schemas/ids/42
+curl -s http://schema-registry:8081/subjects/orders-value/versions
+curl -s http://schema-registry:8081/config/orders-value
+```
 
-- Lỗi schema/serialization có 5 họ nguyên nhân khác nhau: mismatch, deserialization failure, registry
-  compatibility issue, bad rollout sequencing, và tombstone/null/missing field không được xử lý.
-- Rất nhiều lỗi "schema" thực chất là lỗi **thứ tự rollout tạm thời**, sẽ tự hết khi mọi consumer đã cập nhật —
-  cần phân biệt với breaking change thực sự.
-- Registry compatibility check là công cụ phòng ngừa quan trọng, nhưng không thay thế được versioning
-  discipline và xử lý null-safety đúng trong code.
+Kiểm tra trước khi deploy:
 
-## 🔗 Xem tiếp / Liên kết liên quan
+```bash
+curl -s -X POST -H 'Content-Type: application/vnd.schemaregistry.v1+json' \
+  --data @new-schema.json \
+  'http://schema-registry:8081/compatibility/subjects/orders-value/versions/latest?verbose=true'
+```
 
-- [`../04-ecosystem/02-schema-registry.md`](../04-ecosystem/02-schema-registry.md) — compatibility mode chi
-  tiết và schema as contract mental model.
-- [`../03-design-and-architecture/04-schema-design-avro-protobuf-json.md`](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md)
-  — chọn format phù hợp use case.
-- [`../05-operations/07-upgrades-and-compatibility.md`](../05-operations/07-upgrades-and-compatibility.md) —
-  schema compatibility là 1 trục độc lập với broker/client version compatibility.
-- [`README.md`](README.md) — quay lại tổng quan phần Troubleshooting.
+(Các lệnh registry chưa chạy: container không có Schema Registry.)
+
+4. Đối chiếu timeline deploy của producer và consumer.
+5. Phân biệt: tạm thời (rollout chưa xong) hay vĩnh viễn (breaking). Record lỗi đã ghi **nằm lại trong log** tới
+   hết retention, rollback producer không xoá nó.
+
+## Consumer chịu lỗi trong TypeScript
+
+Retry không chữa được dữ liệu hỏng. Đẩy sang DLQ cùng thông tin nguồn, rồi đi tiếp (chưa chạy):
+
+```ts
+type OrderCreated = { orderId: string; amount: number; currency: string }
+
+function parseOrder(raw: Buffer): OrderCreated {
+  const data: unknown = JSON.parse(raw.toString('utf8'))
+  const o = data as Partial<OrderCreated>
+  if (typeof o?.orderId !== 'string' || typeof o.amount !== 'number') {
+    throw new TypeError('payload không đúng hợp đồng OrderCreated')
+  }
+  return { orderId: o.orderId, amount: o.amount, currency: o.currency ?? 'VND' } // default cho event cũ
+}
+
+await consumer.run({
+  eachMessage: async ({ topic, partition, message }) => {
+    if (message.value === null) return handleDeletion(message.key!.toString()) // tombstone
+
+    let order: OrderCreated
+    try {
+      order = parseOrder(message.value)
+    } catch (error) {
+      await dlqProducer.send({
+        topic: `${topic}.dlq`,
+        messages: [{
+          key: message.key,
+          value: message.value,                 // giữ nguyên byte gốc
+          headers: {
+            ...message.headers,
+            'x-source': `${topic}-${partition}-${message.offset}`,
+            'x-error': error instanceof Error ? error.message : String(error),
+          },
+        }],
+      })
+      return                                    // send lỗi thì ném ra, record được đọc lại
+    }
+    await applyOrder(order)                     // lỗi tạm thời: để retry
+  },
+})
+```
+
+- Phân biệt **lỗi dữ liệu** (DLQ) và **lỗi hạ tầng** (retry). Registry không truy cập được là lỗi hạ tầng: đẩy
+  hàng loạt vào DLQ lúc đó là sai.
+- DLQ chứa dữ liệu gốc, áp dụng ACL và retention như topic nguồn.
+- Nhớ alert DLQ.
+
+Với NestJS `@EventPattern`, deserialize diễn ra trước handler, và mặc định value không phải JSON được giữ dạng
+chuỗi: vẫn phải validate (ví dụ `ValidationPipe`, `zod`).
+
+## Lỗi kích thước message
+
+```text
+org.apache.kafka.common.errors.RecordTooLargeException: The request included a message larger than the max
+message size the server will accept.
+```
+
+| Giới hạn | Mặc định |
+|---|---|
+| `max.request.size` (producer Java) | 1.048.576 |
+| `message.max.bytes` (broker) / `max.message.bytes` (topic) | 1.048.588 |
+
+Trước khi tăng giới hạn, cân nhắc compression hoặc claim-check
+([message size](../03-design-and-architecture/05-message-size-throughput-latency.md)).
+
+## Lỗi thường gặp
+
+- ❌ "Registry cho đăng ký là an toàn." ✅ Còn thứ tự rollout và ngữ nghĩa.
+- ❌ "JSON không registry an toàn hơn vì linh hoạt." ✅ Không có gì chặn breaking change.
+- ❌ Hạ về `NONE` để deploy được. ✅ Thêm field mới, hoặc topic mới (`orders.v2`) và migrate.
+- ❌ Để auto-register schema ở production. ✅ Đăng ký qua CI (`auto.register.schemas=false`).
+- ❌ `catch` rồi bỏ qua record. ✅ DLQ.
+- ❌ Commit tiến qua record lỗi bằng tay mà không lưu lại nó.
+
+## Ba tình huống
+
+1. **Xoá field, producer deploy trước:** mode `BACKWARD` cho đăng ký (đúng luật), consumer cũ lỗi vì field đó
+   không có default. Cách đúng: nâng consumer trước, hoặc dùng `FULL` nếu muốn thứ tự nào cũng được.
+2. **Đổi `string` sang `int`:** registry từ chối. Giữ mode, thêm field mới, chuyển dần, rồi mới bỏ field cũ.
+3. **CDC không xử lý tombstone:** consumer truy cập field trên `null` mỗi khi có row bị xoá và kẹt ở đó. Thêm
+   nhánh xử lý xoá.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Producer đổi schema, consumer bắt đầu lỗi. Làm gì?
+> Lấy offset lỗi, xem schema ID, so với schema consumer đang dùng, đối chiếu deploy, kiểm tra mode. Chặn tổn hại
+> bằng DLQ hoặc dừng producer, rồi sửa theo đúng thứ tự.
+
+> [!question]- `BACKWARD` thì deploy bên nào trước?
+> Consumer: schema mới của consumer đọc được dữ liệu cũ. Không có đảm bảo consumer cũ đọc được dữ liệu mới.
+
+> [!question]- Poison message là gì, xử lý sao?
+> Record không bao giờ xử lý được, làm partition đứng. Giới hạn retry, đẩy DLQ kèm metadata, alert, sửa và replay.
+
+## Tham khảo
+
+- [Confluent — Schema evolution and compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html)
+- [Confluent — Serializers and deserializers](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html)
+- [Kafka — Log compaction](https://kafka.apache.org/44/design/design/)
+
+---
+
+[← Rebalance storms](05-rebalance-storms.md) · [Good patterns →](../07-patterns-and-anti-patterns/01-good-patterns.md)

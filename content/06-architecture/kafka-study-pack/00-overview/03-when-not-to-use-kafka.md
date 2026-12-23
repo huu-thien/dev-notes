@@ -1,147 +1,144 @@
+---
+title: "Khi nào KHÔNG nên dùng Kafka?"
+status: done
+---
+
 # Khi nào KHÔNG nên dùng Kafka?
 
-## 🎯 Mục tiêu học
+> [!summary] Tóm tắt 30 giây
+> - "Dùng được Kafka" khác với "nên dùng Kafka".
+> - Tín hiệu quá tay: một producer một consumer, không cần replay, throughput thấp, cần trả lời ngay.
+> - Chi phí là cụ thể: cluster, kiến thức vận hành, capacity planning, khó đổi thiết kế partition.
+> - Team chưa sẵn sàng vận hành là lý do chính đáng để hoãn, trừ khi dùng dịch vụ managed.
 
-Sau khi đọc file này, bạn sẽ:
-- Nhận diện được các **tín hiệu over-engineering** khi Kafka được chọn không đúng chỗ.
-- Biết khi nào RabbitMQ, SQS, database, cron job, hoặc gọi HTTP trực tiếp là lựa chọn tốt hơn.
-- Hiểu **complexity cost** thực sự của Kafka — không chỉ là "khó học" mà là chi phí vận hành lâu dài.
-- Đánh giá được khi nào **team chưa đủ maturity** để vận hành Kafka, kể cả khi use case về lý thuyết phù hợp.
+## Mục lục
 
-## 📖 Mục lục
+- [1. Vì sao cần bài này](#1-vì-sao-cần-bài-này)
+- [2. Tín hiệu over-engineering](#2-tín-hiệu-over-engineering)
+- [3. Chi phí phức tạp cụ thể là gì](#3-chi-phí-phức-tạp-cụ-thể-là-gì)
+- [4. Lựa chọn đơn giản hơn](#4-lựa-chọn-đơn-giản-hơn)
+- [5. Ví dụ: hàng đợi ngay trong PostgreSQL](#5-ví-dụ-hàng-đợi-ngay-trong-postgresql)
+- [6. Anti-pattern scenario](#6-anti-pattern-scenario)
+- [7. Khi team chưa sẵn sàng](#7-khi-team-chưa-sẵn-sàng)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-- [Vì sao phần này quan trọng không kém phần "khi nào nên dùng"](#-vì-sao-phần-này-quan-trọng-không-kém-phần-khi-nào-nên-dùng)
-- [Over-engineering signals](#-over-engineering-signals)
-- [Complexity cost của Kafka là gì](#-complexity-cost-của-kafka-là-gì)
-- [Khi nào lựa chọn đơn giản hơn thắng thế](#-khi-nào-lựa-chọn-đơn-giản-hơn-thắng-thế)
-- [Anti-pattern table](#-anti-pattern-table)
-- [Anti-pattern scenarios](#-anti-pattern-scenarios)
-- [Khi nào team chưa đủ maturity để vận hành Kafka](#-khi-nào-team-chưa-đủ-maturity-để-vận-hành-kafka)
-- [Bảng quyết định nhanh](#-bảng-quyết-định-nhanh)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+## 1. Vì sao cần bài này
 
-## 🧠 Vì sao phần này quan trọng không kém phần "khi nào nên dùng"
+Phần lớn tài liệu chỉ nói Kafka mạnh ra sao, nên dễ dùng nó vì "chuẩn" thay vì vì cần. Kafka không phải thư viện gỡ ra là xong: khi đã chạy production, thay nó nghĩa là chuyển dữ liệu, sửa mọi service liên quan và chịu rủi ro downtime.
 
-Phần lớn tài liệu học Kafka chỉ nói về việc Kafka mạnh mẽ ra sao, dẫn tới một xu hướng phổ biến trong ngành:
-**dùng Kafka vì nó "chuẩn", không phải vì bài toán thực sự cần nó.** Đây là dạng over-engineering rất tốn kém,
-vì Kafka không phải một thư viện có thể xóa dễ dàng — một khi cluster đã chạy production, việc thay thế nó đòi
-hỏi di chuyển dữ liệu, đổi logic ở mọi service liên quan, và rủi ro downtime.
+Câu hỏi đúng không phải "Kafka làm được không" (gần như luôn được), mà là "lợi ích có đáng chi phí so với phương án đơn giản hơn không".
 
-⚠️ Nguyên tắc cốt lõi của file này: **"có thể dùng được" khác với "nên dùng".** Kafka gần như luôn "dùng được"
-cho mọi bài toán truyền message — câu hỏi đúng không phải "Kafka có làm được việc này không" mà là "cái giá phải
-trả có xứng đáng với lợi ích mang lại không, so với phương án đơn giản hơn".
+## 2. Tín hiệu over-engineering
 
-## 🚩 Over-engineering signals
+- Chỉ **một producer, một consumer**, không có kế hoạch cho bên đọc thứ hai.
+- Không cần **replay**.
+- Throughput vài chục tới vài trăm message mỗi phút.
+- Cần **phản hồi ngay** cho một request.
+- Team chưa vận hành hệ thống phân tán có state nào.
+- Bài toán thật ra là **lập lịch** (báo cáo mỗi đêm, dọn dữ liệu mỗi tuần).
+- Cần **delay** tuỳ ý cho từng message, **priority**, hoặc routing theo nhiều tiêu chí: Kafka không có sẵn.
 
-Nếu hệ thống bạn đang thiết kế có phần lớn các đặc điểm sau, đó là tín hiệu Kafka có thể là lựa chọn quá tay:
+Một tín hiệu đơn lẻ chưa nói gì. Vài tín hiệu cùng lúc thì nên dừng lại xem xét.
 
-- 🚫 Chỉ có **1 producer và 1 consumer**, không có kế hoạch thêm consumer thứ hai trong tương lai gần.
-- 🚫 Không cần **replay** — dữ liệu xử lý xong là xong, không ai cần đọc lại lịch sử.
-- 🚫 Throughput thấp (vài chục đến vài trăm message/phút) — không đạt tới ngưỡng mà lợi ích scale-out của Kafka
-  có ý nghĩa.
-- 🚫 Cần độ trễ cực thấp cho một request-response đơn lẻ (Kafka phù hợp cho streaming/async, không phù hợp thay
-  thế RPC đồng bộ cần phản hồi ngay).
-- 🚫 Team **chưa từng vận hành hệ thống phân tán stateful nào** (không có kinh nghiệm với message broker, chưa
-  quen debug distributed system).
-- 🚫 Bài toán thực chất là **lên lịch định kỳ** (chạy report mỗi đêm, dọn dữ liệu cũ mỗi tuần) — đây là bài toán
-  của cron/scheduler, không phải streaming.
+## 3. Chi phí phức tạp cụ thể là gì
 
-## 💰 Complexity cost của Kafka là gì
-
-"Kafka phức tạp" không chỉ là cảm giác chủ quan — đây là các chi phí **cụ thể, đo được**:
-
-| Loại chi phí | Cụ thể là gì | So với queue đơn giản (SQS/RabbitMQ) |
+| Loại chi phí | Cụ thể | So với queue managed (SQS) |
 |---|---|---|
-| Hạ tầng vận hành | Cần cluster broker (tối thiểu 3 node cho production), ZooKeeper/KRaft, giám sát riêng | SQS: không cần vận hành gì (managed); RabbitMQ: 1 node đơn giản hơn nhiều để bắt đầu |
-| Kiến thức vận hành | Cần hiểu partition, replication, ISR, rebalancing để debug khi có sự cố | Queue truyền thống có mô hình mental đơn giản hơn, ít khái niệm nội bộ hơn |
-| Capacity planning | Phải tính partition count, retention, disk theo throughput dự kiến trước khi triển khai | Managed queue tự động scale phần lớn, ít phải lo trước |
-| Chi phí thay đổi thiết kế sau này | Đổi số lượng partition, đổi partition key ảnh hưởng ordering — khó sửa khi đã có dữ liệu | Queue đơn giản thường dễ điều chỉnh hơn vì không có khái niệm partition cố định |
-| Chi phí học tập cho cả team | Không chỉ người viết code cần hiểu, người vận hành (SRE/DevOps) cũng cần kiến thức riêng | Quản lý queue managed thường không đòi hỏi kiến thức chuyên sâu tương đương |
+| Hạ tầng | Production thường cần 3 broker và 3 controller KRaft (môi trường nhỏ có thể chạy combined, không khuyến nghị cho hệ thống quan trọng), cộng giám sát | Không phải vận hành gì |
+| Kiến thức | Partition, replication, ISR, rebalance, offset | Visibility timeout, DLQ |
+| Capacity | Tính partition, retention, disk trước | Tự co giãn phần lớn |
+| Đổi thiết kế | Tăng partition làm đổi ánh xạ key, **không giảm** partition được | Không có khái niệm partition cố định |
+| Học cho cả team | Cả dev lẫn người trực on-call | Ít hơn nhiều |
+| Hệ sinh thái | Schema Registry, Connect, công cụ giám sát thường đi kèm | Tích hợp sẵn trong cloud |
 
-## 🧭 Khi nào lựa chọn đơn giản hơn thắng thế
+Kafka managed (MSK, Confluent Cloud, Aiven…) bỏ bớt dòng hạ tầng, **không** bỏ được dòng kiến thức và thiết kế.
 
-| Nhu cầu thực tế | Lựa chọn tốt hơn Kafka | Vì sao |
+## 4. Lựa chọn đơn giản hơn
+
+| Nhu cầu | Chọn | Vì sao |
 |---|---|---|
-| Gửi 1 task cho 1 worker xử lý, không cần ai khác biết | RabbitMQ hoặc SQS | Mô hình "task queue" đơn giản, chi phí vận hành thấp hơn nhiều |
-| Cần phản hồi ngay lập tức cho 1 request | Gọi HTTP/RPC trực tiếp | Kafka thiết kế cho async, không phải để thay request-response đồng bộ |
-| Chỉ cần lưu trạng thái hiện tại, không cần lịch sử thay đổi | Database (quan hệ hoặc NoSQL) | Không cần log bất biến nếu chỉ cần "giá trị mới nhất" |
-| Công việc chạy theo lịch cố định (mỗi đêm, mỗi giờ) | Cron job / scheduler (ví dụ: Airflow, k8s CronJob) | Đây là bài toán lập lịch, không phải streaming liên tục |
-| Cần transaction chặt giữa nhiều bước nghiệp vụ trong 1 service | Transaction trong database, hoặc outbox pattern đơn giản | Kafka transactions giải quyết vấn đề khác (atomic write nhiều partition), không thay thế ACID transaction nội bộ |
-| Volume rất nhỏ, tăng trưởng chậm, đội ngũ nhỏ | RabbitMQ/SQS/thậm chí polling database | Chi phí vận hành Kafka không tương xứng với lợi ích ở quy mô này |
+| Giao task cho worker, không ai khác cần biết | SQS, RabbitMQ, BullMQ trên Redis | Task queue đúng nghĩa, có retry và delay sẵn |
+| Cần kết quả ngay cho request | HTTP hoặc gRPC | Kafka dành cho bất đồng bộ |
+| Chỉ cần trạng thái hiện tại | Database | Không cần log bất biến |
+| Chạy theo lịch | Cron, Kubernetes CronJob, Airflow | Đây là lập lịch, không phải streaming |
+| Nhiều bước phải cùng thành công trong một service | Transaction của database | Kafka transaction không phủ tới database |
+| Ít event, muốn không mất khi ghi DB | Bảng outbox và worker poll | Dùng lại database đang có |
+| Pub/sub tức thời, mất được | Redis Pub/Sub, NATS core | Không cần lưu trữ |
 
-## 🧾 Anti-pattern table
+## 5. Ví dụ: hàng đợi ngay trong PostgreSQL
 
-| Problem | Vì sao người ta dễ chọn Kafka | Vì sao đó là lựa chọn tệ | Lựa chọn đơn giản hơn |
+Với tải nhỏ, một bảng trong database đang có là đủ. `FOR UPDATE SKIP LOCKED` cho nhiều worker lấy việc mà không giẫm nhau:
+
+```sql
+CREATE TABLE jobs (
+  id         bigserial PRIMARY KEY,
+  payload    jsonb       NOT NULL,
+  status     text        NOT NULL DEFAULT 'ready',
+  attempts   int         NOT NULL DEFAULT 0,
+  run_after  timestamptz NOT NULL DEFAULT now()
+);
+
+-- Chạy trong một transaction: lấy việc, xử lý, cập nhật, commit
+SELECT id, payload FROM jobs
+WHERE status = 'ready' AND run_after <= now()
+ORDER BY id
+LIMIT 10
+FOR UPDATE SKIP LOCKED;
+```
+
+Được: insert job **cùng transaction** với dữ liệu nghiệp vụ, có delay (`run_after`), query được trạng thái. Mất: tải cao thì bảng phình và vacuum vất vả, không fan-out, không replay. Đoạn SQL này chưa chạy trong đợt kiểm chứng.
+
+## 6. Anti-pattern scenario
+
+| Vấn đề | Vì sao dễ chọn Kafka | Vì sao tệ | Thay bằng |
 |---|---|---|---|
-| Gửi email/notification cho user sau khi có hành động | "Kafka là chuẩn ngành, dùng cho tương lai mở rộng" | Chỉ có 1 consumer, không cần replay, không cần thứ tự phức tạp — độ phức tạp vận hành không tương xứng | SQS/RabbitMQ, hoặc thậm chí gọi thẳng notification service qua HTTP |
-| Đồng bộ dữ liệu giữa 2 microservice nội bộ, tần suất thấp | "Dùng Kafka để 'chuẩn hóa' giao tiếp giữa các service" | Thêm một hệ thống phân tán phức tạp cho việc có thể giải quyết bằng 1 API call hoặc outbox pattern đơn giản | Gọi HTTP trực tiếp, hoặc outbox pattern + polling nhẹ |
-| Chạy job tổng hợp báo cáo mỗi đêm | "Có thể dùng Kafka Streams để xử lý stream liên tục" | Bài toán là batch theo lịch cố định, không phải luồng liên tục cần xử lý real-time | Cron job/scheduler đọc thẳng từ database hoặc data warehouse |
+| Gửi email xác nhận đơn | "Để sau này mở rộng" | Một consumer, không replay, không cần thứ tự | Task queue |
+| Đồng bộ hai service, tần suất thấp | "Chuẩn hoá giao tiếp" | Thêm cả một hệ phân tán cho việc một API call làm được | HTTP có retry, hoặc outbox và poll |
+| Báo cáo mỗi đêm | "Kafka Streams tính liên tục được" | Chỉ cần một con số mỗi ngày mà phải nuôi ứng dụng stateful 24/7 | Batch job đọc database hay warehouse |
+| Trừ ví và đổi trạng thái đơn | "Kafka có transaction" | Kafka transaction chỉ atomic giữa các topic-partition và offset | Một transaction SQL |
+| Request-reply qua hai topic | "Mọi thứ đi qua Kafka cho đồng nhất" | Phải quản correlation id, timeout, reply topic. Độ trễ cao hơn | HTTP, gRPC |
 
-## 🧪 Anti-pattern scenarios
+**Một ca cụ thể.** Startup 5 người dựng 3 broker chỉ để publish `SendConfirmationEmail` cho đúng một group. Vài trăm email mỗi ngày. Họ phải giám sát, nâng cấp, backup cấu hình một cluster, trong khi một queue managed vài dòng cấu hình là đủ.
 
-**Scenario 1 — Kafka cho một nhu cầu "task queue" đơn giản:**
-Một startup 5 người xây dựng tính năng gửi email xác nhận đơn hàng. Họ dựng một Kafka cluster 3 broker để publish
-event `SendConfirmationEmail`, chỉ có đúng 1 consumer group xử lý. Không có kế hoạch thêm consumer khác, không
-cần replay lịch sử. ❌ Đội ngũ nhỏ giờ phải tự vận hành, giám sát, backup một hệ thống phân tán phức tạp chỉ để
-thay thế việc gọi 1 hàm gửi email hoặc dùng SQS với vài dòng cấu hình.
+## 7. Khi team chưa sẵn sàng
 
-**Scenario 2 — Kafka thay thế database transaction:**
-Team cố dùng Kafka transactions để đảm bảo tính nhất quán giữa việc "trừ tiền trong ví" và "cập nhật trạng thái
-đơn hàng" trong cùng một service, vốn là hai thao tác trên cùng một database. ❌ Đây là bài toán ACID transaction
-nội bộ trong 1 service — dùng database transaction (hoặc đơn giản là 1 transaction SQL) giải quyết đúng và đơn
-giản hơn nhiều; Kafka transactions được thiết kế để giải quyết atomic write **giữa nhiều partition/topic Kafka**,
-không phải thay thế transaction của database.
+- Chưa từng vận hành hệ thống phân tán có replication.
+- Không ai debug được khi lag tăng, rebalance liên tục hay hot partition ([Troubleshooting](../06-troubleshooting/README.md)).
+- Chưa có monitoring và alerting cơ bản.
+- Áp lực ra mắt cao, không còn thời gian để học cách vận hành.
 
-**Scenario 3 — Kafka Streams cho batch job hàng đêm:**
-Team xây dựng Kafka Streams application để tính báo cáo doanh thu, nhưng nghiệp vụ thực chỉ cần một con số tổng
-hợp **mỗi ngày một lần** vào lúc nửa đêm, không cần cập nhật liên tục trong ngày. ❌ Việc duy trì một stream
-processing application chạy 24/7 (với toàn bộ chi phí vận hành, giám sát state store) để tính một con số 1 lần/
-ngày là lãng phí — một scheduled batch job đọc thẳng từ database hoặc data warehouse rẻ và đơn giản hơn nhiều.
+Lựa chọn thực dụng: bắt đầu đơn giản, nhưng **đặt ranh giới** để đổi được sau này. Ví dụ giấu broker sau một interface:
 
-## 🧑‍🤝‍🧑 Khi nào team chưa đủ maturity để vận hành Kafka
+```ts
+export interface EventPublisher {
+  publish(topic: string, key: string, event: unknown): Promise<void>;
+}
 
-Ngay cả khi use case về lý thuyết phù hợp, Kafka có thể vẫn là quyết định sai nếu:
+@Injectable()
+export class OrderService {
+  constructor(@Inject('EVENT_PUBLISHER') private readonly events: EventPublisher) {}
+}
+```
 
-- Team **chưa có kinh nghiệm vận hành hệ thống phân tán stateful** nào trước đây (database cluster, message
-  broker có replication...) — Kafka thường không phải "hệ thống phân tán đầu tiên" nên học.
-- Không có ai trong team đủ hiểu để **debug khi có sự cố** (rebalance storm, hot partition, lag tăng bất thường
-  — xem `../06-troubleshooting/`, sẽ mở rộng ở lượt sau).
-- Tổ chức chưa có hạ tầng giám sát (monitoring/alerting) tối thiểu để phát hiện sớm vấn đề trước khi nó thành sự
-  cố lớn.
-- Áp lực thời gian ra mắt sản phẩm (time-to-market) cao, trong khi thời gian học và vận hành Kafka đúng cách
-  không nhỏ.
+Ranh giới này chỉ giúp đổi code publish. Thứ tự, retry và ngữ nghĩa giao nhận vẫn khác nhau giữa các broker, không interface nào che được.
 
-💡 Trong các trường hợp này, một lựa chọn thực dụng là: **bắt đầu với giải pháp đơn giản hơn (queue managed,
-gọi trực tiếp), và chỉ chuyển sang Kafka khi các dấu hiệu ở `02-when-to-use-kafka.md` xuất hiện rõ ràng và team
-đã sẵn sàng đầu tư vào năng lực vận hành.**
+## 8. Câu hỏi phỏng vấn
 
-## 📊 Bảng quyết định nhanh
+> [!question]- Khi nào Kafka là lựa chọn tồi?
+> Một producer một consumer, không cần replay, tải thấp, cần phản hồi đồng bộ, hoặc cần delay, priority, routing phức tạp theo từng message. Thêm trường hợp team không có khả năng vận hành. Nên kèm phương án thay thế cụ thể và lý do.
 
-| Câu hỏi | Nếu "Có" | Nếu "Không" |
-|---|---|---|
-| Có nhiều hơn 1 consumer độc lập cần cùng dữ liệu? | Cân nhắc Kafka | Nghiêng về queue đơn giản hoặc gọi trực tiếp |
-| Có cần replay/lịch sử dữ liệu? | Cân nhắc Kafka | Nghiêng về queue hoặc database |
-| Throughput đủ lớn để lợi ích scale-out có ý nghĩa? | Cân nhắc Kafka | Cân nhắc lựa chọn managed đơn giản hơn |
-| Team đã có kinh nghiệm vận hành hệ thống phân tán? | Kafka khả thi hơn | Cân nhắc bắt đầu đơn giản, học dần trước khi chuyển |
-| Đây có phải bài toán request-response cần phản hồi ngay? | Không nên dùng Kafka thay thế | Kafka phù hợp cho mô hình async |
+> [!question]- Có share group rồi thì dùng Kafka cho mọi task queue được chưa?
+> Nếu đã có Kafka thì đó là lựa chọn hợp lý: ack từng record, giao lại có đếm số lần, DLQ từ 4.4. Nhưng cần broker 4.2 trở lên và client hỗ trợ share consumer (KafkaJS không hỗ trợ), và vẫn không có delay hay priority theo message. Không nên dựng Kafka chỉ vì tính năng này.
 
-## ✅ Key takeaways
+> [!question]- Sếp muốn dùng Kafka vì "chuẩn ngành", bạn phản biện thế nào?
+> Hỏi yêu cầu đo được: bao nhiêu bên đọc, có replay không, throughput bao nhiêu, ai trực. Đưa bảng chi phí và phương án đơn giản hơn, kèm tiêu chí rõ ràng để chuyển sang Kafka sau (ví dụ khi xuất hiện bên đọc thứ hai cần lịch sử).
 
-- "Có thể dùng Kafka" khác hẳn "nên dùng Kafka" — luôn so sánh với phương án đơn giản hơn trước khi quyết định.
-- Tín hiệu over-engineering rõ nhất: chỉ 1 producer/1 consumer, không cần replay, throughput thấp, cần phản hồi
-  đồng bộ ngay lập tức.
-- Complexity cost của Kafka là **cụ thể và đo được**: hạ tầng, kiến thức vận hành, capacity planning, chi phí
-  thay đổi thiết kế sau này.
-- Ngay cả khi use case phù hợp về lý thuyết, **team chưa đủ maturity vận hành** vẫn là lý do chính đáng để trì
-  hoãn dùng Kafka.
+## Tham khảo
 
-## 🔗 Xem tiếp / Liên kết liên quan
+- [PostgreSQL: SELECT, mục SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html)
+- [Kafka: KRaft, khuyến nghị về combined mode](https://kafka.apache.org/documentation/#kraft)
 
-- Trước đó: [`02-when-to-use-kafka.md`](02-when-to-use-kafka.md) — mặt còn lại: khi nào Kafka thực sự đáng dùng.
-- Tiếp theo: [`04-kafka-core-mental-model.md`](04-kafka-core-mental-model.md) — mental model tổng thể, cần nắm
-  chắc dù bạn quyết định dùng Kafka hay không.
-- `../07-patterns-and-anti-patterns/02-anti-patterns.md` (sẽ mở rộng ở lượt sau) — danh sách anti-pattern đầy
-  đủ hơn, áp dụng cho cả giai đoạn thiết kế chi tiết.
-- `../05-operations/01-capacity-planning.md` (sẽ mở rộng ở lượt sau) — chi tiết hóa complexity cost về mặt vận
-  hành.
+---
+
+← [Khi nào nên dùng](02-when-to-use-kafka.md) | Bài sau: [Mental model](04-kafka-core-mental-model.md) →

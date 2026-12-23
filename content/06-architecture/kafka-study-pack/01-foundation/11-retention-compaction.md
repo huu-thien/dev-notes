@@ -1,193 +1,218 @@
+---
+title: "Retention và Compaction"
+status: done
+---
+
 # Retention và Compaction
 
-## 🎯 Mục tiêu học
+> [!summary] Tóm tắt 30 giây
+> - **Retention** (`cleanup.policy=delete`) xóa theo **tuổi hoặc dung lượng**, đơn vị là cả **segment**.
+> - **Compaction** (`compact`) giữ **ít nhất giá trị mới nhất của mỗi key**, offset không đổi.
+> - Dữ liệu bị xóa **muộn hơn** ngưỡng cấu hình, không chính xác tới mili giây.
+> - Consumer đọc hay chưa **không** ảnh hưởng việc xóa.
 
-Sau khi đọc file này, bạn sẽ:
-- Hiểu **retention** giữ dữ liệu theo thời gian/dung lượng, và **compaction** giữ giá trị mới nhất theo key —
-  hai cơ chế **khác nhau về bản chất**, không phải hai mức độ của cùng một thứ.
-- Biết khi nào nên dùng retention thuần túy, khi nào compaction phù hợp hơn.
-- Hiểu mối liên hệ giữa retention/compaction với khả năng **replay, audit, rebuild state** — và với duplicate/
-  reprocessing đã nói ở [`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md).
-- Tránh được các ngộ nhận phổ biến nhất về compaction (tưởng nó xóa dữ liệu ngay lập tức, hoặc dùng nó mà không
-  có key mang ý nghĩa).
+## Mục lục
 
-## 📖 Mục lục
+- [1. Segment là đơn vị dọn dẹp](#1-segment-là-đơn-vị-dọn-dẹp)
+- [2. Retention](#2-retention)
+- [3. Compaction](#3-compaction)
+- [4. Tombstone](#4-tombstone)
+- [5. So sánh](#5-so-sánh)
+- [6. Cấu hình](#6-cấu-hình)
+- [7. Tiered storage](#7-tiered-storage)
+- [8. Replay, audit, dựng lại trạng thái](#8-replay-audit-dựng-lại-trạng-thái)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Tình huống thực tế](#10-tình-huống-thực-tế)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-- [Retention là gì](#-retention-là-gì)
-- [Diagram 1: Retention timeline](#️-diagram-1-retention-timeline)
-- [Compaction là gì](#-compaction-là-gì)
-- [Diagram 2: Compaction theo key](#️-diagram-2-compaction-theo-key)
-- [Retention ≠ Compaction — bảng phân biệt](#-retention--compaction--bảng-phân-biệt)
-- [Retention/Compaction liên hệ thế nào với replay, audit, rebuild state](#-retentioncompaction-liên-hệ-thế-nào-với-replay-audit-rebuild-state)
-- [Decision logic: chọn retention hay compaction](#-decision-logic-chọn-retention-hay-compaction)
-- [Trade-off](#️-trade-off)
-- [Anti-pattern / mistakes](#-anti-pattern--mistakes)
-- [🎤 Interview lens](#-interview-lens)
-- [Mini scenarios](#-mini-scenarios)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+## 1. Segment là đơn vị dọn dẹp
 
-## 🗓️ Retention là gì
+Log của partition được cắt thành nhiều **segment**. Segment cuối (**active**) đang được ghi. Segment đóng khi đạt `segment.bytes` (1 GiB) hoặc `segment.ms` (7 ngày).
 
-> 📌 **Retention là chính sách giữ dữ liệu trong một khoảng thời gian hoặc dung lượng nhất định, sau đó dữ liệu
-> cũ bị xóa vĩnh viễn** — cấu hình qua `retention.ms` (theo thời gian) và/hoặc `retention.bytes` (theo dung
-> lượng).
+## 2. Retention
 
-Retention áp dụng theo kiểu "giữ **toàn bộ** message trong khoảng retention, xóa **toàn bộ** message ngoài
-khoảng đó" — nó không quan tâm nội dung hay key của message, chỉ quan tâm **tuổi** hoặc **dung lượng** của dữ
-liệu.
-
-## 🗺️ Diagram 1: Retention timeline
-
-```
-Partition (retention.ms = 7 ngày):
-
-  Ngày -10   Ngày -8   Ngày -7   Ngày -5   Ngày -2   Hôm nay
-   [m0]       [m1]       [m2]     [m3]      [m4]      [m5]
-    ❌ đã xóa  ❌ đã xóa   ✅ còn    ✅ còn    ✅ còn     ✅ còn
-```
-
-- 📌 Retention xóa dữ liệu theo **tuổi tuyệt đối**, không quan tâm message đó là gì hay có key gì — mọi message
-  cũ hơn ngưỡng retention đều bị xóa như nhau, kể cả nếu 2 message có cùng key.
-- ⚠️ Việc xóa thực tế không diễn ra tức thời tới từng mili-giây — nó diễn ra theo chu kỳ dọn dẹp segment, và
-  message chỉ **thực sự** bị xóa khi cả segment log chứa nó đã hết hạn (chi tiết cơ chế segment ở
-  `../02-core-internals/05-storage-segments-indexes.md`, mở rộng ở lượt sau).
-
-## 🗜️ Compaction là gì
-
-> 📌 **Compaction (log compaction) là cơ chế giữ lại bản ghi mới nhất cho mỗi key, xóa các bản ghi cũ hơn cùng
-> key** — bất kể chúng "cũ" đến đâu về thời gian.
-
-Compaction phù hợp cho use case dạng **"trạng thái mới nhất"** (latest-value-per-key) thay vì "toàn bộ lịch sử"
-— ví dụ: bảng giá sản phẩm hiện tại, trạng thái profile người dùng, changelog của Kafka Streams state store.
-
-## 🗺️ Diagram 2: Compaction theo key
-
-```
-Trước compaction (log gốc, theo offset):
-
-  offset: 0          1          2          3          4          5
-  key:    user-1     user-2     user-1     user-3     user-1     user-2
-  value:  {age:20}   {city:HN}  {age:21}   {city:SG}  {age:22}   {city:DN}
-
-Sau compaction (chỉ giữ bản ghi MỚI NHẤT cho mỗi key):
-
-  offset: 3          4          5
-  key:    user-3     user-1     user-2
-  value:  {city:SG}  {age:22}   {city:DN}
-```
-
-- 📌 Compaction không quan tâm tuổi tuyệt đối của message — nó chỉ quan tâm **"đây có phải bản ghi mới nhất của
-  key này không"**. `user-1` có 3 bản ghi ở offset 0, 2, 4 — chỉ bản ghi ở offset 4 (mới nhất) được giữ lại, 2
-  bản ghi cũ hơn cùng key bị xóa dù chúng có thể "trẻ" hơn nhiều so với retention thông thường.
-- ⚠️ Compaction là một tiến trình nền (background process) chạy theo chu kỳ, quét qua các segment cũ để dọn
-  dẹp — không chạy "ngay lập tức, liên tục, mọi lúc". Trong một khoảng thời gian ngắn sau khi ghi, **bạn hoàn
-  toàn có thể thấy nhiều bản ghi cùng key vẫn tồn tại** trước khi compaction kịp chạy — đây không phải lỗi, đó
-  là hành vi thiết kế (eventual, không phải instant).
-
-## 📊 Retention ≠ Compaction — bảng phân biệt
-
-| Khía cạnh | Retention | Compaction |
+| Config | Mặc định | Ý nghĩa |
 |---|---|---|
-| Tiêu chí xóa dữ liệu | Tuổi (thời gian) hoặc dung lượng tuyệt đối | Có phải bản ghi **không phải mới nhất** của 1 key hay không |
-| Có cần key không | Không bắt buộc | **Bắt buộc** — không có key ý nghĩa thì compaction vô nghĩa (mọi message coi như key khác nhau, hoặc key null bị xử lý đặc biệt) |
-| Kết quả cuối cùng | Cửa sổ dữ liệu trong N ngày/N byte gần nhất | "Bức tranh trạng thái mới nhất" cho mỗi key, có thể trải dài vô thời hạn |
-| Use case điển hình | Event log, audit trail, dữ liệu clickstream | Changelog trạng thái, bảng giá hiện tại, cấu hình hiện tại |
-| Có thể replay toàn bộ lịch sử không | Chỉ trong phạm vi retention còn lại | Không — vì lịch sử trung gian đã bị xóa, chỉ còn giá trị mới nhất |
+| `retention.ms` | `604800000` (7 ngày) | Segment bị xóa khi record **mới nhất** trong nó quá tuổi. `-1` là vô hạn |
+| `retention.bytes` | `-1` (không giới hạn) | Ngưỡng **mỗi partition**. Tổng đĩa ≈ giá trị × số partition × RF |
 
-💡 Kafka cũng hỗ trợ cấu hình **kết hợp cả hai** (`cleanup.policy=compact,delete`) — vừa nén theo key, vừa xóa
-theo tuổi — dùng khi cần "giữ giá trị mới nhất, nhưng cũng không muốn giữ mãi mãi nếu key đó không còn hoạt
-động".
+Hai điều kiện độc lập: cái nào chạm trước thì xóa.
 
-## 🔁 Retention/Compaction liên hệ thế nào với replay, audit, rebuild state
+Vì xóa theo segment và được kiểm tra định kỳ (`log.retention.check.interval.ms`, 5 phút), record sống **lâu hơn** `retention.ms`. Đặt `retention.ms=1 giờ` mà segment 7 ngày không roll thì dữ liệu có thể ở lại lâu hơn nhiều so với mong đợi.
 
-- **Replay lịch sử đầy đủ** (đã nói ở `../00-overview/04-kafka-core-mental-model.md`) chỉ khả thi nếu dữ liệu
-  còn nằm trong **retention window** — compaction (thuần túy, không kèm `delete`) sẽ **phá vỡ khả năng này** vì
-  nó xóa các bản ghi trung gian, chỉ giữ giá trị mới nhất.
-- **Audit trail** (cần biết đầy đủ "điều gì đã xảy ra theo thứ tự") cần **retention dài** (hoặc vô thời hạn),
-  **không nên dùng compaction thuần túy** cho topic phục vụ mục đích này.
-- **Rebuild state** (xây dựng lại trạng thái hiện tại từ đầu, ví dụ khi 1 service mới khởi động cần biết trạng
-  thái mới nhất của mọi entity) là use case lý tưởng của **compaction** — đọc lại toàn bộ topic đã compact sẽ
-  cho ra đúng "bức tranh trạng thái hiện tại" mà không cần giữ toàn bộ lịch sử chi tiết.
-- 🔗 Liên hệ với [`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md): **reprocessing**
-  (đọc lại dữ liệu cũ) chỉ khả thi trong phạm vi dữ liệu còn tồn tại — retention/compaction chính là ranh giới
-  quyết định "còn reprocessing được tới đâu".
+Thử thật: topic với `retention.ms=10000`, `segment.ms=5000`, gửi 3 record, đợi hơn 5 phút.
 
-## 🧭 Decision logic: chọn retention hay compaction
+```text
+trước:  earliest offset = 0
+sau:    earliest offset = 3,  latest offset = 3
+file:   00000000000000000003.log   (segment cũ đã bị xóa, offset KHÔNG quay về 0)
+```
 
-1. ❓ Bạn cần biết **toàn bộ lịch sử thay đổi** (ai làm gì, khi nào), không chỉ trạng thái cuối? → **Retention**
-   (đủ dài để phục vụ audit/replay), không dùng compaction thuần túy.
-2. ❓ Bạn chỉ cần **trạng thái mới nhất** của mỗi entity, không quan tâm lịch sử trung gian? → **Compaction**,
-   dùng entity ID (ví dụ `user_id`, `product_id`) làm key.
-3. ❓ Bạn cần cả hai: giữ giá trị mới nhất, nhưng cũng muốn dọn dẹp key không còn hoạt động sau một thời gian
-   dài? → Kết hợp `cleanup.policy=compact,delete`.
-4. ❓ Bạn không chắc key có ý nghĩa nhất quán không (ví dụ message không có key rõ ràng, hoặc key ngẫu nhiên mỗi
-   lần)? → **Không dùng compaction** — nó sẽ không mang lại lợi ích gì (mỗi message coi như 1 key riêng, không
-   có gì được "nén" lại), có khi còn gây hiểu lầm về hành vi dữ liệu.
+Consumer đang đứng ở offset đã bị xóa sẽ áp dụng `auto.offset.reset`: với `latest` là **nhảy cóc mà không báo lỗi**.
 
-## ⚖️ Trade-off
+Xóa theo offset bằng tay: `kafka-delete-records.sh`.
 
-- ✅ Retention dài → khả năng replay/audit tốt hơn.
-  ❌ Đổi lại: chi phí lưu trữ đĩa tăng tuyến tính theo thời gian và throughput.
-- ✅ Compaction → giữ "bức tranh trạng thái hiện tại" gọn nhẹ, không phình to vô hạn theo thời gian.
-  ❌ Đổi lại: mất khả năng xem lại lịch sử thay đổi trung gian — nếu cần audit đầy đủ, compaction thuần túy
-  không phù hợp.
-- ✅ Kết hợp `compact,delete` → vừa gọn theo key, vừa tự dọn dữ liệu quá cũ.
-  ❌ Đổi lại: cấu hình phức tạp hơn, cần hiểu rõ 2 cơ chế đang tương tác với nhau thế nào để tránh bất ngờ.
+## 3. Compaction
 
-## ❌ Anti-pattern / mistakes
+```text
+trước:  0:(u1,A)  1:(u2,B)  2:(u1,C)  3:(u3,D)  4:(u2,null)  | 5:(u4,E) active
+sau:                        2:(u1,C)  3:(u3,D)  4:(u2,null)  | 5:(u4,E)
+```
 
-| Sai lầm | Vì sao dễ mắc | Hậu quả thực tế | Cách sửa mental model |
+Kết quả trên là output thật khi đọc lại topic sau compaction. Đảm bảo của Kafka:
+
+- **Thứ tự** không đổi, **offset** không đổi (có khoảng trống).
+- Consumer đọc từ đầu thấy **ít nhất** trạng thái cuối của mỗi key.
+- Consumer theo sát cuối log thấy **mọi** record.
+- **Active segment không bị compaction**, nên vẫn có thể thấy nhiều giá trị của một key.
+
+Cleaner chạy nền, chỉ dọn một log khi tỉ lệ phần "bẩn" đủ lớn (`min.cleanable.dirty.ratio=0.5`), hoặc bị ép bởi `max.compaction.lag.ms`.
+
+Record **không có key** bị từ chối trên topic compacted:
+
+```text
+InvalidRecordException: Compacted topic cannot accept message without key in topic partition f1.compact-0
+```
+
+Compaction tính **trong từng partition**. Tăng partition của topic compacted làm key chuyển chỗ: giá trị cũ ở partition cũ không bao giờ bị giá trị mới thay thế, người đọc có thể thấy trạng thái cũ. Với changelog, tạo topic mới thay vì thêm partition.
+
+Mô phỏng ý tưởng, chạy được bằng `node`:
+
+```ts
+// run
+type Rec = { offset: number; key: string; value: string | null };
+
+function compact(log: Rec[]): Rec[] {
+  const latest = new Map(log.map((r) => [r.key, r.offset])); // lần sau ghi đè lần trước
+  return log.filter((r) => latest.get(r.key) === r.offset);
+}
+
+const log: Rec[] = [['u1', 'A'], ['u2', 'B'], ['u1', 'C'], ['u3', 'D'], ['u2', null]]
+  .map(([key, value], offset) => ({ offset, key: key as string, value }));
+
+console.log(compact(log).map((r) => `${r.offset}:${r.key}=${r.value}`).join(' '));
+// 2:u1=C 3:u3=D 4:u2=null
+```
+
+## 4. Tombstone
+
+Record có **value `null`** là lệnh xóa key. Sau compaction, giá trị cũ biến mất, còn tombstone được giữ thêm `delete.retention.ms` (1 ngày) để consumer đang đọc kịp thấy lệnh xóa. Consumer chậm hơn thời gian đó có thể không bao giờ biết key đã bị xóa.
+
+Xử lý tombstone phía consumer:
+
+```ts
+if (message.value === null) {
+  await cache.delete(message.key!.toString());
+} else {
+  await cache.set(message.key!.toString(), message.value.toString());
+}
+```
+
+`JSON.parse(message.value!.toString())` không kiểm tra `null` sẽ crash đúng lúc có tombstone.
+
+> [!warning] Xóa dữ liệu cá nhân
+> Tombstone không xóa ngay: còn phụ thuộc active segment và lịch cleaner. Cần cam kết thời hạn xóa thì đặt `max.compaction.lag.ms`, hoặc dùng mã hóa theo người dùng rồi hủy khóa.
+
+## 5. So sánh
+
+| | `delete` | `compact` | `compact,delete` |
 |---|---|---|---|
-| Nghĩ compaction giữ "đúng 1 message duy nhất" ngay lập tức cho mỗi key | Đọc định nghĩa "giữ bản ghi mới nhất" và hiểu nhầm là tức thời | Consumer đọc thấy nhiều bản ghi cùng key trong lúc compaction chưa kịp chạy, tưởng là bug | Hiểu compaction là **eventual** (dọn dẹp theo chu kỳ nền), không phải tức thời từng message |
-| Bật compaction cho topic không có key ý nghĩa (hoặc key ngẫu nhiên mỗi message) | Muốn "tiết kiệm dung lượng" nên bật compaction cho mọi topic theo thói quen | Compaction không có tác dụng gì (mỗi message coi như key riêng biệt), dữ liệu vẫn phình to như dùng retention thuần, nhưng lại mất khả năng replay đầy đủ lịch sử | Chỉ dùng compaction khi key thực sự mang ý nghĩa "định danh entity", và mục tiêu là giữ trạng thái mới nhất |
-| Đặt retention quá ngắn nhưng vẫn kỳ vọng replay được lâu dài | Muốn tiết kiệm chi phí lưu trữ, đặt retention ngắn (ví dụ 1 ngày) mà không tính tới nhu cầu replay | Khi cần replay dữ liệu 1 tuần trước để sửa bug hoặc build consumer mới, phát hiện dữ liệu đã bị xóa, không thể khôi phục | Đặt retention dựa trên **nhu cầu replay thực tế xa nhất** có thể xảy ra, không chỉ dựa trên nhu cầu xử lý real-time hiện tại |
+| Tiêu chí | Tuổi, dung lượng | Có bản mới hơn cùng key | Cả hai |
+| Cần key | Không | Bắt buộc | Bắt buộc |
+| Còn lại | Cửa sổ thời gian gần nhất | Trạng thái mới nhất mỗi key | Trạng thái mới nhất trong cửa sổ |
+| Replay lịch sử đầy đủ | Trong retention | Không | Không |
+| Ví dụ | Event, log, audit | Profile, cấu hình, changelog | Session, trạng thái có hạn |
 
-## 🎤 Interview lens
+`__consumer_offsets` chính là một topic compacted.
 
-**"Compaction khác retention như thế nào?"**
-> Trả lời tốt: "Retention xóa dữ liệu dựa trên tuổi hoặc dung lượng tuyệt đối, không quan tâm nội dung. Compaction
-> xóa dữ liệu dựa trên việc nó có còn là bản ghi mới nhất của 1 key hay không — nó phục vụ use case 'tôi chỉ cần
-> biết trạng thái hiện tại', trong khi retention phục vụ use case 'tôi cần một cửa sổ lịch sử trong N ngày'. Hai
-> cơ chế này có thể dùng độc lập hoặc kết hợp với nhau."
+## 6. Cấu hình
 
-> ⚠️ Câu trả lời yếu: "Compaction là một loại retention ngắn hơn" — sai bản chất, vì compaction không hề dựa
-> trên thời gian, mà dựa trên tính "mới nhất theo key".
+| Config | Mặc định | Cấu hình sai thì |
+|---|---|---|
+| `cleanup.policy` | `delete` | Bật `compact` cho event log: mất lịch sử |
+| `segment.bytes` / `segment.ms` | 1 GiB / 7 ngày | Lớn: dọn trễ. Nhỏ: nhiều file |
+| `min.cleanable.dirty.ratio` | `0.5` | Thấp: cleaner tốn I/O |
+| `min.compaction.lag.ms` | `0` | |
+| `max.compaction.lag.ms` | rất lớn | |
+| `delete.retention.ms` | `86400000` | Ngắn: consumer chậm bỏ lỡ lệnh xóa |
 
-## 🧪 Mini scenarios
+```bash
+kafka-topics.sh --bootstrap-server localhost:9092 --create --topic user-profiles \
+  --partitions 6 --replication-factor 3 --config cleanup.policy=compact
 
-**Scenario 1 — Compaction hợp lý:**
-Topic `user-profile-changelog` lưu thay đổi profile người dùng, dùng `user_id` làm key. Team bật compaction —
-mỗi khi service khởi động lại, nó đọc lại toàn bộ topic (đã compact) để dựng lại "bức tranh trạng thái hiện tại"
-của mọi user, mà không cần giữ toàn bộ lịch sử hàng triệu lần cập nhật profile trước đó.
+kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type topics \
+  --entity-name order-events --add-config retention.ms=2592000000   # 30 ngày
 
-**Scenario 2 — Retention thường là đủ:**
-Topic `payment-audit-log` cần lưu **toàn bộ lịch sử giao dịch** để phục vụ audit và tuân thủ quy định (compliance),
-không chỉ trạng thái cuối cùng. Team dùng retention dài (ví dụ 2 năm), **không** dùng compaction — vì mục tiêu là
-giữ đầy đủ từng sự kiện đã xảy ra, không phải chỉ giá trị mới nhất.
+kafka-configs.sh --bootstrap-server localhost:9092 --describe --entity-type topics \
+  --entity-name order-events
+```
 
-**Scenario 3 — Retention quá ngắn, mất khả năng replay:**
-Topic `order-events` được cấu hình `retention.ms = 1 ngày` để tiết kiệm chi phí. Ba tuần sau, team phát hiện bug
-trong logic tính điểm thưởng và muốn replay lại dữ liệu 3 tuần qua để tính lại — nhưng dữ liệu đã bị xóa từ lâu.
-❌ Team buộc phải chấp nhận không thể sửa được dữ liệu lịch sử, một bài học đắt giá về việc đặt retention quá
-ngắn so với nhu cầu replay thực tế.
+Ước lượng đĩa cho topic `delete`:
 
-## ✅ Key takeaways
+```text
+đĩa ≈ tốc độ ghi (sau nén) × thời gian retention × RF + phần dư
+ví dụ: 5 MB/s × 7 ngày × 3 ≈ 9 TB (chưa kể phần dư)
+```
 
-- **Retention** xóa dữ liệu theo tuổi/dung lượng tuyệt đối, không quan tâm nội dung hay key.
-- **Compaction** giữ bản ghi mới nhất cho mỗi key, xóa các bản ghi cũ hơn cùng key — bất kể tuổi tuyệt đối.
-- Hai cơ chế phục vụ hai mục tiêu khác nhau: retention → cửa sổ lịch sử; compaction → trạng thái hiện tại.
-- Compaction chỉ có ý nghĩa khi key thực sự đại diện cho một entity — không nên bật compaction cho topic không
-  có key ý nghĩa.
-- Retention cần được đặt dựa trên nhu cầu replay xa nhất có thể xảy ra trong tương lai, không chỉ nhu cầu xử lý
-  hiện tại.
+## 7. Tiered storage
 
-## 🔗 Xem tiếp / Liên kết liên quan
+GA từ 3.9 (KIP-405): segment đã đóng được chép sang object storage, broker chỉ giữ phần gần đây.
 
-- File này khép lại `01-foundation/` — tiếp theo: `../02-core-internals/README.md` (sẽ mở rộng ở lượt sau) để
-  đào sâu cơ chế bên trong (write path, read path, storage segments).
-- [`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md) — nền tảng về semantics và
-  reprocessing trước khi hiểu retention/compaction ảnh hưởng ra sao tới khả năng replay.
-- `../00-overview/04-kafka-core-mental-model.md` — Diagram 1 trong file đó đã giới thiệu mối quan hệ
-  offset-retention-replay ở mức tổng quát.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `retention`, `compaction (log compaction)`.
+| Config | Ý nghĩa |
+|---|---|
+| `remote.log.storage.system.enable` (broker) | Bật tính năng, cần plugin `RemoteStorageManager` (Kafka không kèm sẵn bản cho production) |
+| `remote.storage.enable` (topic) | Bật cho topic |
+| `local.retention.ms` / `.bytes` | Phần giữ trên đĩa broker |
+| `retention.ms` / `.bytes` | Tổng thời gian giữ |
+
+**Không** dùng được cho topic compacted. Chưa chạy trong lúc viết.
+
+## 8. Replay, audit, dựng lại trạng thái
+
+| Nhu cầu | Chọn |
+|---|---|
+| Xử lý lại N ngày gần nhất để sửa bug | `delete` với retention dài hơn thời gian phát hiện bug |
+| Lịch sử đầy đủ cho kiểm toán | Retention dài hoặc vô hạn (cân nhắc tiered storage), và lưu trữ bất biến bên ngoài |
+| Service mới cần trạng thái hiện tại của mọi thực thể | `compact` |
+| Trạng thái hiện tại, bỏ thực thể không còn hoạt động | `compact,delete` |
+| Key ngẫu nhiên hoặc không có ý nghĩa | **Không** compaction |
+
+## 9. Lỗi thường gặp
+
+| ❌ Sai | ✅ Thực tế |
+|---|---|
+| Nghĩ consumer đọc xong là record bị xóa | Chỉ retention/compaction xóa |
+| Nghĩ compaction giữ đúng 1 bản ngay lập tức | Chạy nền, chừa active segment |
+| Bật compaction để "tiết kiệm đĩa" khi mỗi record một key | Không giảm gì |
+| `retention.ms` ngắn hơn thời gian consumer có thể ngừng (cuối tuần, sự cố) | Mất dữ liệu chưa đọc. Đặt theo thời gian khắc phục xấu nhất |
+| Tính `retention.bytes` như của cả topic | Là mỗi partition |
+| Gửi delta trên topic compacted | Bản cũ bị xóa, mất thông tin. Gửi trạng thái đầy đủ |
+
+## 10. Tình huống thực tế
+
+**Changelog hợp lý.** `user-profile-changelog`, key `userId`, mỗi record là profile đầy đủ. Service khởi động đọc từ đầu để dựng cache, không phải đọc hàng triệu lần cập nhật cũ.
+
+**Audit.** `payment-audit-log` cần giữ 2 năm: `delete` với retention dài, không compaction, vì cần **từng** sự kiện.
+
+**Retention quá ngắn.** `order-events` giữ 1 ngày. Ba tuần sau phát hiện bug tính điểm thưởng: không còn gì để replay. Phải dựng lại từ database, nếu database còn đủ lịch sử.
+
+## 11. Câu hỏi phỏng vấn
+
+> [!question]- Compaction khác retention thế nào?
+> Retention xóa theo tuổi hoặc dung lượng, bất kể nội dung. Compaction xóa record đã bị record mới hơn cùng key thay thế, bất kể tuổi.
+
+> [!question]- Vì sao đặt retention 1 giờ mà dữ liệu vẫn còn sau 3 giờ?
+> Chỉ xóa được cả segment. Segment chưa đóng hoặc còn record mới thì cả segment được giữ. Giảm `segment.ms`/`segment.bytes`.
+
+> [!question]- Xóa một user khỏi topic compacted thế nào?
+> Gửi record key là `userId`, value `null`. Giá trị cũ bị dọn ở lần compaction sau, tombstone biến mất sau `delete.retention.ms`.
+
+## Tham khảo
+
+- [Design: log compaction](https://kafka.apache.org/44/design/design/)
+- [Topic configs](https://kafka.apache.org/44/configuration/topic-configs/)
+- [Tiered storage](https://kafka.apache.org/44/operations/tiered-storage/)
+- Trước đó: [Thứ tự và delivery semantics](10-ordering-delivery-semantics.md)
+- Tiếp theo: [Write path](../02-core-internals/01-write-path.md)
+- Đào sâu: [Segment và index](../02-core-internals/05-storage-segments-indexes.md)
+- Thuật ngữ: [Glossary](../99-glossary.md)

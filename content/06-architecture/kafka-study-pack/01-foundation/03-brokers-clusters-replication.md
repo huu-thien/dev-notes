@@ -1,208 +1,242 @@
-# Brokers, Clusters, Replication
+---
+title: "Broker, Cluster, Replication"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Broker, Cluster, Replication
 
-Sau khi đọc file này, bạn sẽ:
-- Hiểu **broker** và **cluster** đóng vai trò gì trong việc lưu trữ và phục vụ partition.
-- Hiểu **replica, leader, follower** liên hệ với nhau ra sao, và vì sao Kafka cần cơ chế này.
-- Hiểu **replication giúp durability (không mất dữ liệu) và availability (vẫn hoạt động khi có lỗi)** ra sao —
-  hai mục tiêu khác nhau nhưng thường bị gộp chung.
-- Hiểu khái niệm **ISR** ở mức nền tảng — đủ để hiểu vì sao failover không mất dữ liệu (nếu cấu hình đúng).
-- Nhận ra rõ ràng: **replication không phải backup**, và **nhiều broker không tự động scale mọi thứ**.
+> [!summary] Tóm tắt 30 giây
+> - **Broker** là một server Kafka. **Cluster** là nhiều broker, metadata do **KRaft controller** quản lý (ZooKeeper đã bị bỏ từ 4.0).
+> - Mỗi partition có nhiều **replica** trên các broker khác nhau: một **leader**, còn lại là **follower**.
+> - **ISR** là tập replica đang theo kịp leader. Cấu hình phổ biến cho dữ liệu quan trọng: `replication.factor=3`, `min.insync.replicas=2`, `acks=all`.
+> - Replication chống lỗi **hạ tầng**. Nó **không** phải backup.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Broker là gì](#-broker-là-gì)
-- [Cluster là gì](#-cluster-là-gì)
-- [Diagram 1: một partition được replicate qua nhiều broker](#️-diagram-1-một-partition-được-replicate-qua-nhiều-broker)
-- [Replica, Leader, Follower](#-replica-leader-follower)
-- [Diagram 2: mental model Leader/Follower khi có sự cố](#️-diagram-2-mental-model-leaderfollower-khi-có-sự-cố)
-- [ISR (In-Sync Replicas) ở mức foundation](#-isr-in-sync-replicas-ở-mức-foundation)
-- [Replication phục vụ durability & availability — không phải backup](#-replication-phục-vụ-durability--availability--không-phải-backup)
-- [Decision logic: replication factor bao nhiêu là đủ](#-decision-logic-replication-factor-bao-nhiêu-là-đủ)
-- [Trade-off](#️-trade-off)
-- [Anti-pattern / misconceptions](#-anti-pattern--misconceptions)
-- [Mini scenarios](#-mini-scenarios)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Broker và cluster](#1-broker-và-cluster)
+- [2. KRaft: ai quản lý metadata](#2-kraft-ai-quản-lý-metadata)
+- [3. Replica, leader, follower](#3-replica-leader-follower)
+- [4. ISR, high watermark và min.insync.replicas](#4-isr-high-watermark-và-mininsyncreplicas)
+- [5. Khi một broker chết](#5-khi-một-broker-chết)
+- [6. Replication không phải backup](#6-replication-không-phải-backup)
+- [7. Cấu hình và quyết định](#7-cấu-hình-và-quyết-định)
+- [8. Thử nghiệm bằng CLI](#8-thử-nghiệm-bằng-cli)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Tình huống thực tế](#10-tình-huống-thực-tế)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-## 🖥️ Broker là gì
+## 1. Broker và cluster
 
-> **Broker là một tiến trình Kafka server duy nhất**, chịu trách nhiệm lưu trữ một phần dữ liệu (một số
-> partition) và phục vụ request đọc/ghi từ producer/consumer cho các partition mà nó đang giữ.
+**Broker** là một tiến trình Kafka, lưu một phần dữ liệu (một số replica của một số partition) và phục vụ request đọc, ghi cho các partition đó. Không broker nào phải giữ toàn bộ dữ liệu.
 
-Một broker không "biết" toàn bộ dữ liệu của mọi topic — nó chỉ chịu trách nhiệm cho **các partition được gán
-cho nó**. Với một topic có nhiều partition, các partition đó thường được rải trên **nhiều broker khác nhau** để
-cân bằng tải, thay vì dồn hết vào 1 broker.
+**Cluster** là nhiều broker phối hợp, đem lại hai thứ một broker đơn lẻ không có:
 
-## 🧱 Cluster là gì
-
-> **Cluster là tập hợp nhiều broker phối hợp với nhau**, chia sẻ metadata (thông qua KRaft controller hoặc
-> ZooKeeper ở các phiên bản cũ hơn) để cùng vận hành như một hệ thống thống nhất.
-
-Cluster mang lại hai lợi ích cốt lõi mà 1 broker đơn lẻ không có:
-- **Chịu lỗi**: nếu 1 broker chết, các broker còn lại vẫn tiếp tục phục vụ (với điều kiện dữ liệu đã được
-  replicate — xem phần dưới).
-- **Scale ngang**: có thể thêm broker mới để chứa nhiều partition hơn, tăng tổng dung lượng và throughput của
-  cả cluster.
-
-## 🗺️ Diagram 1: một partition được replicate qua nhiều broker
+- **Chịu lỗi**: một broker chết, broker khác giữ bản sao tiếp quản.
+- **Mở rộng ngang**: partition được rải ra nhiều máy.
 
 ```mermaid
 flowchart LR
-    subgraph B1["Broker 1"]
-        R1["Partition 0 — Leader"]
+    subgraph CQ["Controller quorum (KRaft)"]
+        C1["Controller 1 (active)"]
+        C2["Controller 2"]
+        C3["Controller 3"]
     end
-    subgraph B2["Broker 2"]
-        R2["Partition 0 — Follower"]
+    subgraph BR["Brokers"]
+        B1["Broker 1<br/>P0 leader, P1 follower, P2 follower"]
+        B2["Broker 2<br/>P0 follower, P1 leader, P2 follower"]
+        B3["Broker 3<br/>P0 follower, P1 follower, P2 leader"]
     end
-    subgraph B3["Broker 3"]
-        R3["Partition 0 — Follower"]
-    end
-    R1 -.ghi dữ liệu vào.-> R2
-    R1 -.ghi dữ liệu vào.-> R3
+    CQ -- "metadata" --> BR
 ```
 
-- 📌 Một partition **không nằm trên 1 broker duy nhất** — nó có nhiều bản sao (replica), mỗi bản trên 1 broker
-  khác nhau. Đây gọi là **replication factor = 3** (1 leader + 2 follower). Producer/consumer chỉ giao tiếp
-  với **leader**; follower chỉ âm thầm sao chép dữ liệu.
-- ⚠️ Đừng nghĩ 3 broker trong hình này là "3 broker của cả cluster" — trên thực tế cluster có thể có nhiều
-  broker hơn, và **mỗi partition khác** (nếu topic có nhiều partition) sẽ có bộ leader/follower riêng, thường
-  được rải trên các broker khác nhau để cân bằng tải toàn cluster (không phải partition nào cũng có leader
-  trên "Broker 1").
+- Leader của các partition được **rải đều**, nên cả 3 broker đều nhận ghi.
+- Client kết nối tới bất kỳ broker nào trong `bootstrap.servers` để lấy metadata, rồi nói chuyện **trực tiếp** với leader của từng partition. Vì vậy `advertised.listeners` sai là client kết nối được bootstrap nhưng không gửi được dữ liệu.
 
-## 👑 Replica, Leader, Follower
+## 2. KRaft: ai quản lý metadata
 
-| Khái niệm | Định nghĩa | Vai trò |
+Metadata (topic, partition, leader, ISR, cấu hình) nằm trong một log Raft nội bộ `__cluster_metadata`, do một nhóm **controller** giữ.
+
+| Điểm | ZooKeeper (đến 3.9) | KRaft (bắt buộc từ 4.0) |
 |---|---|---|
-| **Replica** | Một bản sao của partition, nằm trên 1 broker | Tên gọi chung — bao gồm cả leader và follower |
-| **Leader** | Replica duy nhất phục vụ đọc/ghi tại một thời điểm | Mọi request từ producer/consumer đều đi qua leader |
-| **Follower** | Replica sao chép dữ liệu từ leader | Không phục vụ đọc/ghi trực tiếp (mặc định); sẵn sàng trở thành leader mới khi cần |
+| Hệ thống phải vận hành | Kafka và ZooKeeper | Chỉ Kafka |
+| Nơi lưu metadata | ZooKeeper | Log metadata của Kafka |
+| Failover controller | Controller mới phải nạp lại metadata | Controller dự bị đã có sẵn log |
 
-📌 Mỗi partition có **đúng 1 leader tại một thời điểm**, nhưng vai trò leader **không cố định vĩnh viễn** trên 1
-broker — nếu broker đang giữ leader gặp sự cố, một trong các follower sẽ được bầu làm leader mới (chi tiết cơ
-chế bầu chọn ở `../02-core-internals/03-replication-isr-leader-election.md`, sẽ mở rộng ở lượt sau).
+Mỗi node có `process.roles` là `broker`, `controller` hoặc cả hai (combined). Combined tiện cho máy dev, **không khuyến nghị cho hệ quan trọng**. Controller nên là 3 hoặc 5 node: chịu được N node chết cần 2N + 1.
 
-## 🗺️ Diagram 2: mental model Leader/Follower khi có sự cố
+> [!note] Nâng cấp từ cluster ZooKeeper
+> Phải chuyển sang KRaft trên một bản 3.x trước, rồi mới lên 4.x. Xem [Nâng cấp và tương thích](../05-operations/07-upgrades-and-compatibility.md).
 
-```mermaid
-flowchart LR
-    subgraph Before["Trước khi Broker 1 chết"]
-        direction LR
-        L1["Broker 1: Leader"] -.-> F1["Broker 2: Follower"]
-        L1 -.-> F2["Broker 3: Follower"]
-    end
+## 3. Replica, leader, follower
+
+| Khái niệm | Vai trò |
+|---|---|
+| **Replica** | Một bản sao của partition trên một broker (gồm cả leader) |
+| **Leader** | Nhận mọi lệnh **ghi**, và mặc định phục vụ cả đọc |
+| **Follower** | Chủ động **fetch** từ leader để sao chép, sẵn sàng làm leader |
+| **Preferred leader** | Replica đầu tiên trong danh sách replica. Kafka định kỳ trả quyền leader về nó để cân bằng |
+
+`replication.factor=3` nghĩa là tổng **3 bản**: 1 leader và 2 follower, mỗi bản trên một broker khác nhau. Không thể đặt RF lớn hơn số broker:
+
+```text
+InvalidReplicationFactorException: Unable to replicate the partition 3 time(s): The target
+replication factor of 3 cannot be reached because only 1 broker(s) are registered.
 ```
 
+**Đọc từ follower** (KIP-392, có từ 2.4) là tùy chọn, không bật mặc định: broker đặt `replica.selector.class=org.apache.kafka.common.replica.RackAwareReplicaSelector` và `broker.rack`, consumer đặt `client.rack`. Mục đích chính là giảm chi phí mạng liên vùng (cross-AZ), không phải tăng tốc ghi.
+
+`broker.rack` cũng làm Kafka rải replica qua các rack hoặc AZ, để mất một AZ không mất hết bản sao.
+
+## 4. ISR, high watermark và min.insync.replicas
+
+**ISR** (in-sync replicas) gồm leader và các follower chưa bị tụt quá `replica.lag.time.max.ms` (mặc định 30 giây). Follower chậm hoặc chết bị loại khỏi ISR, theo kịp lại thì được thêm vào.
+
+**High watermark (HW)** là offset mà mọi replica trong ISR đã có. Consumer chỉ đọc được tới HW: dữ liệu chưa đủ bản sao thì không ai thấy.
+
 ```mermaid
-flowchart LR
-    subgraph After["Sau khi Broker 1 chết"]
-        direction LR
-        X["Broker 1: ❌ down"]
-        NL["Broker 2: Leader mới"] -.-> F3["Broker 3: Follower"]
-    end
+sequenceDiagram
+    participant P as Producer
+    participant L as Leader
+    participant F1 as Follower 1
+    participant F2 as Follower 2
+    P->>L: produce (acks=all)
+    L->>L: append vào log
+    F1->>L: fetch
+    L-->>F1: record mới
+    F2->>L: fetch
+    L-->>F2: record mới
+    F1->>L: fetch tiếp (báo đã có)
+    F2->>L: fetch tiếp (báo đã có)
+    L->>L: tăng high watermark
+    L-->>P: ack
 ```
 
-- 📌 Khi broker giữ leader gặp sự cố, Kafka **tự động bầu một follower đang đồng bộ đủ tốt (trong ISR) làm
-  leader mới** — hệ thống tiếp tục phục vụ đọc/ghi mà không cần can thiệp thủ công, miễn là còn ít nhất 1
-  replica trong ISR còn sống.
-- ⚠️ Đừng nghĩ rằng việc chuyển leader là "tức thời và hoàn toàn không ảnh hưởng gì" — trong khoảng thời gian
-  bầu leader mới, partition đó tạm thời **không phục vụ được** ghi/đọc (thường vài giây, tùy cấu hình), và nếu
-  `acks` của producer không được cấu hình đúng, vẫn có khả năng mất dữ liệu chưa kịp replicate đầy đủ trước khi
-  leader cũ chết.
+`acks=all` là chờ **mọi replica trong ISR**, không phải mọi replica được gán. Nếu ISR co lại chỉ còn leader, `all` chỉ còn là một bản. `min.insync.replicas` chặn tình huống đó: ISR nhỏ hơn ngưỡng thì ghi `acks=all` bị từ chối.
 
-## 🛡️ ISR (In-Sync Replicas) ở mức foundation
-
-> **ISR là tập hợp các replica (bao gồm leader) đang đồng bộ đủ gần với leader**, trong giới hạn thời gian cho
-> phép (`replica.lag.time.max.ms`).
-
-Ở mức foundation, chỉ cần nắm 2 điều:
-
-1. **Chỉ replica trong ISR mới đủ điều kiện được bầu làm leader mới** khi leader hiện tại gặp sự cố (theo cấu
-   hình mặc định, không bật `unclean.leader.election`). Điều này đảm bảo leader mới **không bị thiếu dữ liệu**
-   so với leader cũ.
-2. **Một follower có thể "rớt" khỏi ISR** nếu nó đồng bộ chậm hơn giới hạn cho phép (ví dụ do broker đó quá tải,
-   mạng chậm). Khi đó, dù nó vẫn là 1 replica, nó **không được bầu làm leader** cho tới khi đồng bộ kịp trở lại.
-
-## 🧭 Replication phục vụ durability & availability — không phải backup
-
-Đây là điểm gây hiểu lầm phổ biến nhất, cần tách rõ 3 khái niệm hay bị gộp chung:
-
-| Khái niệm | Ý nghĩa | Replication có đáp ứng không? |
+| RF=3, `min.insync.replicas=2` | Ghi `acks=all` | Đọc |
 |---|---|---|
-| **Durability** (không mất dữ liệu) | Dữ liệu đã ghi thành công không bị mất, kể cả khi 1 broker chết | ✅ Có — đây chính là mục đích chính của replication |
-| **Availability** (vẫn hoạt động khi có lỗi) | Hệ thống tiếp tục phục vụ đọc/ghi dù 1 số broker chết | ✅ Có — nhờ cơ chế bầu leader mới từ ISR |
-| **Backup** (khôi phục sau sự cố nghiêm trọng: xóa nhầm, bug logic, ransomware...) | Có bản sao **độc lập về thời gian** để khôi phục lại trạng thái cũ | ❌ **Không** — replication chỉ đồng bộ **gần như real-time**; nếu dữ liệu bị xóa/sửa sai ở leader, follower cũng sẽ đồng bộ luôn lỗi đó |
+| 3 replica trong ISR | Được | Được |
+| 2 | Được | Được |
+| 1 | Từ chối (`NotEnoughReplicasException`) | Được dữ liệu đã commit |
+| 0 (không còn leader) | Không | Không |
 
-💡 Nói cách khác: replication bảo vệ bạn khỏi **lỗi phần cứng/hạ tầng** (broker chết, ổ đĩa hỏng), nhưng **không**
-bảo vệ bạn khỏi **lỗi logic ứng dụng hoặc thao tác sai** (xóa nhầm topic, bug ghi sai dữ liệu). Muốn có khả năng
-khôi phục kiểu đó, cần chiến lược backup/retention riêng (xem [`11-retention-compaction.md`](11-retention-compaction.md)
-và `../05-operations/`, mở rộng ở lượt sau).
+> [!warning] RF nhỏ hơn min.insync.replicas
+> Đã thử trên broker 3.8: topic RF=1 với `min.insync.replicas=2` **vẫn nhận** ghi `acks=all`, vì ngưỡng hiệu lực là `min(min.insync.replicas, replication.factor)`. Trong khi đó `kafka-topics --describe --under-min-isr-partitions` vẫn liệt kê partition này. Đừng dựa vào `min.insync.replicas` để "ép" một topic RF thấp phải an toàn: hãy kiểm tra RF.
 
-## 🧭 Decision logic: replication factor bao nhiêu là đủ
+**Eligible Leader Replicas (ELR)** (KIP-966, có từ 4.0, bật sẵn cho cluster mới từ 4.1): controller nhớ thêm những replica đã rời ISR nhưng chắc chắn còn đủ dữ liệu đã commit, để bầu chúng khi ISR rỗng mà không mất dữ liệu. Khi ELR bật, `min.insync.replicas` được quản lý ở mức cluster (hoặc topic), không đặt riêng cho từng broker nữa.
 
-1. ❓ Hệ thống có chấp nhận **mất dữ liệu tạm thời** khi 1 broker chết không? → Nếu không, replication factor
-   tối thiểu nên là **3** (chịu được 1 broker chết mà vẫn còn ISR để bầu leader an toàn).
-2. ❓ Cluster có ít hơn 3 broker không? → Nếu có, replication factor 3 là không khả thi — cần tăng số broker
-   trước khi đạt độ an toàn mong muốn.
-3. ❓ Chi phí lưu trữ có phải mối quan tâm lớn không? → Replication factor cao hơn đồng nghĩa dữ liệu được nhân
-   bản nhiều lần hơn trên đĩa — đây là đánh đổi trực tiếp giữa độ an toàn và chi phí lưu trữ.
+## 5. Khi một broker chết
 
-## ⚖️ Trade-off
+```mermaid
+sequenceDiagram
+    participant B1 as Broker 1 (leader P0)
+    participant C as Active controller
+    participant B2 as Broker 2 (ISR)
+    participant P as Producer
+    B1-xC: ngừng gửi heartbeat
+    C->>C: hết session, fence broker 1
+    C->>B2: bạn là leader mới của P0
+    P->>B1: produce (metadata cũ)
+    P->>P: lỗi, làm mới metadata và retry
+    P->>B2: produce
+```
 
-- ✅ Replication factor cao (ví dụ 3) → chịu lỗi tốt hơn, ít rủi ro mất dữ liệu khi broker chết.
-  ❌ Đổi lại: tốn dung lượng đĩa gấp 3 lần dữ liệu gốc; tăng tải ghi (leader phải gửi dữ liệu cho nhiều follower
-  hơn).
-- ✅ Nhiều broker trong cluster → tổng dung lượng và throughput tăng.
-  ❌ Đổi lại: **không tự động** nghĩa là mọi topic đều được hưởng lợi — một topic chỉ có 1 partition sẽ luôn bị
-  giới hạn bởi khả năng của 1 broker duy nhất, dù cluster có 100 broker.
+- Có một khoảng ngắn partition không ghi được. Producer tự retry trong giới hạn `delivery.timeout.ms`.
+- Leader mới được chọn từ ISR (rồi tới ELR), nên record đã ack với `acks=all` không mất.
+- Record mới chỉ ghi ở leader cũ (`acks=1` hoặc `0`) có thể **mất**.
 
-## ❌ Anti-pattern / misconceptions
+**Unclean leader election** (`unclean.leader.election.enable`, mặc định `false`): khi không còn replica đủ tiêu chuẩn, cho phép bầu replica tụt hậu để có lại availability, đổi lấy **mất dữ liệu**. Giữ `false` cho dữ liệu quan trọng.
 
-| Ngộ nhận | Vì sao người học dễ nhầm | Hậu quả thực tế | Cách sửa mental model |
+## 6. Replication không phải backup
+
+| Mục tiêu | Ý nghĩa | Replication đáp ứng? |
+|---|---|---|
+| **Durability** | Ghi đã xác nhận không mất khi hỏng máy | ✅ Nếu `acks` và ISR đúng |
+| **Availability** | Vẫn đọc ghi khi một số broker chết | ✅ Nhờ bầu leader mới |
+| **Backup** | Quay lại trạng thái trước một sự cố logic | ❌ Lệnh xóa, dữ liệu sai cũng được sao chép ngay |
+
+Xóa nhầm topic, bug ghi rác, ghi tombstone sai trên topic compacted: cả 3 replica cùng "đúng" một cái sai. Cần phương án riêng: sink dữ liệu sang object storage, giữ được nguồn để phát lại, hoặc sao chép sang cluster khác bằng MirrorMaker 2 (bản sao này cũng lan truyền lỗi ghi, nên chủ yếu chống mất cả cluster hoặc region).
+
+**Tiered storage** (GA từ 3.9) đẩy segment cũ sang object storage để giữ lâu và rẻ hơn. Nó kéo dài retention, không thay cho backup: xóa topic là mất cả dữ liệu remote.
+
+## 7. Cấu hình và quyết định
+
+| Config | Mặc định | Ở đâu | Cấu hình sai thì |
 |---|---|---|---|
-| "Replication = backup, có replication là an toàn tuyệt đối" | Cả hai đều liên quan tới "có nhiều bản sao dữ liệu" | Khi có bug ghi sai dữ liệu hoặc xóa nhầm topic, phát hiện ra rằng follower cũng đã đồng bộ luôn lỗi đó — không có gì để khôi phục | Replication chống lỗi hạ tầng (broker chết); backup/retention riêng mới chống lỗi logic/thao tác sai |
-| "Nhiều broker hơn = mọi topic tự động nhanh hơn" | Trực giác "thêm máy thì nhanh hơn" từ kinh nghiệm scale hệ thống khác | Một topic chỉ có 1-2 partition không được hưởng lợi gì khi thêm broker — vẫn bị giới hạn bởi partition count | Scale thực sự phụ thuộc vào **số partition**, không chỉ số broker; broker nhiều chỉ tạo "chỗ chứa", partition mới quyết định phân tán tải |
-| "Follower cũng phục vụ đọc để chia tải, giống các node replica trong database" | Nhiều hệ CSDL phân tán khác (ví dụ read replica trong PostgreSQL) cho phép đọc từ replica | Theo cấu hình mặc định của Kafka, mọi đọc/ghi đều qua leader — kỳ vọng "đọc từ follower để chia tải" mặc định là sai (dù các phiên bản Kafka mới có hỗ trợ đọc gần nhất theo rack, nhưng không phải mặc định phổ biến) | Mặc định: leader phục vụ mọi đọc/ghi; follower chỉ tồn tại để chịu lỗi và sẵn sàng thay thế |
+| `default.replication.factor` | `1` | Broker | Topic tạo tự động không có bản sao |
+| `min.insync.replicas` | `1` | Topic/cluster | `1`: `acks=all` có thể chỉ còn 1 bản. Bằng RF: chết 1 broker là ngừng ghi |
+| `replica.lag.time.max.ms` | `30000` | Broker | Quá thấp: ISR co giãn liên tục |
+| `unclean.leader.election.enable` | `false` | Topic/broker | `true`: mất dữ liệu âm thầm khi failover |
+| `auto.create.topics.enable` | `true` | Broker | Gõ sai tên topic sinh ra topic rác với RF mặc định. Nên tắt ở production |
 
-## 🧪 Mini scenarios
+| Tình huống | RF | `min.insync.replicas` |
+|---|---|---|
+| Máy dev một broker | 1 | 1 |
+| Log, metric mất một ít cũng được | 2 hoặc 3 | 1 |
+| Đơn hàng, thanh toán | 3 | 2 |
+| Cần chịu mất hẳn một AZ lẫn đang bảo trì một broker | 4 hoặc hơn, rải theo rack | 2 |
 
-**Scenario 1 — Chịu lỗi khi broker chết:**
-Cluster có 3 broker, topic `payment-events` có replication factor 3. Broker giữ leader của partition 0 gặp sự
-cố phần cứng. Trong vòng vài giây, Kafka bầu 1 trong 2 follower (đang ở ISR) làm leader mới — hệ thống tiếp tục
-nhận ghi/đọc bình thường, không mất dữ liệu đã được các replica trong ISR xác nhận.
+**Trade-off:** mỗi replica thêm vào nhân dung lượng đĩa và lưu lượng sao chép, làm tăng latency ghi `acks=all` (chờ follower chậm nhất trong ISR).
 
-**Scenario 2 — Hiểu nhầm replication là backup:**
-Một kỹ sư vô tình chạy script xóa nhầm dữ liệu (produce message rỗng đè lên bằng compaction sai key). Vì
-replication đồng bộ gần như tức thời, cả 3 broker (leader + 2 follower) đều đã có dữ liệu bị xóa nhầm. ❌ Team
-nhận ra không có cách "quay lại 1 giờ trước" chỉ bằng Kafka replication — đây là lý do vì sao các hệ thống quan
-trọng cần thêm chiến lược sao lưu độc lập theo thời gian (ví dụ snapshot định kỳ sang hệ thống khác), không dựa
-hoàn toàn vào replication.
+## 8. Thử nghiệm bằng CLI
 
-**Scenario 3 — Nhiều broker không tự động scale mọi thứ:**
-Team thêm 5 broker mới vào cluster (từ 3 lên 8 broker), kỳ vọng topic `audit-log` (chỉ có 1 partition) sẽ tự
-động nhanh hơn. Thực tế: throughput của `audit-log` không đổi, vì toàn bộ partition duy nhất của nó vẫn nằm trên
-đúng 1 broker — việc thêm broker chỉ tạo thêm "chỗ chứa" cho các partition/topic khác, không tự động phân tán
-lại partition đã tồn tại.
+```bash
+# Trên image apache/kafka, các lệnh là /opt/kafka/bin/*.sh
+kafka-topics.sh --bootstrap-server localhost:9092 --create \
+  --topic payments --partitions 3 --replication-factor 3 \
+  --config min.insync.replicas=2
 
-## ✅ Key takeaways
+kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic payments
+# Đọc các cột: Leader, Replicas, Isr, Elr
 
-- Broker là 1 tiến trình Kafka server; cluster là tập hợp nhiều broker phối hợp với nhau.
-- Một partition có nhiều **replica** trên nhiều broker; chỉ 1 replica là **leader** phục vụ đọc/ghi, còn lại là
-  **follower** chỉ sao chép dữ liệu.
-- **ISR** là tập replica đang đồng bộ đủ tốt — chỉ replica trong ISR mới được bầu làm leader mới khi failover.
-- Replication phục vụ **durability và availability**, không phải **backup** — không chống được lỗi logic ứng
-  dụng hoặc thao tác sai.
-- Thêm broker không tự động scale mọi topic — throughput thực sự phụ thuộc vào **số partition**, không chỉ số
-  lượng broker trong cluster.
+# Partition đang thiếu bản sao (nên rỗng)
+kafka-topics.sh --bootstrap-server localhost:9092 --describe --under-replicated-partitions
 
-## 🔗 Xem tiếp / Liên kết liên quan
+# Trạng thái controller quorum
+kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status
+```
 
-- Tiếp theo: [`04-producers.md`](04-producers.md) — producer/
-  consumer thực sự tương tác với leader ra sao.
-- [`02-topics-partitions-offsets.md`](02-topics-partitions-offsets.md) — nền tảng về partition trước khi tìm
-  hiểu nó được lưu trữ/replicate thế nào.
-- `../00-overview/04-kafka-core-mental-model.md` — Diagram 3 trong file này đã giới thiệu mental model
-  leader/follower/ISR ở mức tổng quát.
-- `../02-core-internals/03-replication-isr-leader-election.md` (sẽ mở rộng ở lượt sau) — cơ chế bầu leader chi
-  tiết, `acks`, và các cấu hình liên quan.
+Với cluster 3 broker, hãy tắt một broker rồi chạy lại `--describe`: `Leader` đổi, `Isr` còn 2. Bật lại thì `Isr` về 3.
+
+## 9. Lỗi thường gặp
+
+| ❌ Hiểu hoặc làm sai | ✅ Thực tế, cách sửa |
+|---|---|
+| "Có replication là có backup" | Chỉ chống lỗi hạ tầng. Cần phương án khôi phục riêng |
+| "Thêm broker thì mọi topic nhanh hơn" | Partition cũ **không tự chuyển** sang broker mới. Phải chạy `kafka-reassign-partitions` hoặc công cụ như Cruise Control |
+| "Topic 1 partition cũng được lợi từ 10 broker" | Ghi và đọc vẫn dồn vào một leader |
+| "Follower mặc định chia tải đọc" | Mặc định đọc từ leader. Đọc từ follower phải cấu hình |
+| Đặt `min.insync.replicas = replication.factor` | Bảo trì một broker là ngừng ghi. Dùng RF − 1 |
+| Cả 3 replica trong một rack | Đặt `broker.rack` |
+
+## 10. Tình huống thực tế
+
+**Broker hỏng đĩa.** 3 broker, topic `payment-events` RF=3, `min.insync.replicas=2`. Broker giữ leader của partition 0 chết. Controller bầu follower trong ISR, producer retry vài giây, không mất record đã ack. ISR còn 2: vẫn ghi được, nhưng chết thêm một broker là ngừng ghi. Cảnh báo `UnderReplicatedPartitions` phải được xử lý sớm.
+
+**Ghi nhầm hàng loạt.** Một script gửi tombstone sai key vào topic compacted. Sau vài phút cả 3 bản đều đã compaction. Không có cách "quay lại một giờ trước" bằng replication. Khôi phục được nhờ database nguồn và phát lại event.
+
+**Thêm broker không thấy nhanh hơn.** Tăng từ 3 lên 8 broker, topic `audit-log` 1 partition giữ nguyên throughput, 5 broker mới gần như rỗng cho tới khi reassign và tăng partition.
+
+## 11. Câu hỏi phỏng vấn
+
+> [!question]- `replication.factor=3`, `min.insync.replicas=2`, `acks=all` chịu được gì?
+> Một broker chết: vẫn đọc ghi, không mất dữ liệu đã ack. Hai broker chết: còn đọc được nếu bản còn lại là leader hợp lệ, nhưng không ghi được.
+
+> [!question]- ISR khác tập replica thế nào?
+> Replica là danh sách được gán, cố định cho tới khi reassign. ISR là tập con đang theo kịp, co giãn liên tục. `acks=all` chờ ISR.
+
+> [!question]- Vì sao consumer không đọc được record leader vừa ghi?
+> Vì chưa dưới high watermark: follower trong ISR chưa có. Nhờ vậy consumer không đọc phải record có thể biến mất sau failover.
+
+> [!question]- KRaft giải quyết vấn đề gì?
+> Bỏ phụ thuộc ZooKeeper, metadata là một log Raft do controller quản lý, failover controller nhanh hơn và cluster chứa được nhiều partition hơn.
+
+## Tham khảo
+
+- [Design: Replication](https://kafka.apache.org/44/design/design/)
+- [KRaft operations](https://kafka.apache.org/44/operations/kraft/)
+- [Eligible Leader Replicas](https://kafka.apache.org/44/operations/eligible-leader-replicas/)
+- [Broker configs](https://kafka.apache.org/44/configuration/broker-configs/)
+- Trước đó: [Topic, Partition, Offset](02-topics-partitions-offsets.md)
+- Tiếp theo: [Producer](04-producers.md)
+- Đào sâu: [Replication, ISR, bầu leader](../02-core-internals/03-replication-isr-leader-election.md)

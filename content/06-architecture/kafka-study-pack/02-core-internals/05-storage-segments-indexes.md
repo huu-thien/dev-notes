@@ -1,223 +1,322 @@
-# Storage Model — Segments, Indexes, Sequential I/O
+---
+title: "Storage: segment, index, retention, compaction và tiered storage"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Storage: segment, index, retention, compaction và tiered storage
 
-Sau khi đọc file này, bạn sẽ:
-- Hiểu chính xác **log của 1 partition không phải 1 file duy nhất** — nó là chuỗi **segment**, và vì sao thiết
-  kế này quan trọng cho cả retention lẫn performance.
-- Hiểu **offset index** giúp broker định vị 1 record mà **không cần quét toàn bộ log** như thế nào — ở mức cơ
-  chế, không chỉ ở mức "nó nhanh hơn".
-- Hiểu vì sao **sequential I/O** (thay vì random I/O) là lý do cốt lõi khiến Kafka đạt throughput cao dù ghi/đọc
-  liên tục với khối lượng lớn.
-- Biết chính xác **retention xóa segment** (không xóa từng message riêng lẻ) hoạt động ra sao ở tầng file.
+> [!summary] Tóm tắt 30 giây
+> - Mỗi partition là một **thư mục** gồm nhiều **segment**. Chỉ segment **active** nhận ghi.
+> - **Offset index** và **time index** là index **thưa**: binary search rồi quét một đoạn ngắn.
+> - Nhanh nhờ **append tuần tự**, **page cache** và **zero-copy**.
+> - Retention xoá **cả segment**, chạy theo chu kỳ (mặc định 5 phút), nên dữ liệu thường sống lâu hơn `retention.ms`.
+> - **Tiered storage** (GA từ 3.9) đẩy segment cũ lên object storage. Kafka không kèm sẵn plugin.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: Log là append-only, nhưng không phải 1 file](#-mental-model-log-là-append-only-nhưng-không-phải-1-file)
-- [Diagram 1: Log → Segments → Indexes](#️-diagram-1-log--segments--indexes)
-- [Segment rolling — khi nào 1 segment "đóng lại"](#-segment-rolling--khi-nào-1-segment-đóng-lại)
-- [Offset index và time index hoạt động ra sao](#-offset-index-và-time-index-hoạt-động-ra-sao)
-- [Vì sao sequential I/O giúp Kafka nhanh](#-vì-sao-sequential-io-giúp-kafka-nhanh)
-- [Diagram 2: Timeline segment rolling và retention deletion](#️-diagram-2-timeline-segment-rolling-và-retention-deletion)
-- [Compaction liên hệ storage ra sao (nhắc nhẹ)](#-compaction-liên-hệ-storage-ra-sao-nhắc-nhẹ)
-- [⚙️ Key configs](#️-key-configs)
-- [🚨 Failure modes](#-failure-modes)
-- [🔍 Debugging hints](#-debugging-hints)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Cấu trúc trên đĩa](#1-cấu-trúc-trên-đĩa)
+- [2. Segment rolling](#2-segment-rolling)
+- [3. Offset index và time index](#3-offset-index-và-time-index)
+- [4. Vì sao nhanh](#4-vì-sao-nhanh)
+- [5. Retention](#5-retention)
+- [6. Log compaction](#6-log-compaction)
+- [7. Tiered storage](#7-tiered-storage)
+- [8. Cấu hình](#8-cấu-hình)
+- [9. Tự kiểm chứng](#9-tự-kiểm-chứng)
+- [10. Ví dụ TypeScript: mô phỏng sparse index](#10-ví-dụ-typescript-mô-phỏng-sparse-index)
+- [11. Failure mode và cách debug](#11-failure-mode-và-cách-debug)
+- [12. Lỗi thường gặp](#12-lỗi-thường-gặp)
+- [13. Mini scenario](#13-mini-scenario)
+- [14. Câu hỏi phỏng vấn](#14-câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: Log là append-only, nhưng không phải 1 file
-
-Mỗi partition được lưu trên đĩa dưới dạng **1 thư mục**, chứa **nhiều file segment** — không phải 1 file log
-khổng lồ duy nhất tăng vô hạn. Đây là quyết định thiết kế có chủ đích, phục vụ 2 mục tiêu cùng lúc:
-
-1. **Retention/compaction dễ thực hiện**: xóa dữ liệu cũ = xóa **nguyên 1 file segment**, một thao tác hệ điều
-   hành cực rẻ — không cần "cắt" hay "sửa" giữa 1 file lớn.
-2. **Đọc theo offset/thời gian nhanh**: mỗi segment có **index riêng**, giúp broker biết ngay segment nào chứa
-   offset cần tìm mà không cần quét từ segment đầu tiên.
-
-📌 Ghi nhớ: "log" là khái niệm logic (chuỗi record liên tục theo offset); "segment" là đơn vị vật lý thực sự
-trên đĩa — 1 log của 1 partition = nhiều file segment nối tiếp nhau theo thứ tự offset.
-
-## 🗺️ Diagram 1: Log → Segments → Indexes
+## 1. Cấu trúc trên đĩa
 
 ```mermaid
 flowchart TD
-    subgraph Partition["Partition (thư mục trên đĩa)"]
-        S1["Segment 0<br/>offset 0-999<br/>(đã đóng)"]
-        S2["Segment 1<br/>offset 1000-1999<br/>(đã đóng)"]
-        S3["Segment 2<br/>offset 2000-...<br/>(đang active)"]
-    end
-    S1 --- I1["00000000000.index<br/>00000000000.timeindex"]
-    S2 --- I2["00000001000.index<br/>00000001000.timeindex"]
-    S3 --- I3["00000002000.index<br/>00000002000.timeindex"]
+    P["Thư mục order-events-0"] --> S1["Segment base 0, đã đóng"]
+    P --> S2["Segment base 1001, đã đóng"]
+    P --> S3["Segment base 2002, active"]
 ```
 
-- Mỗi segment gồm **3 file chính**: file dữ liệu (`.log`), **offset index** (`.index`), **time index**
-  (`.timeindex`) — tên file bắt đầu bằng **offset đầu tiên** mà segment đó chứa.
-- Chỉ **segment cuối cùng** (Segment 2) đang **active** — nhận ghi mới; các segment trước đó (Segment 0, 1) đã
-  **đóng (immutable)**, chỉ phục vụ đọc.
-- Khi tìm offset 1500, broker biết ngay đây thuộc **Segment 1** (dựa trên tên file segment — offset đầu tiên
-  của nó là 1000, offset đầu Segment 2 là 2000, nên 1500 nằm trong khoảng của Segment 1) — **không cần** mở/quét
-  Segment 0 hay Segment 2.
+| File | Chứa gì |
+|---|---|
+| `00000000000000001001.log` | Các record batch |
+| `00000000000000001001.index` | Offset sang vị trí byte |
+| `00000000000000001001.timeindex` | Timestamp sang offset |
+| `00000000000000001001.snapshot` | Trạng thái producer (producer ID, sequence) |
+| `*.txnindex` | Các transaction đã abort trong segment |
+| `leader-epoch-checkpoint` | Offset bắt đầu của từng leader epoch |
+| `partition.metadata` | Topic ID |
 
-## 🔄 Segment rolling — khi nào 1 segment "đóng lại"
+Tên file là **base offset**: offset đầu tiên trong segment, đệm đủ 20 chữ số. Muốn tìm offset 1500, broker chọn segment có base lớn nhất không vượt 1500.
 
-Segment hiện tại (active) sẽ **đóng lại** (roll sang segment mới) khi thỏa 1 trong các điều kiện:
+## 2. Segment rolling
 
-- Đạt kích thước tối đa (`log.segment.bytes`, mặc định 1GB).
-- Đạt tuổi tối đa (`log.segment.ms` / `log.roll.ms`), dù chưa đầy dung lượng.
+Segment active được đóng khi:
 
-💡 Vì sao cần điều kiện "tuổi tối đa" dù chưa đầy dung lượng? Với topic **traffic thấp**, nếu chỉ dựa vào kích
-thước, 1 segment có thể **không bao giờ đầy** (mất hàng tháng mới đạt 1GB) — dẫn tới retention theo thời gian
-**không thể áp dụng** cho segment đó (vì retention xóa theo **cả segment**, và segment vẫn đang active thì không
-thể xóa). `log.segment.ms` đảm bảo segment vẫn "đóng" định kỳ dù ít traffic, để retention theo thời gian hoạt
-động đúng như kỳ vọng.
+- đạt `segment.bytes` (mặc định 1 GiB), hoặc
+- đủ tuổi `segment.ms` (mặc định 7 ngày), hoặc
+- index đầy (`segment.index.bytes`).
 
-## 🔍 Offset index và time index hoạt động ra sao
+`segment.ms` quan trọng với topic ít traffic: không có nó, segment có thể mất rất lâu mới đầy, kéo theo compaction không động tới được.
 
-- **Offset index** (`.index`): map từ **offset** → **vị trí byte** trong file `.log` tương ứng. Đây **không phải
-  index đầy đủ cho mọi offset** (sẽ tốn quá nhiều dung lượng) — nó là **sparse index**: chỉ lưu 1 điểm mốc sau
-  mỗi N byte dữ liệu (cấu hình qua `log.index.interval.bytes`).
-- Khi tìm offset X: broker **binary search** trong sparse index để tìm điểm mốc **gần nhất trước** offset X, rồi
-  **sequential scan một đoạn ngắn** từ điểm đó tới khi gặp đúng offset X.
-- **Time index** (`.timeindex`): tương tự nhưng map từ **timestamp** → **offset**, phục vụ các thao tác như
-  "đọc dữ liệu từ 10:00 sáng hôm nay" (`auto.offset.reset` theo thời gian, hoặc Kafka Streams window operations).
+Tên config hai cấp khác nhau:
 
-📌 Kết quả: tìm 1 offset bất kỳ trong log **không tăng tuyến tính theo kích thước log** — nó gần như hằng số
-thời gian (binary search trong sparse index + quét 1 đoạn ngắn cố định), bất kể log có 1GB hay 1TB.
+| Topic | Broker |
+|---|---|
+| `segment.bytes` | `log.segment.bytes` |
+| `segment.ms` | `log.roll.ms`, `log.roll.hours` |
+| `retention.ms` | `log.retention.ms`, `log.retention.hours` |
+| `index.interval.bytes` | `log.index.interval.bytes` |
 
-## ⚡ Vì sao sequential I/O giúp Kafka nhanh
+Từ 4.0, `segment.bytes` tối thiểu là 1 MiB.
 
-| | Random I/O (ghi/đọc rải rác) | Sequential I/O (Kafka) |
+## 3. Offset index và time index
+
+Index **thưa**: cứ khoảng `index.interval.bytes` (4 KiB) dữ liệu thì thêm một mốc, không phải mỗi record một mục.
+
+```text
+index                 log
+offset 13 -> 7292     byte 7292:  batch 7..13
+offset 20 -> 14584    byte 14584: batch 14..20
+offset 27 -> 21876    ...
+```
+
+Tìm offset 23: binary search được mốc `20 -> 14584`, quét tới batch chứa 23. Index được memory-map nên tra rất rẻ, và chi phí không tăng theo kích thước log.
+
+**Time index** phục vụ "đọc từ 14:00 hôm qua": `offsetsForTimes()`, `auto.offset.reset=by_duration:...`, `kafka-consumer-groups --reset-offsets --to-datetime`. Timestamp mặc định do **producer** đặt (`message.timestamp.type=CreateTime`), nên đồng hồ producer sai sẽ làm cả tra cứu theo thời gian lẫn retention sai. Từ 4.0, broker từ chối record có timestamp vượt tương lai quá 1 giờ (`message.timestamp.after.max.ms`).
+
+## 4. Vì sao nhanh
+
+| Kỹ thuật | Tác dụng |
+|---|---|
+| Chỉ append vào cuối file | Ghi tuần tự, nhanh hơn nhiều so với ghi ngẫu nhiên, nhất là HDD |
+| Dựa vào page cache của OS | Consumer theo kịp đọc thẳng từ RAM, broker không cần cache riêng trong heap |
+| `sendfile` (zero-copy) | Gửi từ page cache ra socket không qua user space. **Không áp dụng khi dùng TLS** |
+| Batch và nén giữ nguyên từ producer tới consumer | Ít CPU ở broker (`compression.type=producer`) |
+
+Hệ quả vận hành: nên để heap JVM vừa phải và **dành RAM cho page cache**. Một consumer replay dữ liệu cũ sẽ đọc đĩa và có thể đẩy dữ liệu nóng ra khỏi cache.
+
+## 5. Retention
+
+`cleanup.policy=delete` (mặc định): xoá **nguyên segment** khi
+
+- record **mới nhất** trong segment đã quá `retention.ms` (7 ngày), hoặc
+- tổng kích thước partition vượt `retention.bytes` (mặc định không giới hạn). Đây là giới hạn **theo partition**, không phải theo topic.
+
+Việc kiểm tra chạy mỗi `log.retention.check.interval.ms` (5 phút). File bị đánh dấu `.deleted` rồi xoá thật sau `file.delete.delay.ms` (1 phút).
+
+```mermaid
+flowchart LR
+    A["Segment 0: record mới nhất đã quá hạn"] -->|"lần kiểm tra kế tiếp"| D["Xoá, log start offset tăng"]
+    B["Segment 1: còn một record chưa quá hạn"] --> K["Giữ nguyên cả segment"]
+```
+
+> [!note] Segment active cũng bị retention xử lý
+> Với retention theo thời gian, nếu mọi record trong segment active đã quá hạn, broker **roll** một segment mới rồi xoá segment vừa đóng (thấy rõ trong phần 9). Chỉ **compaction** mới không bao giờ chạm segment active.
+
+`kafka-delete-records` dời log start offset tới một offset chỉ định: record trước đó không đọc được nữa, file bị xoá khi cả segment nằm dưới mốc.
+
+`cleanup.policy` nhận `delete`, `compact`, cả hai, hoặc (từ 4.2) giá trị rỗng để giữ vô hạn.
+
+## 6. Log compaction
+
+`cleanup.policy=compact`: giữ **ít nhất giá trị mới nhất** của mỗi key. Dùng cho changelog, bảng cấu hình, `__consumer_offsets`.
+
+```text
+trước: u1=A  u2=B  u1=C  u3=D  u2=null  | u4=E (active)
+sau:               u1=C  u3=D  u2=null  | u4=E
+```
+
+| Bảo đảm | Nội dung |
+|---|---|
+| Offset không đổi | Chỉ có khoảng trống |
+| Thứ tự giữ nguyên | |
+| **Tombstone** (value `null`) | Xoá key. Bản thân tombstone được giữ thêm `delete.retention.ms` (1 ngày) để consumer kịp thấy |
+| Segment active | Không bị compact |
+| Không tức thời | Log cleaner chạy nền, khi tỉ lệ dirty đạt `min.cleanable.dirty.ratio` (0.5) hoặc quá `max.compaction.lag.ms` |
+
+Compaction **không** phải "chỉ còn đúng một bản ghi mỗi key tại mọi lúc": consumer vẫn có thể thấy nhiều giá trị. Record không key không ghi được vào topic compact. Để xoá dữ liệu người dùng theo yêu cầu pháp lý, tombstone chỉ có tác dụng sau khi cleaner chạy: đặt `max.compaction.lag.ms`.
+
+Xem thêm [Retention và compaction](../01-foundation/11-retention-compaction.md).
+
+## 7. Tiered storage
+
+Tách **lưu trữ** khỏi **broker**: segment đã đóng được chép sang hệ lưu trữ ngoài (S3, GCS, Azure Blob, HDFS qua plugin). Đĩa local chỉ giữ phần gần đây. Early access ở 3.6, **production-ready từ 3.9** (KIP-405).
+
+```mermaid
+flowchart LR
+    P["Producer"] --> L["Leader: segment local"]
+    L -- "RemoteStorageManager" --> R["Object storage"]
+    C["Consumer theo kịp"] --> L
+    O["Consumer đọc dữ liệu cũ"] --> L
+    L -- "đọc hộ" --> R
+```
+
+Consumer không cần đổi gì: broker tự lấy dữ liệu từ xa.
+
+```properties
+# broker
+remote.log.storage.system.enable=true
+remote.log.storage.manager.class.name=<plugin của bạn>
+remote.log.storage.manager.class.path=<đường dẫn jar>
+remote.log.metadata.manager.listener.name=PLAINTEXT
+
+# topic
+remote.storage.enable=true
+retention.ms=2592000000        # tổng cộng 30 ngày
+local.retention.ms=86400000    # trên đĩa broker 1 ngày
+```
+
+| Được | Mất |
+|---|---|
+| Retention dài với chi phí đĩa thấp | Đọc dữ liệu cũ chậm hơn, tính phí request và transfer |
+| Thay broker, reassign nhanh vì ít dữ liệu local | Thêm một phụ thuộc và plugin phải vận hành |
+| Disk broker nhỏ hơn | Không dùng được cho topic **compact** |
+
+- Kafka **không kèm** RemoteStorageManager cho production (`LocalTieredStorage` chỉ để thử).
+- Từ 4.4 có thể trì hoãn upload bằng `remote.copy.lag.ms` và `remote.copy.lag.bytes`.
+- Tắt cho một topic: giữ dữ liệu từ xa chỉ để đọc (`remote.log.copy.disable=true`) hoặc xoá hết (`remote.storage.enable=false` kèm `remote.log.delete.on.disable=true`).
+
+Tiered storage **chưa được chạy** ở đây.
+
+> [!note]
+> "Diskless topics" (KIP-1150) đã được chấp nhận về hướng đi trong 2026 nhưng chưa có trong bản Kafka chính thức nào tại thời điểm viết. Đừng nhầm với tiered storage.
+
+## 8. Cấu hình
+
+| Config (topic) | Mặc định | Đặt sai thì |
 |---|---|---|
-| Đĩa cơ (HDD) | Đầu đọc/ghi phải di chuyển liên tục — rất chậm | Đầu đọc/ghi di chuyển tuyến tính — nhanh gần bằng tốc độ đĩa lý thuyết |
-| SSD | Vẫn nhanh hơn random I/O đáng kể dù ít kịch tính hơn HDD | Tận dụng tối đa băng thông tuần tự |
-| Page cache OS | Khó tận dụng hiệu quả nếu truy cập rải rác | **Tận dụng gần như tối đa** — dữ liệu ghi/đọc gần đây thường vẫn còn trong page cache, không cần chạm đĩa vật lý |
+| `retention.ms` | 7 ngày | Ngắn hơn thời gian consumer có thể ngừng: mất dữ liệu chưa đọc |
+| `retention.bytes` | `-1` | Không đặt trên topic traffic lớn: đầy đĩa |
+| `segment.bytes` | 1 GiB | Quá nhỏ: rất nhiều file. Quá lớn: retention thô |
+| `segment.ms` | 7 ngày | Topic vắng: compaction chậm trễ |
+| `index.interval.bytes` | 4096 | Lớn: quét dài hơn mỗi lần tìm |
+| `min.cleanable.dirty.ratio` | 0.5 | Thấp: cleaner tốn I/O |
+| `delete.retention.ms` | 1 ngày | Ngắn hơn thời gian consumer rebuild state: bỏ sót lệnh xoá |
+| `max.compaction.lag.ms` | vô hạn | Dữ liệu cũ của key nằm lại lâu |
+| `local.retention.ms` | `-2` (theo `retention.ms`) | Bật tiered mà không đặt: đĩa local không giảm |
 
-- **Ghi**: mọi ghi vào Kafka là **append vào cuối** file segment đang active — không bao gigiờ "chèn giữa" hay
-  "sửa" 1 vị trí cũ. Đây chính xác là mô hình sequential write lý tưởng nhất cho cả HDD lẫn SSD.
-- **Đọc**: phần lớn workload thực tế là đọc dữ liệu **gần đây** (consumer theo kịp, không lag xa) — dữ liệu này
-  nhiều khả năng **vẫn còn trong page cache** của OS (vì vừa được ghi/đọc gần đây), nên broker phục vụ trực tiếp
-  từ RAM mà không cần chạm đĩa.
-- 💡 Kafka còn dùng kỹ thuật **zero-copy** (`sendfile` syscall) để chuyển dữ liệu từ page cache thẳng ra network
-  socket, bỏ qua bước copy dữ liệu qua user-space của tiến trình broker — giảm thêm CPU overhead khi phục vụ
-  đọc.
+## 9. Tự kiểm chứng
 
-## 🗺️ Diagram 2: Timeline segment rolling và retention deletion
+Đã chạy trên `cp-kafka:7.8.7` (đường dẫn dữ liệu `/var/lib/kafka/data`).
 
-```
-Thời gian trôi qua, partition liên tục ghi dữ liệu:
+**Segment 1 MiB, ghi 3000 record 1 KiB:**
 
-  [Segment 0]   [Segment 1]   [Segment 2]   [Segment 3 - active]
-  offset 0-999  1000-1999     2000-2999     3000-...
-
-  → Segment 0 đạt log.segment.bytes → roll sang Segment 1
-  → Segment 1 đạt log.segment.bytes → roll sang Segment 2
-  → ...
-
-Khi retention.ms hết hạn cho Segment 0 (toàn bộ record trong đó đã "quá tuổi"):
-
-  [❌ Segment 0 bị xóa nguyên file]   [Segment 1]   [Segment 2]   [Segment 3 - active]
+```text
+00000000000000000000.index       1136
+00000000000000000000.log      1042756
+00000000000000000000.timeindex    636
+00000000000000001001.log      1042756
+00000000000000001001.snapshot      56
+00000000000000002002.index   10485760   <- segment active, index cấp phát trước 10 MiB
+00000000000000002002.log      1039657
 ```
 
-- 📌 Retention **không xóa từng message** — nó xóa **nguyên 1 file segment** khi **toàn bộ** record trong
-  segment đó đã vượt quá `retention.ms`/`retention.bytes`. Đây là lý do retention hoạt động rẻ về mặt chi phí
-  I/O (xóa file, không phải "cắt" dữ liệu giữa file).
-- ⚠️ Hệ quả thực tế cần lưu ý: nếu 1 segment chứa **cả record cũ lẫn record tương đối mới** (do segment đó "đóng"
-  chậm — traffic thấp), segment đó **chỉ bị xóa khi record mới nhất trong đó cũng đã hết hạn** — nghĩa là dữ
-  liệu thực tế có thể tồn tại **lâu hơn `retention.ms`** một chút, tùy thời điểm segment đó roll.
+```bash
+kafka-dump-log --files .../00000000000000000000.index
+# offset: 13 position: 7292
+# offset: 20 position: 14584
+kafka-get-offsets --bootstrap-server localhost:9092 --topic demo.seg --time 1797930239135
+# demo.seg:0:685   (offset đầu tiên có timestamp >= mốc đó)
+```
 
-## 🗜️ Compaction liên hệ storage ra sao (nhắc nhẹ)
+**Retention không tức thời.** Topic `retention.ms=20000`, `segment.ms=10000`. Record ghi lúc 09:03:56 đến **09:06:58** mới bị xoá, ở lần kiểm tra định kỳ:
 
-Compaction (chi tiết đầy đủ ở [`../01-foundation/11-retention-compaction.md`](../01-foundation/11-retention-compaction.md))
-cũng hoạt động ở cấp **segment**: 1 tiến trình nền (`log cleaner`) quét qua các segment đã đóng, tạo ra **segment
-mới** chỉ chứa bản ghi mới nhất cho mỗi key, rồi **thay thế** segment cũ bằng segment đã "dọn dẹp" này. Đây là
-lý do compaction là **eventual** (không tức thời) — nó phụ thuộc chu kỳ quét của log cleaner, không xảy ra ngay
-khi ghi.
+```text
+09:06:58 Rolled new log segment at offset 2
+09:06:58 Incremented log start offset to 2 due to segment deletion
+09:06:58 Deleting segment LogSegment(baseOffset=1, ...) due to log retention time 20000ms breach
+```
 
-## ⚙️ Key configs
+**Compaction** (`cleanup.policy=compact`, `segment.ms=100`, `min.cleanable.dirty.ratio=0.01`), ghi `u1=A, u2=B, u1=C, u3=D, u2=null`, rồi `u4=E`:
 
-| Config | Ảnh hưởng | Trade-off | Failure mode khi cấu hình sai |
-|---|---|---|---|
-| `log.segment.bytes` | Kích thước tối đa 1 segment trước khi roll | Segment nhỏ → nhiều file hơn, overhead quản lý file tăng; segment lớn → ít file hơn nhưng "hạt" retention thô hơn | Đặt quá lớn → dữ liệu cũ tồn tại lâu hơn dự kiến vì phải chờ nguyên segment lớn hết hạn |
-| `log.segment.ms` / `log.roll.ms` | Tuổi tối đa trước khi segment roll dù chưa đầy | Đảm bảo retention theo thời gian hoạt động đúng cho topic traffic thấp | Không đặt (dùng mặc định quá dài) cho topic traffic rất thấp → segment gần như không bao giờ đóng, retention theo thời gian vô nghĩa |
-| `log.index.interval.bytes` | Khoảng cách (byte) giữa 2 điểm mốc trong sparse index | Index nhỏ hơn (khoảng lớn) → tiết kiệm bộ nhớ nhưng quét tuần tự dài hơn mỗi lần tìm offset | Đặt quá lớn → mỗi lần tìm offset phải quét 1 đoạn dài hơn, giảm hiệu quả đọc theo offset ngẫu nhiên |
-| `retention.bytes` / `retention.ms` | Ngưỡng xóa segment | Chi phí lưu trữ vs khả năng replay | Đặt quá ngắn so với nhu cầu replay thực tế (đã nhắc ở foundation) |
+```text
+Offset:2  u1  C
+Offset:3  u3  D
+Offset:4  u2  null
+Offset:5  u4  E
+```
 
-## 🚨 Failure modes
+## 10. Ví dụ TypeScript: mô phỏng sparse index
 
-| Sự kiện | Điều gì thực sự xảy ra | Hệ quả |
+```ts
+// mô phỏng: binary search trên sparse index rồi quét tuần tự
+type Batch = { base: number; last: number; position: number };
+
+const batches: Batch[] = Array.from({ length: 1000 }, (_, i) => ({
+  base: i * 7, last: i * 7 + 6, position: i * 7292,
+}));
+const index = batches.filter((_, i) => i % 4 === 1); // cứ 4 batch một mốc
+
+function locate(offset: number): { position: number; scanned: number } {
+  let lo = 0, hi = index.length - 1, start = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (index[mid].base <= offset) { start = index[mid].base / 7; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  let scanned = 0;
+  for (let i = start; i < batches.length; i++) {
+    scanned++;
+    if (batches[i].last >= offset) return { position: batches[i].position, scanned };
+  }
+  throw new RangeError('offset out of range');
+}
+
+console.log(locate(23));   // { position: 21876, scanned: 3 }
+console.log(locate(6999)); // { position: 7284708, scanned: 3 }
+```
+
+Offset ở đầu hay cuối log đều chỉ quét vài batch.
+
+## 11. Failure mode và cách debug
+
+| Triệu chứng | Nguyên nhân | Kiểm tra |
 |---|---|---|
-| Topic traffic rất thấp, không cấu hình `log.segment.ms` hợp lý | Segment active gần như không bao giờ đầy, không bao giờ roll | Dữ liệu cũ không thể bị retention xóa dù đã "quá hạn" theo `retention.ms`, vì segment vẫn đang active |
-| Quá nhiều partition × quá nhiều segment nhỏ trên 1 broker | Số file descriptor mở đồng thời tăng cao | Broker có thể chạm giới hạn file descriptor của hệ điều hành, gây lỗi vận hành nghiêm trọng |
-| Consumer lag rất xa (đọc dữ liệu cũ, không còn trong page cache) | Broker phải đọc thẳng từ đĩa thay vì page cache | Throughput đọc giảm đáng kể, tăng tải I/O đĩa, có thể ảnh hưởng cả hiệu năng ghi mới trên cùng broker |
-| `log.index.interval.bytes` đặt quá lớn trên topic có nhiều truy vấn theo offset ngẫu nhiên | Mỗi lần tìm offset phải quét đoạn dài hơn | Latency đọc tăng, dù vẫn tốt hơn nhiều so với không có index |
+| Đĩa đầy | Retention quá dài, không có `retention.bytes`, tải tăng | `kafka-log-dirs --describe`. **Đừng xoá file bằng tay** |
+| Dữ liệu quá hạn vẫn còn | Chu kỳ kiểm tra, segment còn record mới, hoặc timestamp ở tương lai | `kafka-dump-log` xem `CreateTime` |
+| Dữ liệu mất sớm | Producer gửi timestamp quá khứ | Như trên, cân nhắc `LogAppendTime` |
+| Topic compact phình mãi | Log cleaner chết hoặc partition uncleanable | Metric `uncleanable-partitions-count`, `log-cleaner.log` |
+| `Too many open files` | Quá nhiều partition và segment | `ulimit -n`, `vm.max_map_count` |
+| Đọc theo thời gian lệch | Timestamp không tăng đều theo offset | Hiểu `offsetsForTimes` trả offset **đầu tiên** có timestamp không nhỏ hơn mốc |
 
-## 🔍 Debugging hints
+## 12. Lỗi thường gặp
 
-- Nghi ngờ retention không hoạt động đúng (dữ liệu cũ vẫn còn dù đã "quá hạn") → kiểm tra segment cuối cùng đã
-  roll chưa (segment vẫn active thì không thể bị xóa dù có record đã quá hạn bên trong).
-- Consumer lag xa đột nhiên làm broker chậm hẳn (kể cả cho consumer khác đang đọc dữ liệu mới) → nghi ngờ broker
-  đang phải phục vụ đọc từ đĩa (cache miss) cho consumer lag xa, cạnh tranh I/O với ghi dữ liệu mới — cân nhắc
-  tách riêng hạ tầng cho luồng đọc lịch sử lớn (batch/replay) khỏi luồng real-time.
-- Broker báo lỗi liên quan tới file descriptor ("too many open files") → đếm số partition × trung bình số
-  segment mỗi partition trên broker đó, so với giới hạn OS (`ulimit -n`).
-- Đọc theo timestamp (`auto.offset.reset` dạng thời gian, hoặc API `offsetsForTimes`) trả kết quả không chính
-  xác như kỳ vọng → kiểm tra time index có được bật/ghi đúng không (một số phiên bản cũ hoặc cấu hình đặc biệt
-  có thể ảnh hưởng).
+❌ Nghĩ `retention.ms` là hạn xoá chính xác (ví dụ cho yêu cầu pháp lý). ✅ Tính thêm thời gian roll segment và chu kỳ kiểm tra.
 
-## 🧪 Mini scenarios
+❌ Đặt `retention.bytes=1GB` và nghĩ cả topic chỉ tốn 1 GB. ✅ Nhân với số partition và RF.
 
-**Scenario 1 — Retention cleanup:**
-Topic `clickstream` có `retention.ms = 3 ngày`, traffic cao (segment roll mỗi vài giờ do đạt `log.segment.bytes`).
-Sau đúng 3 ngày, các segment chứa dữ liệu ngày đầu tiên lần lượt bị xóa nguyên file — dung lượng đĩa giảm đều
-đặn mỗi ngày, đúng như kỳ vọng, vì segment roll đủ thường xuyên để "hạt" retention đủ mịn.
+❌ Dùng topic compact làm database truy vấn theo key. ✅ Kafka chỉ đọc tuần tự: dựng view ở consumer.
 
-**Scenario 2 — Large log, tìm offset nhanh:**
-Partition `order-events-0` đã tích lũy 500GB dữ liệu qua nhiều tháng (retention dài để phục vụ audit). Khi 1
-consumer mới join và cần đọc từ offset cụ thể (ví dụ để replay từ 1 tuần trước), broker **không quét 500GB dữ
-liệu** — nó dùng sparse index để binary search ra đúng segment và vị trí byte gần đúng, rồi quét 1 đoạn ngắn —
-thời gian định vị gần như không đổi dù log có 500GB hay 5GB.
+❌ Vào thư mục dữ liệu xoá segment khi đầy đĩa. ✅ Hạ retention tạm thời hoặc dùng `kafka-delete-records`.
 
-**Scenario 3 — Read by offset/time intuition:**
-Team cần xây tính năng "xem lại toàn bộ đơn hàng phát sinh trong khung giờ 14:00-15:00 hôm qua" cho mục đích hỗ
-trợ khách hàng. Thay vì đọc từ offset 0 và lọc theo timestamp trong payload (tốn kém), họ dùng API dựa trên
-**time index** (`offsetsForTimes`) để nhảy thẳng gần đúng offset tương ứng với 14:00, rồi đọc tuần tự từ đó tới
-15:00 — tận dụng chính xác cơ chế time index đã mô tả ở trên.
+## 13. Mini scenario
 
-## 🎤 Interview lens
+**Tính dung lượng.** 10 MB/s, retention 3 ngày, RF 3: `10 × 259200 × 3 ≈ 7,8 TB`, chưa kể nén và dự phòng. Xem [Capacity planning](../05-operations/01-capacity-planning.md).
 
-**"Vì sao Kafka có thể đạt throughput cao dù ghi liên tục?"**
-> Trả lời tốt: "Vì Kafka chỉ **append** vào cuối file segment đang active — đây là sequential write thuần túy,
-> nhanh hơn nhiều so với random write. Kết hợp với việc tận dụng page cache của hệ điều hành cho cả ghi lẫn đọc
-> dữ liệu gần đây, và kỹ thuật zero-copy khi phục vụ fetch request, Kafka đạt throughput cao mà không cần cấu
-> trúc dữ liệu phức tạp như B-tree trong database truyền thống."
+**Audit dài hạn.** Cần giữ 1 năm, hầu hết consumer chỉ đọc vài giờ gần nhất: tiered storage với `local.retention.ms` 1 ngày. Job audit đọc dữ liệu cũ chạy ngoài giờ và có quota.
 
-**"Retention xóa dữ liệu như thế nào ở tầng vật lý?"**
-> Trả lời tốt: "Retention không xóa từng message riêng lẻ — nó xóa **nguyên file segment** khi mọi record trong
-> đó đã vượt ngưỡng retention. Đây là lý do retention rẻ về chi phí I/O. Hệ quả là dữ liệu có thể tồn tại lâu
-> hơn retention.ms một chút nếu segment chứa nó roll chậm (traffic thấp), vì segment chỉ bị xóa khi record mới
-> nhất bên trong cũng đã hết hạn."
+**Xem lại đơn hàng 14:00 đến 15:00 hôm qua.** Dùng `offsetsForTimes` cho 14:00, đọc tới record đầu tiên có timestamp sau 15:00, không quét từ offset 0.
 
-## ✅ Key takeaways
+## 14. Câu hỏi phỏng vấn
 
-- 1 partition = nhiều file segment nối tiếp, không phải 1 file duy nhất — chỉ segment cuối cùng đang active
-  nhận ghi mới.
-- Offset index/time index là **sparse index** — giúp định vị record gần như hằng số thời gian mà không cần quét
-  toàn bộ log.
-- Sequential I/O (append-only write) + page cache + zero-copy là 3 trụ cột giúp Kafka đạt throughput cao.
-- Retention xóa **nguyên segment**, không xóa từng message — dữ liệu có thể tồn tại lâu hơn retention.ms một
-  chút tùy tốc độ segment roll.
+> [!question]- Kafka tìm một offset trong log 500 GB thế nào?
+> Chọn segment theo tên file (base offset), binary search trong sparse index được mốc gần nhất phía trước, quét tối đa khoảng `index.interval.bytes` cộng một batch.
 
-## 🔗 Xem tiếp / Liên kết liên quan
+> [!question]- Vì sao ghi đĩa mà vẫn nhanh?
+> Append tuần tự vào page cache, batch nhiều record, không fsync từng record, đọc dữ liệu nóng từ RAM và dùng zero-copy khi không mã hoá.
 
-- Tiếp theo: [`06-exactly-once-idempotence-transactions.md`](06-exactly-once-idempotence-transactions.md) — cơ
-  chế idempotence/transactions cũng để lại dấu vết ở tầng storage (transaction markers).
-- [`01-write-path.md`](01-write-path.md) — nơi "append vào log" xảy ra trong toàn bộ write path.
-- [`02-read-path.md`](02-read-path.md) — nơi offset index được dùng để phục vụ FetchRequest.
-- [`../01-foundation/11-retention-compaction.md`](../01-foundation/11-retention-compaction.md) — nền tảng khái
-  niệm retention/compaction.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `retention`, `compaction`, `log end offset (LEO)`.
+> [!question]- Delete và compact khác nhau ra sao?
+> Delete bỏ cả segment theo thời gian hoặc kích thước, không quan tâm key. Compact viết lại segment đã đóng, giữ giá trị mới nhất mỗi key. Có thể bật cả hai.
+
+## Tham khảo
+
+- [Topic configs](https://kafka.apache.org/44/configuration/topic-configs/)
+- [Kafka design: log compaction](https://kafka.apache.org/44/design/design/)
+- [Tiered storage](https://kafka.apache.org/44/operations/tiered-storage/)
+- [Upgrade notes](https://kafka.apache.org/44/getting-started/upgrade/)
+
+---
+
+Bài trước: [Rebalancing](04-rebalancing.md) · Bài sau: [Exactly-once](06-exactly-once-idempotence-transactions.md)

@@ -1,271 +1,319 @@
-# Write Path — Producer đến Log
+---
+title: "Write path: từ producer.send() đến log đã replicate"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Write path: từ producer.send() đến log đã replicate
 
-Sau khi đọc file này, bạn sẽ:
-- Truy vết được **toàn bộ hành trình** của 1 record: từ lúc gọi `producer.send()` tới lúc nó nằm an toàn trên
-  đĩa của broker leader **và** đã được replicate sang follower.
-- Hiểu chính xác **`acks=0/1/all` thay đổi thời điểm trả response** ra sao — không chỉ là "mức độ an toàn cao
-  hơn", mà là **latency, throughput, và rủi ro mất dữ liệu thay đổi cụ thể như thế nào** ở từng bước.
-- Biết chính xác **duplicate và loss có thể phát sinh ở bước nào** trong write path — không phải "có thể xảy ra
-  đâu đó", mà là chỉ rõ từng điểm.
-- Hiểu vì sao **batching** là đòn bẩy hiệu năng quan trọng nhất ở write path, và sticky partitioner liên hệ với
-  nó ra sao.
+> [!summary] Tóm tắt 30 giây
+> - `send()` chỉ đưa record vào **bộ đệm của producer**. Một thread nền mới gửi batch đi.
+> - Mọi ghi đều tới **leader** của partition. Follower **tự fetch** từ leader để sao chép.
+> - `acks=all` (mặc định từ Kafka 3.0) trả ack khi **mọi replica trong ISR** đã có record, không phải mọi replica được khai báo.
+> - Consumer chỉ thấy record **dưới high watermark**, tức phần đã được cả ISR sao chép.
+> - Idempotence (mặc định bật) chặn duplicate do **client tự retry**, không chặn việc code của bạn gọi `send()` hai lần.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: 6 bước của write path](#-mental-model-6-bước-của-write-path)
-- [Diagram 1: Write path — happy path high-level](#️-diagram-1-write-path--happy-path-high-level)
-- [Bước 1-2: Serializer + Partition selection](#-bước-1-2-serializer--partition-selection)
-- [Bước 3: Batch accumulation — đòn bẩy throughput lớn nhất](#-bước-3-batch-accumulation--đòn-bẩy-throughput-lớn-nhất)
-- [Bước 4: Request gửi tới broker leader](#-bước-4-request-gửi-tới-broker-leader)
-- [Bước 5: Broker append vào leader log](#-bước-5-broker-append-vào-leader-log)
-- [Bước 6: Follower fetch + ack timing theo `acks`](#-bước-6-follower-fetch--ack-timing-theo-acks)
-- [Diagram 2: Ack path và điểm rủi ro duplicate/loss](#️-diagram-2-ack-path-và-điểm-rủi-ro-duplicateloss)
-- [Retry path cơ bản](#-retry-path-cơ-bản)
-- [⚙️ Key configs](#️-key-configs)
-- [🚨 Failure modes](#-failure-modes)
-- [🔍 Debugging hints](#-debugging-hints)
-- [Trade-off: latency vs throughput vs durability](#️-trade-off-latency-vs-throughput-vs-durability)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Toàn cảnh](#1-toàn-cảnh)
+- [2. Trong producer: serialize, chọn partition, gom batch](#2-trong-producer-serialize-chọn-partition-gom-batch)
+- [3. Gửi request và ghi vào leader log](#3-gửi-request-và-ghi-vào-leader-log)
+- [4. Replication, high watermark và acks](#4-replication-high-watermark-và-acks)
+- [5. Retry, timeout và thứ tự](#5-retry-timeout-và-thứ-tự)
+- [6. Cấu hình](#6-cấu-hình)
+- [7. Tự kiểm chứng](#7-tự-kiểm-chứng)
+- [8. Ví dụ TypeScript và NestJS](#8-ví-dụ-typescript-và-nestjs)
+- [9. Failure mode và cách debug](#9-failure-mode-và-cách-debug)
+- [10. Lỗi thường gặp](#10-lỗi-thường-gặp)
+- [11. Mini scenario](#11-mini-scenario)
+- [12. Câu hỏi phỏng vấn](#12-câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: 6 bước của write path
-
-Một record không "bay thẳng" từ producer vào đĩa broker. Nó đi qua **6 bước tuần tự**, và hiểu rõ từng bước là
-điều kiện để trả lời đúng bất kỳ câu hỏi nào về latency/throughput/duplicate/loss ở phía producer:
-
-1. **Serialize** — record (key, value, headers) được serialize thành byte array.
-2. **Partition selection** — partitioner quyết định record thuộc partition nào (đã nói ở
-   [`../01-foundation/04-producers.md`](../01-foundation/04-producers.md)).
-3. **Batch accumulation** — record được xếp vào 1 batch trong bộ nhớ (RecordAccumulator), chờ tới khi đầy hoặc
-   hết `linger.ms`.
-4. **Request gửi đi** — background I/O thread gửi batch (dưới dạng ProduceRequest) tới broker đang giữ leader
-   của partition đó.
-5. **Broker append** — leader ghi batch vào log trên đĩa (sequential write, xem
-   [`05-storage-segments-indexes.md`](05-storage-segments-indexes.md)).
-6. **Ack theo cấu hình `acks`** — leader trả response về producer **tại thời điểm khác nhau** tùy `acks=0/1/all`.
-
-📌 Điểm quan trọng nhất: bước 1-3 diễn ra **trên máy producer**, hoàn toàn không tốn round-trip mạng — đây là lý
-do vì sao batching gần như miễn phí về latency (chỉ tốn thời gian chờ `linger.ms`, không tốn network round-trip
-thêm).
-
-## 🗺️ Diagram 1: Write path — happy path high-level
+## 1. Toàn cảnh
 
 ```mermaid
 flowchart LR
-    APP["App code<br/>send()"] --> SER["Serializer"]
-    SER --> PART["Partitioner"]
-    PART --> BATCH["Batch<br/>(RecordAccumulator)"]
-    BATCH --> IO["Background<br/>I/O thread"]
-    IO --> LEADER["Broker Leader<br/>append to log"]
-    LEADER --> FOLLOWER["Follower<br/>replicate"]
-    LEADER -.ack theo acks.-> APP
+    A["send()"] --> S["Serializer"]
+    S --> P["Partitioner"]
+    P --> B["Record accumulator<br/>batch theo partition"]
+    B --> IO["Sender thread"]
+    IO -- "Produce request" --> L["Leader log"]
+    F["Follower"] -- "Fetch request" --> L
+    L -- "response theo acks" --> IO
+    IO -- "resolve Future / Promise" --> A
 ```
 
-- Từ `send()` tới lúc record nằm trong batch (4 bước đầu) là **đồng bộ và nhanh** (chỉ là thao tác bộ nhớ) — bản
-  thân `send()` **không đợi** broker phản hồi, nó trả về ngay một `Future`.
-- Việc gửi batch qua mạng và chờ ack là **bất đồng bộ**, chạy trên 1 thread nền riêng — đây là lý do vì sao
-  không xử lý lỗi qua callback/Future là nguồn gốc phổ biến nhất của **silent data loss** (đã nhắc ở
-  [`../01-foundation/04-producers.md`](../01-foundation/04-producers.md)).
-- Follower replicate (bên phải) diễn ra **song song hoặc sau** khi leader append — thời điểm chính xác quyết
-  định bởi `acks`, xem Bước 6 bên dưới.
+| Bước | Ở đâu | Có tốn network không |
+|---|---|---|
+| Serialize key, value, headers | Producer | Không (trừ lần đầu lấy schema từ Schema Registry) |
+| Chọn partition | Producer | Không (cần metadata đã cache) |
+| Gom batch, nén | Producer | Không |
+| Gửi Produce request | Producer tới leader | Có |
+| Append vào log | Leader | Không |
+| Replicate | Follower fetch từ leader | Có |
+| Trả response | Leader tới producer | Có |
 
-## 🔢 Bước 1-2: Serializer + Partition selection
+## 2. Trong producer: serialize, chọn partition, gom batch
 
-- **Serializer**: chuyển key/value từ object trong code (ví dụ `String`, `Avro`, `JSON`) thành byte array —
-  đây là bước **thuần túy cục bộ**, không liên quan I/O. Lỗi serializer (ví dụ schema không khớp) fail ngay tại
-  đây, **trước khi** record kịp vào batch — đây là failure sớm và an toàn (không tạo ra byte rác trên broker).
-- **Partition selection**: dựa trên key (hash) hoặc sticky partitioner (không key). Quyết định này **cố định
-  vĩnh viễn** cho record đó — 1 khi đã chọn partition 3, record sẽ luôn nằm ở partition 3, không có "sửa lại"
-  sau này.
+### 2.1. Serialize
 
-## 📦 Bước 3: Batch accumulation — đòn bẩy throughput lớn nhất
+Kafka chỉ biết **mảng byte**. Lỗi serialize (sai schema, object không chuyển được) xảy ra ngay trong producer, trước khi có gì rời khỏi máy. Đây là loại lỗi rẻ nhất.
 
-Đây là bước quan trọng nhất để hiểu vì sao Kafka đạt throughput cao dù mỗi request có network round-trip:
+### 2.2. Chọn partition
 
-- Nhiều record **cùng đích tới 1 partition** được gom vào **1 batch** trong bộ nhớ trước khi gửi đi — thay vì
-  gửi 1 network request cho mỗi record, Kafka gửi 1 request chứa **hàng nghìn record** cùng lúc.
-- Batch được "đóng" (sẵn sàng gửi) khi: **`batch.size` đầy** HOẶC **`linger.ms` hết hạn** — cái nào tới trước.
-- 💡 Hệ quả trade-off cốt lõi: `linger.ms` cao hơn → batch lớn hơn trung bình → throughput tốt hơn, nhưng
-  **mỗi record phải chờ lâu hơn trước khi được gửi** → latency (từ góc nhìn "khi nào record rời khỏi producer")
-  tăng theo.
-- **Sticky partitioner** (đã nói ở `../01-foundation/07-producer-configs-and-delivery-behavior.md`) tồn tại
-  chính xác để bảo vệ hiệu quả batching cho record **không có key**: nếu dùng round-robin thuần túy (1 message
-  → 1 partition khác nhau), mỗi partition sẽ nhận rất ít record trong mỗi chu kỳ `linger.ms` → batch nhỏ, mất đi
-  lợi ích của batching. Sticky partitioner "dồn" nhiều record liên tiếp vào cùng 1 partition trong 1 chu kỳ
-  batch, giữ batch đủ lớn.
+| Trường hợp | Java client 4.x làm gì |
+|---|---|
+| Chỉ định `partition` khi gửi | Dùng đúng partition đó |
+| Có key | `murmur2(key) mod số partition` |
+| Không có key | **Sticky**: dồn record vào một partition đến khi đủ khoảng `batch.size` byte rồi đổi (KIP-794), ưu tiên broker đang phản hồi nhanh hơn |
 
-## 📡 Bước 4: Request gửi tới broker leader
+Partition đã chọn là vĩnh viễn: record không bao giờ được chuyển sang partition khác. Công thức theo key phụ thuộc **số partition**, nên tăng partition làm cùng một key rơi vào chỗ mới (xem [Partition strategy](../03-design-and-architecture/02-partition-strategy.md)).
 
-- Background I/O thread gửi batch dưới dạng **ProduceRequest** duy nhất tới broker đang giữ **leader** của
-  partition đó — producer **luôn** biết leader hiện tại nhờ metadata cache (cập nhật định kỳ hoặc khi có lỗi
-  "not leader").
-- Producer **không bao giờ** gửi trực tiếp tới follower — đây là lý do "leader-based write" là mental model bắt
-  buộc phải nhớ khi debug bất kỳ vấn đề write path nào.
-- Nhiều batch (tới các partition/broker khác nhau) có thể **đang bay trên mạng cùng lúc** — số lượng request
-  đồng thời tới cùng 1 broker connection bị giới hạn bởi `max.in.flight.requests.per.connection`.
+> [!warning] Client khác nhau có thể hash khác nhau
+> Java client và `@confluentinc/kafka-javascript` (mặc định `murmur2_random`) cho cùng kết quả. Các client dựa trên librdkafka ở ngôn ngữ khác thường mặc định `consistent_random` (CRC32). Khi nhiều ngôn ngữ cùng ghi một topic, hãy kiểm tra cấu hình `partitioner`.
 
-## 💾 Bước 5: Broker append vào leader log
+### 2.3. Record accumulator
 
-- Leader nhận ProduceRequest, ghi **toàn bộ batch** vào cuối file log hiện tại (segment đang active) bằng
-  **sequential write** — không ghi từng record riêng lẻ, không random-access write. Đây chính là lý do Kafka
-  đạt throughput ghi cao hơn nhiều so với việc tưởng tượng "ghi từng dòng vào database" (chi tiết cơ chế storage
-  ở [`05-storage-segments-indexes.md`](05-storage-segments-indexes.md)).
-- Ngay khi append xong (trước cả khi flush xuống đĩa vật lý bắt buộc, tùy hệ điều hành/page cache), leader đã có
-  **Log End Offset (LEO)** mới — đây là điểm bắt đầu để follower có thể fetch phần dữ liệu mới này.
+Record cùng partition được xếp vào một batch trong bộ nhớ (`buffer.memory`, mặc định 32 MiB). Batch được gửi khi một trong hai điều kiện đến trước:
 
-## 📶 Bước 6: Follower fetch + ack timing theo `acks`
+- batch đạt `batch.size` (mặc định 16 KiB), hoặc
+- đã chờ đủ `linger.ms` (mặc định **5 ms từ Kafka 4.0**, trước đó là 0).
 
-Follower **chủ động fetch** dữ liệu mới từ leader (giống hệt cách 1 consumer bình thường đọc dữ liệu — không có
-cơ chế "push" đặc biệt nào cho replication). Thời điểm leader trả ack về producer phụ thuộc hoàn toàn vào
-`acks`:
+Khi broker đang bận và chưa gửi được, batch tiếp tục đầy thêm: tải càng cao thì batch tự lớn hơn. Nén (`compression.type`) áp dụng cho **cả batch**, nên batch lớn thì nén tốt hơn.
 
-| `acks` | Leader trả ack khi nào | Ý nghĩa durability | Latency | Rủi ro mất dữ liệu |
-|---|---|---|---|---|
-| `0` | Ngay khi gửi request đi, **không chờ broker phản hồi gì** | Không đảm bảo gì | Thấp nhất | Cao nhất — mất mạng/broker chết là mất luôn, producer thậm chí không biết |
-| `1` | Ngay khi **leader** append xong vào log của chính nó | Chỉ đảm bảo leader có bản ghi | Trung bình | Nếu leader chết **trước khi** follower kịp fetch bản ghi mới nhất, dữ liệu mất dù producer đã nhận ack thành công |
-| `all` (`-1`) | Khi **toàn bộ ISR** (không chỉ leader) đã xác nhận có bản ghi | Đảm bảo mạnh nhất (miễn ISR còn sống) | Cao nhất | Chỉ mất nếu **toàn bộ ISR** chết cùng lúc trước khi client tiếp theo đọc được |
+Bộ đệm đầy (sản xuất nhanh hơn gửi) thì `send()` bị **chặn** tối đa `max.block.ms` (60 giây) rồi báo lỗi. Đây là backpressure của producer.
 
-⚠️ Điểm dễ hiểu nhầm nhất: `acks=all` **không có nghĩa là chờ mọi replica** — nó chờ mọi replica **trong ISR**
-tại thời điểm đó. Nếu ISR đã shrink (một số follower rớt khỏi ISR vì lag quá xa), `acks=all` chỉ còn chờ các
-replica còn lại trong ISR — có thể chỉ còn lại chính leader nếu ISR shrink xuống 1. Chi tiết cơ chế ISR ở
-[`03-replication-isr-leader-election.md`](03-replication-isr-leader-election.md).
+## 3. Gửi request và ghi vào leader log
 
-## 🗺️ Diagram 2: Ack path và điểm rủi ro duplicate/loss
+- Producer biết leader của từng partition nhờ **metadata**. Gửi nhầm broker sẽ nhận `NOT_LEADER_OR_FOLLOWER`, client refresh metadata và gửi lại.
+- Một request có thể chứa batch của nhiều partition mà broker đó làm leader.
+- `max.in.flight.requests.per.connection` (mặc định 5) giới hạn số request chưa được trả lời trên một kết nối.
+- Leader kiểm tra batch (CRC, kích thước `max.message.bytes`, quyền, producer ID và sequence) rồi **append** vào cuối segment đang active.
+
+"Append" nghĩa là ghi vào **page cache** của hệ điều hành. Mặc định Kafka **không `fsync`** từng record. Độ bền đến từ việc có **nhiều bản sao trên nhiều máy**, không đến từ việc ép xuống đĩa. Nếu mọi replica mất điện cùng lúc trước khi OS flush, dữ liệu vừa ack vẫn có thể mất. Đó là lý do nên đặt replica ở các rack hoặc availability zone khác nhau (`broker.rack`).
+
+## 4. Replication, high watermark và acks
+
+Mỗi replica có **LEO** (log end offset: offset kế tiếp sẽ ghi). **High watermark (HW)** là mốc mà mọi replica trong ISR đã đạt tới. Consumer chỉ đọc được record **dưới HW**.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
     participant L as Leader
-    participant F as Follower
-
-    P->>L: ProduceRequest (batch)
-    L->>L: append vào log (LEO tăng)
-    alt acks=1
-        L-->>P: ack (đã trả về, follower CHƯA chắc fetch xong)
+    participant F as Follower trong ISR
+    P->>L: Produce offset 10
+    L->>L: append, LEO = 11
+    Note over L: HW vẫn là 10
+    alt acks = 1
+        L-->>P: ack ngay
     end
-    F->>L: fetch (đọc dữ liệu mới)
-    L->>F: dữ liệu mới
-    alt acks=all
-        L-->>P: ack (chỉ sau khi follower trong ISR xác nhận)
+    F->>L: Fetch từ offset 10
+    L-->>F: record 10
+    F->>F: append, LEO = 11
+    F->>L: Fetch từ offset 11
+    Note over L: Follower đã có record 10, HW = 11
+    alt acks = all
+        L-->>P: ack
     end
 ```
 
-- Với `acks=1`: khoảng thời gian giữa "leader append" và "follower fetch xong" là **cửa sổ rủi ro mất dữ liệu**
-  — nếu leader chết đúng lúc đó, dữ liệu đã ack cho producer nhưng chưa kịp tồn tại ở bất kỳ replica nào khác.
-- Với `acks=all`: ack chỉ được trả về **sau** khi follower trong ISR xác nhận — cửa sổ rủi ro này về cơ bản
-  không còn (trừ khi toàn bộ ISR chết cùng lúc).
-- 📌 Đây là bằng chứng cụ thể cho câu nói "acks=all mạnh hơn acks=1" — nó không phải một khẩu hiệu, mà là do
-  **thời điểm ack dịch chuyển ra sau bước replicate**, thu hẹp cửa sổ rủi ro.
+Leader biết follower đã có record 10 khi follower **hỏi tiếp từ offset 11**. Không có message xác nhận riêng.
 
-## 🔁 Retry path cơ bản
-
-Khi producer không nhận được ack đúng hạn (timeout) hoặc nhận lỗi retryable (ví dụ "not leader" do vừa
-failover), nó sẽ **retry** gửi lại batch đó — số lần retry giới hạn bởi `retries`
-(`../01-foundation/07-producer-configs-and-delivery-behavior.md` đã nói chi tiết). Điều quan trọng ở write path:
-
-- Producer **không có cách nào chắc chắn** biết request trước đó đã thực sự thành công hay chưa khi gặp timeout
-  — timeout không đồng nghĩa với thất bại, có thể request đã thành công nhưng response bị mất trên đường về.
-- Nếu không bật `enable.idempotence`, retry này **có thể tạo duplicate** trên leader log (leader append batch
-  lần 2, dù lần 1 đã thành công).
-- Nếu bật `enable.idempotence`, broker dùng **producer ID + sequence number** để nhận diện batch đã append rồi,
-  loại bỏ duplicate ở cấp broker (cơ chế chi tiết ở
-  [`06-exactly-once-idempotence-transactions.md`](06-exactly-once-idempotence-transactions.md)).
-
-## ⚙️ Key configs
-
-| Config | Ảnh hưởng ở write path | Trade-off | Failure mode khi cấu hình sai |
+| `acks` | Leader trả lời khi | Mất dữ liệu khi | Dùng cho |
 |---|---|---|---|
-| `acks` | Thời điểm broker trả ack (bước 6) | Durability vs latency | `acks=1` mất dữ liệu khi leader chết đúng lúc chưa kịp replicate |
-| `linger.ms` / `batch.size` | Kích thước/thời gian gom batch (bước 3) | Throughput vs per-record latency | Đặt `linger.ms` cao trong hệ thống cần latency thấp → producer bị "chậm cảm giác" dù throughput tốt |
-| `max.in.flight.requests.per.connection` | Số ProduceRequest đồng thời (bước 4) | Throughput vs ordering risk khi retry | >1 + retry + không idempotence → 2 batch có thể ghi sai thứ tự gửi ban đầu |
-| `retries` + `delivery.timeout.ms` | Số lần và tổng thời gian thử lại khi request thất bại (retry path) | Khả năng chịu lỗi tạm thời vs latency worst-case | Retry vô hạn/timeout quá dài khiến producer "treo" lâu khi broker gặp sự cố kéo dài |
-| `enable.idempotence` | Loại bỏ duplicate do retry ở đúng 1 partition (retry path) | An toàn hơn, nhưng ép `acks=all`, giới hạn in-flight ≤ 5 | Không giải quyết duplicate từ retry ở tầng ứng dụng (gọi lại `send()` 2 lần) |
+| `0` | Không trả lời, producer gửi xong là coi như thành công | Bất kỳ lỗi nào, producer không hề biết | Telemetry chấp nhận mất. Không dùng được với idempotence |
+| `1` | Leader đã append | Leader chết trước khi follower kịp fetch | Log ít quan trọng |
+| `all` (`-1`) | Mọi replica **trong ISR** đã có | Mọi bản sao trong ISR mất cùng lúc | Mặc định, dữ liệu nghiệp vụ |
 
-## 🚨 Failure modes
+`acks=all` phải đi cùng `min.insync.replicas`. Công thức hay dùng: replication factor 3, `min.insync.replicas=2`. Khi ISR nhỏ hơn mức này, leader từ chối ghi với `NOT_ENOUGH_REPLICAS`. Chi tiết ở [Replication, ISR, leader election](03-replication-isr-leader-election.md).
 
-| Sự kiện | Điều gì thực sự xảy ra | Hệ quả |
+## 5. Retry, timeout và thứ tự
+
+### 5.1. Timeout không có nghĩa là thất bại
+
+Producer gửi, broker append, response bị mất trên đường về. Producer không phân biệt được với "broker chưa nhận". Nó retry, và nếu không có cơ chế chống trùng thì log có hai bản.
+
+`enable.idempotence=true` (mặc định từ 3.0) giải quyết: mỗi producer có **producer ID**, mỗi record có **sequence number** theo từng partition, broker bỏ batch đã ghi. Chi tiết ở [Exactly-once](06-exactly-once-idempotence-transactions.md).
+
+### 5.2. Ba timeout lồng nhau
+
+| Config | Mặc định | Giới hạn cái gì |
 |---|---|---|
-| Leader chết ngay sau khi append, trước khi follower fetch xong (`acks=1`) | Producer đã nhận ack "thành công", nhưng bản ghi chỉ tồn tại trên leader cũ (nay đã chết) | **Mất dữ liệu đã được xác nhận thành công** — nguy hiểm vì producer tưởng an toàn |
-| Timeout trên đường đi response về, dù broker đã append thành công | Producer coi là thất bại, tiến hành retry | Nếu không có `enable.idempotence` → **duplicate** trên log |
-| `max.in.flight.requests.per.connection > 1`, không idempotence, batch đầu phải retry | Batch thứ 2 (gửi sau nhưng thành công trước) được append trước batch đầu (retry xong sau) | **Ordering bị đảo** trong cùng 1 partition |
-| ISR shrink còn lại chỉ leader, vẫn dùng `acks=all` | Ack chỉ chờ chính leader (vì ISR chỉ còn 1 thành viên) | Durability thực tế giảm về mức gần giống `acks=1`, dù cấu hình là `acks=all` |
+| `request.timeout.ms` | 30 s | Một lần request chờ response |
+| `delivery.timeout.ms` | 120 s | Toàn bộ từ lúc `send()` tới lúc báo thành công hoặc thất bại, gồm linger và mọi lần retry |
+| `max.block.ms` | 60 s | `send()` bị chặn khi chờ metadata hoặc bộ đệm |
 
-## 🔍 Debugging hints
+`retries` mặc định là 2147483647. Nên điều khiển bằng `delivery.timeout.ms`, không chỉnh `retries`.
 
-- Thấy **duplicate record** ở cùng partition, cùng key, timestamp gần nhau → nghi ngờ retry không idempotent;
-  kiểm tra log producer có lỗi timeout/retryable error tại đúng thời điểm đó không.
-- Thấy **produce latency tăng đột biến** dù throughput ổn định → kiểm tra `acks` (đổi sang `all` gần đây?) và
-  kích thước ISR hiện tại (ISR shrink khiến broker phải chờ replica chậm).
-- Thấy **throughput thấp bất thường dù CPU/network còn dư** → kiểm tra `linger.ms`/`batch.size` có đang quá nhỏ
-  so với traffic thực tế không (batch quá nhỏ = quá nhiều request nhỏ lẻ).
-- Nghi ngờ **ordering bị đảo** trong 1 partition → kiểm tra `max.in.flight.requests.per.connection` và
-  `enable.idempotence` cùng lúc — chỉ nguy hiểm khi in-flight > 1 **và** không idempotence.
+### 5.3. Thứ tự
 
-## ⚖️ Trade-off: latency vs throughput vs durability
+| Cấu hình | Retry có đảo thứ tự trong partition không |
+|---|---|
+| Idempotence bật, in-flight tối đa 5 | Không |
+| Idempotence tắt, in-flight lớn hơn 1 | Có thể |
+| Idempotence tắt, in-flight bằng 1 | Không, nhưng throughput thấp |
 
-- ✅ `acks=0`: latency thấp nhất, throughput cao nhất theo góc nhìn producer.
-  ❌ Không có gì đảm bảo — phù hợp duy nhất cho dữ liệu chấp nhận mất (metrics tần suất cao, log không quan
-  trọng).
-- ✅ `acks=1`: cân bằng hợp lý cho phần lớn hệ thống không cần durability tuyệt đối.
-  ❌ Vẫn có cửa sổ rủi ro mất dữ liệu khi leader chết đúng lúc chưa kịp replicate.
-- ✅ `acks=all` (+ ISR đủ lớn): durability mạnh nhất Kafka có thể cung cấp.
-  ❌ Latency cao hơn, và **chỉ mạnh khi ISR thực sự đủ lớn** — cấu hình `acks=all` với `min.insync.replicas=1`
-  gần như vô nghĩa về mặt durability bổ sung.
+> [!warning] Đổi từ Kafka 4.0
+> Nếu bật idempotence mà đặt in-flight lớn hơn 5, client báo lỗi cấu hình. Nó không còn tự tắt idempotence một cách im lặng.
 
-## 🧪 Mini scenarios
+## 6. Cấu hình
 
-**Scenario 1 — Low latency (chấp nhận rủi ro):**
-Hệ thống ghi nhận sự kiện "user click quảng cáo" để phục vụ dashboard gần-real-time. Team chọn `acks=1`,
-`linger.ms=5` (rất thấp), chấp nhận rủi ro mất một tỷ lệ nhỏ dữ liệu nếu leader chết bất ngờ — đổi lấy latency
-ghi thấp nhất có thể, vì giá trị mỗi sự kiện riêng lẻ không cao.
+| Config | Mặc định (4.4) | Quyết định gì | Trade-off | Đặt sai thì |
+|---|---|---|---|---|
+| `acks` | `all` | Khi nào coi là ghi xong | Latency đổi lấy độ bền | `1` mất record đã ack khi leader chết |
+| `enable.idempotence` | `true` | Chống trùng do retry | Gần như miễn phí | Tắt đi thì có duplicate và đảo thứ tự |
+| `linger.ms` | `5` | Chờ gom batch | Vài ms đổi lấy throughput | Quá cao thì latency tăng khi tải thấp |
+| `batch.size` | `16384` | Trần của một batch | Bộ nhớ đổi lấy throughput | Quá nhỏ thì nhiều request vụn |
+| `compression.type` | `none` | Nén batch | CPU đổi lấy network và đĩa | Để `none` với JSON lớn là lãng phí |
+| `buffer.memory` | `33554432` | Tổng bộ đệm | Hấp thụ đợt tăng tải | Đầy thì `send()` bị chặn |
+| `max.request.size` | `1048576` | Trần một request và một record chưa nén | | Record lớn bị từ chối ngay ở client |
+| `delivery.timeout.ms` | `120000` | Hạn chót của một lần gửi | Chịu lỗi lâu đổi lấy báo lỗi muộn | Quá ngắn thì failover bình thường cũng thành lỗi |
 
-**Scenario 2 — High durability (giao dịch tài chính):**
-Hệ thống ghi nhận giao dịch chuyển tiền nội bộ. Team chọn `acks=all`, `min.insync.replicas=2` (trên replication
-factor 3), `enable.idempotence=true`, chấp nhận latency ghi cao hơn để đảm bảo **không mất giao dịch** kể cả khi
-1 broker chết đột ngột.
+## 7. Tự kiểm chứng
 
-**Scenario 3 — Retry gây unexpected behavior:**
-Producer gửi 2 batch liên tiếp tới cùng 1 partition với `max.in.flight.requests.per.connection=5`, không bật
-`enable.idempotence`. Batch đầu gặp lỗi mạng thoáng qua và phải retry, trong khi batch thứ 2 (gửi ngay sau đó)
-lại thành công ngay lần đầu. Kết quả: batch thứ 2 được leader append **trước** batch đầu — 2 event vốn cần đúng
-thứ tự (ví dụ `OrderCreated` rồi `OrderUpdated` cùng key) bị đảo ngược trên log. ❌ Nguyên nhân gốc: in-flight > 1
-kết hợp không idempotence — bật `enable.idempotence=true` sẽ loại bỏ hoàn toàn rủi ro này nhờ sequence number.
+Đã chạy trên `confluentinc/cp-kafka:7.8.7` (nền Apache Kafka 3.8, một broker).
 
-## 🎤 Interview lens
+**Batching và nén.** 200 000 record 1 KiB, `acks=all`:
 
-**"Producer gọi `send()` xong thì dữ liệu đã an toàn trên Kafka chưa?"**
-> Trả lời tốt: "Chưa chắc — `send()` trả về ngay lập tức một `Future`/callback, còn việc dữ liệu có thực sự an
-> toàn hay không phụ thuộc vào `acks` và việc code có xử lý callback đúng cách hay không. Với `acks=1`, dữ liệu
-> có thể mất nếu leader chết ngay sau khi ack nhưng trước khi follower kịp replicate. Chỉ `acks=all` với ISR đủ
-> lớn mới đảm bảo mức durability mạnh."
+```bash
+kafka-producer-perf-test --topic demo --num-records 200000 --record-size 1024 --throughput -1 \
+  --producer-props bootstrap.servers=localhost:9092 acks=all linger.ms=0
+# 34674 records/sec, latency trung bình 705 ms
 
-**"Vì sao batching không làm chậm latency nhiều như người ta tưởng?"**
-> Trả lời tốt: "Vì phần lớn công đoạn (serialize, chọn partition, xếp vào batch) diễn ra hoàn toàn cục bộ trên
-> producer, không tốn network round-trip. Cái giá thực sự của batching chỉ là thời gian chờ `linger.ms` — và
-> con số này thường rất nhỏ (vài ms) so với latency mạng, nên đổi lại throughput tăng đáng kể gần như miễn phí."
+kafka-producer-perf-test --topic demo --num-records 200000 --record-size 1024 --throughput -1 \
+  --producer-props bootstrap.servers=localhost:9092 acks=all linger.ms=20 batch.size=131072 compression.type=lz4
+# 49056 records/sec, latency trung bình 93 ms
+```
 
-## ✅ Key takeaways
+Batch lớn hơn làm latency **giảm**, vì khi producer đang bão hoà, record chủ yếu chờ trong hàng đợi. Đây là số đo trên một máy, một lần chạy: hãy đo lại trên hệ của bạn.
 
-- Write path gồm 6 bước: serialize → chọn partition → gom batch → gửi request → leader append → ack theo
-  `acks`. 4 bước đầu diễn ra cục bộ trên producer, không tốn network round-trip.
-- `acks` quyết định **thời điểm** broker trả ack — không phải "mức an toàn" trừu tượng, mà là dịch chuyển cụ thể
-  cửa sổ rủi ro mất dữ liệu.
-- Batching gần như miễn phí về latency vì nó diễn ra cục bộ; sticky partitioner tồn tại để bảo vệ hiệu quả
-  batching cho record không key.
-- Duplicate phát sinh từ retry khi không có idempotence; ordering bị phá khi in-flight > 1 kết hợp retry và
-  không idempotence.
+**Nhìn batch trên đĩa.** Producer mặc định đã gắn producer ID và sequence:
 
-## 🔗 Xem tiếp / Liên kết liên quan
+```bash
+kafka-dump-log --files /var/lib/kafka/data/demo-0/00000000000000000000.log
+# baseOffset: 0 lastOffset: 6 count: 7 baseSequence: 0 lastSequence: 6 producerId: 21 producerEpoch: 0 ...
+# baseOffset: 7 lastOffset: 13 count: 7 baseSequence: 7 lastSequence: 13 producerId: 21 producerEpoch: 0 ...
+```
 
-- Tiếp theo: [`02-read-path.md`](02-read-path.md) — hành trình ngược lại, dữ liệu đi từ log tới consumer.
-- [`03-replication-isr-leader-election.md`](03-replication-isr-leader-election.md) — chi tiết ISR/leader election
-  quyết định `acks=all` thực sự an toàn tới đâu.
-- [`05-storage-segments-indexes.md`](05-storage-segments-indexes.md) — vì sao "append vào log" lại nhanh tới
-  vậy (sequential write).
-- [`../01-foundation/07-producer-configs-and-delivery-behavior.md`](../01-foundation/07-producer-configs-and-delivery-behavior.md)
-  — nền tảng config phía producer.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `ISR`, `sticky partitioner`, `in-flight requests`.
+**Record quá lớn.** Topic có `max.message.bytes=200`, gửi 500 byte thì nhận `RecordTooLargeException`.
+
+## 8. Ví dụ TypeScript và NestJS
+
+Client dùng API tương thích KafkaJS của `@confluentinc/kafka-javascript` (chưa chạy trong lần kiểm chứng này). Lưu ý client này để `idempotent: false` mặc định, khác Java client.
+
+```ts
+import { KafkaJS } from '@confluentinc/kafka-javascript';
+
+const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: ['localhost:9092'] } });
+
+const producer = kafka.producer({
+  kafkaJS: { idempotent: true, acks: -1, compression: KafkaJS.CompressionTypes.LZ4 },
+  'linger.ms': 10,
+  'delivery.timeout.ms': 120_000,
+});
+
+await producer.connect();
+
+export async function publishOrderPaid(order: { id: string; total: number }) {
+  // await để lỗi nổi lên đúng chỗ gọi
+  const [meta] = await producer.send({
+    topic: 'order-events',
+    messages: [{ key: order.id, value: JSON.stringify({ type: 'OrderPaid', ...order }) }],
+  });
+  return { partition: meta.partition, offset: meta.baseOffset };
+}
+
+process.on('SIGTERM', async () => {
+  await producer.disconnect(); // gửi nốt record còn trong bộ đệm
+  process.exit(0);
+});
+```
+
+Trong NestJS, transporter `Transport.KAFKA` dùng thư viện `kafkajs` (chưa chạy):
+
+```ts
+import { Inject, Injectable, Module } from '@nestjs/common';
+import { ClientKafka, ClientsModule, Transport } from '@nestjs/microservices';
+import { lastValueFrom } from 'rxjs';
+
+@Injectable()
+export class OrderPublisher {
+  constructor(@Inject('KAFKA') private readonly client: ClientKafka) {}
+
+  async paid(orderId: string, total: number): Promise<void> {
+    // emit() trả Observable: phải chờ nó, nếu không lỗi ghi bị bỏ qua
+    await lastValueFrom(this.client.emit('order-events', { key: orderId, value: { total } }));
+  }
+}
+
+@Module({
+  imports: [
+    ClientsModule.register([
+      { name: 'KAFKA', transport: Transport.KAFKA, options: { client: { brokers: ['localhost:9092'] } } },
+    ]),
+  ],
+  providers: [OrderPublisher],
+  exports: [OrderPublisher],
+})
+export class MessagingModule {}
+```
+
+## 9. Failure mode và cách debug
+
+| Sự cố | Điều xảy ra | Cách nhận ra và xử lý |
+|---|---|---|
+| Leader chết sau ack, `acks=1` | Record mất | Chỉ phòng được: `acks=all` + `min.insync.replicas=2` |
+| Response mất, idempotence tắt | Duplicate | Hai record giống nhau ở hai offset. Bật idempotence |
+| ISR dưới `min.insync.replicas` | `NOT_ENOUGH_REPLICAS` | `kafka-topics --describe --under-min-isr-partitions` |
+| Bộ đệm đầy | `send()` chặn rồi lỗi | Metric `buffer-available-bytes`, broker chậm hoặc tải vượt khả năng |
+| Latency produce tăng | Follower chậm hoặc đĩa bận | Metric broker `RemoteTimeMs` (chờ replica) và `LocalTimeMs` (ghi đĩa) của request Produce |
+| Throughput thấp dù còn CPU | Batch nhỏ | Metric `batch-size-avg`, `records-per-request-avg` |
+
+## 10. Lỗi thường gặp
+
+❌ Gọi `send()` rồi bỏ qua kết quả. Lỗi ghi biến mất, dữ liệu "mất" mà không có log nào.
+
+✅ `await` Promise (hoặc xử lý callback), log và có phương án cho record không gửi được (ví dụ [outbox pattern](../03-design-and-architecture/08-kafka-for-microservices.md)).
+
+❌ Tự viết vòng retry gọi lại `send()` khi timeout. Mỗi lần gọi lại là một record **mới** với sequence mới.
+
+✅ Để client retry, chỉnh `delivery.timeout.ms`. Consumer vẫn nên idempotent theo một `eventId`.
+
+❌ `acks=all` nhưng để `min.insync.replicas=1`.
+
+✅ Đặt ở cấp topic hoặc cluster: RF 3, `min.insync.replicas=2`.
+
+❌ Tạo producer mới cho mỗi request HTTP.
+
+✅ Một producer dùng chung cho cả process: batching và idempotence chỉ có ý nghĩa khi producer sống lâu.
+
+## 11. Mini scenario
+
+**Sự kiện click quảng cáo (20 000 event/giây, mất 0,1% chấp nhận được).** `acks=1`, `linger.ms=20`, `compression.type=lz4`. Vì sao không `acks=0`: vẫn muốn biết khi broker từ chối ghi. Lưu ý idempotence phải tắt khi `acks=1`.
+
+**Giao dịch chuyển tiền nội bộ.** RF 3 trên 3 zone, `min.insync.replicas=2`, giữ `acks=all` và idempotence. Mất một broker: vẫn ghi được. Mất hai: ngừng ghi, producer lỗi sau `delivery.timeout.ms`, ứng dụng giữ sự kiện trong bảng outbox.
+
+**Đảo thứ tự khó hiểu.** Một service cũ đặt `enable.idempotence=false`, in-flight 5. Sau đợt mạng chập chờn, `OrderUpdated` nằm trước `OrderCreated` cùng key. Sửa: bật lại idempotence.
+
+## 12. Câu hỏi phỏng vấn
+
+> [!question]- `send()` trả về rồi thì dữ liệu đã an toàn chưa?
+> Chưa. Record mới nằm trong bộ đệm. Chỉ khi Promise/Future hoàn thành với `acks=all` và ISR đủ lớn (`min.insync.replicas` từ 2) thì mới chịu được việc mất một broker.
+
+> [!question]- Vì sao consumer không thấy record ngay khi leader vừa ghi?
+> Consumer chỉ đọc dưới high watermark. Record phải được cả ISR sao chép trước, để một lần failover không làm "biến mất" record mà consumer đã đọc.
+
+> [!question]- Kafka không fsync thì dựa vào đâu để bền?
+> Dựa vào replication trên nhiều máy, nhiều rack. Rủi ro còn lại là nhiều máy mất điện đồng thời. Ép fsync được (`flush.messages`) nhưng trả giá lớn về throughput.
+
+> [!question]- Tăng `linger.ms` có luôn làm tăng latency không?
+> Không. Khi tải thấp thì có, tối đa khoảng bằng `linger.ms`. Khi producer đang bão hoà, batch lớn hơn giảm số request và giảm thời gian chờ trong hàng đợi, latency tổng có thể giảm.
+
+## Tham khảo
+
+- [Producer configs](https://kafka.apache.org/44/configuration/producer-configs/)
+- [Kafka design: producer, replication, delivery semantics](https://kafka.apache.org/44/design/design/)
+- [Confluent JavaScript client: migration từ KafkaJS](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/MIGRATION.md)
+- [NestJS: Kafka microservice](https://docs.nestjs.com/microservices/kafka)
+
+---
+
+Bài trước: [Retention và compaction](../01-foundation/11-retention-compaction.md) · Bài sau: [Read path](02-read-path.md)

@@ -1,238 +1,166 @@
-# Anti-patterns
+---
+title: "Anti-pattern khi dùng Kafka"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Anti-pattern khi dùng Kafka
 
-Sau khi đọc xong, bạn sẽ:
-- Nhận diện được **11 anti-pattern phổ biến nhất** khi dùng Kafka trong production.
-- Hiểu **vì sao team dễ rơi vào từng anti-pattern** — phần lớn không phải do thiếu hiểu biết, mà do áp lực
-  ngắn hạn hợp lý tại thời điểm quyết định.
-- Biết **khi nào hậu quả mới thực sự lộ ra** — nhiều anti-pattern trông vô hại lúc đầu, chỉ gây đau khi scale.
-- Có **migration path cụ thể** để sửa, không chỉ biết "đừng làm vậy".
+> [!summary] Tóm tắt 30 giây
+> - Anti-pattern thường là quyết định **hợp lý lúc đầu**, đau khi traffic hoặc số đội tăng.
+> - Nhóm thiết kế: topic theo consumer, topic "events", Kafka làm database, ép global ordering.
+> - Nhóm xử lý lỗi: retry vô hạn, DLQ bỏ hoang, side effect không idempotent.
+> - Nhóm vận hành: over-partition, không có schema governance, để mặc định ở production.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Topic per consumer](#-topic-per-consumer)
-- [Generic "events" topic](#-generic-events-topic)
-- [Kafka as primary database](#-kafka-as-primary-database)
-- [Infinite retries](#-infinite-retries)
-- [DLQ không có replay plan](#-dlq-không-có-replay-plan)
-- [No schema governance](#-no-schema-governance)
-- [Over-partitioning](#-over-partitioning)
-- [Strict global ordering obsession](#-strict-global-ordering-obsession)
-- [Event-driven everywhere](#-event-driven-everywhere)
-- [CDC row change bị hiểu nhầm là business event](#-cdc-row-change-bị-hiểu-nhầm-là-business-event)
-- [No idempotency around external side effects](#-no-idempotency-around-external-side-effects)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Topic per consumer](#1-topic-per-consumer)
+- [2. Topic chung chung tên events](#2-topic-chung-chung-tên-events)
+- [3. Kafka làm primary database](#3-kafka-làm-primary-database)
+- [4. Retry vô hạn](#4-retry-vô-hạn)
+- [5. DLQ không có kế hoạch replay](#5-dlq-không-có-kế-hoạch-replay)
+- [6. Không có schema governance](#6-không-có-schema-governance)
+- [7. Over-partitioning](#7-over-partitioning)
+- [8. Ám ảnh global ordering](#8-ám-ảnh-global-ordering)
+- [9. Event-driven mọi nơi](#9-event-driven-mọi-nơi)
+- [10. Coi row change là business event](#10-coi-row-change-là-business-event)
+- [11. Side effect không idempotent](#11-side-effect-không-idempotent)
+- [12. Commit trước khi xử lý xong](#12-commit-trước-khi-xử-lý-xong)
+- [13. Để mặc định ở production](#13-để-mặc-định-ở-production)
+- [14. Câu hỏi phỏng vấn](#14-câu-hỏi-phỏng-vấn)
 
-## 📮 Topic per consumer
+## 1. Topic per consumer
 
-**Vì sao team hay rơi vào:** mỗi khi có 1 consumer mới cần dữ liệu hơi khác 1 chút, tạo topic riêng cho
-consumer đó có vẻ "an toàn" và không ảnh hưởng ai khác.
+❌ Mỗi consumer mới lại có một topic riêng, producer ghi cùng dữ liệu nhiều nơi.
 
-**Nó đau ở đâu:** số lượng topic tăng phi tuyến theo số consumer thay vì theo số loại dữ liệu thực sự tồn tại;
-producer phải ghi trùng dữ liệu vào nhiều topic (hoặc dùng fan-out phức tạp); mất khả năng coi topic là "nguồn
-sự thật duy nhất" cho 1 loại dữ liệu.
+- **Vì sao hay làm:** không sợ ảnh hưởng ai.
+- **Đau lúc nào:** có 10 topic gần giống nhau, đổi schema phải sửa mọi chỗ, ghi một phần thất bại làm các bản lệch nhau.
+- ✅ **Sửa:** một topic theo sự kiện nghiệp vụ, mỗi consumer một group. Cần biến đổi khác thì derived topic. Xem [topic design](../03-design-and-architecture/01-topic-design.md).
 
-**Khi nào mới lộ hậu quả:** khi số consumer tăng lên (10, 20 topic gần giống hệt nhau), và khi cần thay đổi
-schema — phải đồng bộ thay đổi ở nhiều topic thay vì 1 nơi duy nhất.
+## 2. Topic chung chung tên events
 
-**Cách sửa/migration path:** hợp nhất về topic theo domain/business event (xem
-[`../03-design-and-architecture/01-topic-design.md`](../03-design-and-architecture/01-topic-design.md)), để
-consumer tự filter/enrich phía họ, hoặc dùng derived topic (Kafka Streams/ksqlDB) nếu thực sự cần biến đổi dữ
-liệu khác nhau cho từng nhóm consumer.
+❌ Mọi loại event dồn vào `events`.
 
-## 🌐 Generic "events" topic
+- **Vì sao hay làm:** đầu dự án chưa biết có loại gì.
+- **Đau lúc nào:** consumer đọc rồi bỏ phần lớn dữ liệu, không đặt được retention hay ACL riêng, dữ liệu nhạy cảm trộn với dữ liệu công khai.
+- ✅ **Sửa:** tách theo domain. Nhiều loại event trong một topic chỉ hợp lý khi chúng cùng entity và **cần giữ thứ tự với nhau**.
 
-**Vì sao team hay rơi vào:** giai đoạn đầu dự án, chưa rõ sẽ có bao nhiêu loại event, nên gộp hết vào 1 topic
-`events` cho "đơn giản, linh hoạt".
+## 3. Kafka làm primary database
 
-**Nó đau ở đâu:** consumer phải tự filter loại event mình cần trong hàng loạt event không liên quan, tốn CPU
-lãng phí; schema của topic đó thực chất là hợp của rất nhiều schema khác nhau — không consumer nào review nổi
-toàn bộ; retention/compaction/access-control không thể áp dụng phù hợp riêng cho từng loại event.
+❌ Ứng dụng muốn "tra đơn hàng theo khách, theo ngày" trực tiếp trên topic.
 
-**Khi nào mới lộ hậu quả:** khi số loại event trong topic đó tăng lên và có event nhạy cảm (ví dụ dữ liệu tài
-chính) trộn lẫn với event công khai — không thể áp access control khác nhau cho từng loại vì chúng chung 1
-topic.
+- **Vì sao hay làm:** retention dài, compaction giữ bản mới nhất, có vẻ đủ.
+- **Đau lúc nào:** không có index phụ, không query tuỳ ý, không constraint.
+- ✅ **Sửa:** Kafka là log sự kiện, materialize sang database, search, warehouse theo từng kiểu truy vấn.
 
-**Cách sửa/migration path:** tách topic theo domain/business event thực sự, dùng naming convention rõ ràng —
-xem anti-pattern "topic quá generic" đã bàn ở
-[`../03-design-and-architecture/01-topic-design.md`](../03-design-and-architecture/01-topic-design.md).
+Event sourcing trên Kafka là trường hợp riêng cần cân nhắc kỹ: Kafka không cho đọc riêng stream của một aggregate, cũng không có ghi kèm kiểm tra version (optimistic concurrency).
 
-## 🗄️ Kafka as primary database
+## 4. Retry vô hạn
 
-**Vì sao team hay rơi vào:** Kafka có retention dài (thậm chí vô hạn với compaction), nên có cảm giác "đã lưu
-trữ được lâu dài, không cần database riêng nữa".
+❌ Bắt lỗi rồi thử lại mãi.
 
-**Nó đau ở đâu:** Kafka không hỗ trợ query tuỳ ý (chỉ đọc tuần tự theo offset hoặc theo key với compacted
-topic), không có index đa chiều, không có transaction phức tạp như RDBMS — dùng Kafka thay database chính nghĩa
-là mất toàn bộ khả năng truy vấn linh hoạt mà ứng dụng cần.
+- **Đau lúc nào:** message hỏng đầu tiên. Partition đứng, lag tăng. Nếu vòng retry dài hơn `max.poll.interval.ms` thì consumer bị loại khỏi group và [rebalance liên tục](../06-troubleshooting/05-rebalance-storms.md).
+- ✅ **Sửa:** phân loại lỗi, giới hạn số lần, backoff, DLQ. Cần chờ lâu thì `pause()` partition và tiếp tục poll.
 
-**Khi nào mới lộ hậu quả:** khi cần trả lời câu hỏi nghiệp vụ phức tạp ("tổng doanh thu theo khu vực trong quý
-này") mà Kafka không có cách nào query trực tiếp hiệu quả — buộc phải build lại toàn bộ tầng đọc riêng (thường
-là chính vì lý do này mà Kafka Streams/ksqlDB hay materialized view tồn tại).
+## 5. DLQ không có kế hoạch replay
 
-**Cách sửa/migration path:** dùng Kafka làm log sự kiện (event log), materialize dữ liệu vào database/search
-index phù hợp cho từng loại truy vấn (CQRS-style) — Kafka là "nguồn sự thật cho sự kiện", không phải "nơi trả
-lời mọi câu hỏi truy vấn".
+❌ Có topic `.dlq`, không ai nhìn.
 
-## ♾️ Infinite retries
+- **Đau lúc nào:** khách hỏi giao dịch đâu, message nằm trong DLQ, hoặc đã hết retention.
+- ✅ **Sửa:** alert khi có message mới, chủ sở hữu, retention đủ dài, công cụ replay đã thử, header lưu topic, partition, offset, lỗi.
 
-**Vì sao team hay rơi vào:** muốn "không bao giờ mất message", nên cấu hình retry vô hạn cho mọi lỗi xử lý.
+## 6. Không có schema governance
 
-**Nó đau ở đâu:** nếu lỗi là **vĩnh viễn** (poison message, dữ liệu sai định dạng không thể xử lý), retry vô hạn
-chặn toàn bộ partition mãi mãi (nếu retry tại chỗ) hoặc tiêu tốn tài nguyên vô ích (nếu retry qua topic riêng
-không có giới hạn).
+❌ JSON tự do, ai đổi gì cũng được.
 
-**Khi nào mới lộ hậu quả:** ngay khi gặp 1 poison message đầu tiên — toàn bộ pipeline phía sau message đó bị
-kẹt, và không ai nhận ra cho tới khi lag tăng vọt bất thường.
+- **Đau lúc nào:** đội thứ hai, thứ ba cùng consume, một lần đổi tên field làm lỗi dây chuyền. Xem [lỗi schema](../06-troubleshooting/06-schema-and-serialization-errors.md).
+- ✅ **Sửa:** [Schema Registry](../04-ecosystem/02-schema-registry.md) hoặc tối thiểu schema trong git kèm contract test, mỗi topic có owner.
 
-**Cách sửa/migration path:** giới hạn số lần retry rõ ràng, phân biệt lỗi tạm thời và lỗi vĩnh viễn, đẩy lỗi
-vĩnh viễn sang DLQ ngay thay vì tiếp tục retry — xem
-[`../03-design-and-architecture/07-retry-dlq-idempotency.md`](../03-design-and-architecture/07-retry-dlq-idempotency.md).
+## 7. Over-partitioning
 
-## 📭 DLQ không có replay plan
+❌ Mọi topic 200 partition "cho sau này".
 
-**Vì sao team hay rơi vào:** thiết lập DLQ để "không mất message" khi có lỗi, nhưng dừng lại ở đó — chưa nghĩ
-tiếp ai sẽ xử lý message trong DLQ và xử lý như thế nào.
+- **Đau lúc nào:** cộng dồn hàng chục nghìn partition: nhiều file, nhiều bộ nhớ, phục hồi và failover lâu hơn, producer tốn buffer, batch nhỏ.
+- **Giảm lại:** không được, phải tạo topic mới.
+- ✅ **Sửa:** tính từ throughput và độ song song cần, chừa biên hợp lý. KRaft nâng trần số partition lên nhiều nhưng không làm partition miễn phí. Xem [scaling](../05-operations/02-scaling.md).
 
-**Nó đau ở đâu:** DLQ trở thành "nghĩa địa message" — dữ liệu tồn tại nhưng không ai động tới, business logic
-liên quan tới các message đó không bao giờ hoàn tất.
+## 8. Ám ảnh global ordering
 
-**Khi nào mới lộ hậu quả:** khi audit hoặc khách hàng phát hiện 1 giao dịch/sự kiện quan trọng "biến mất" —
-điều tra ra nó nằm im trong DLQ hàng tháng trời không ai xử lý.
+❌ Một partition cho cả topic "cho chắc".
 
-**Cách sửa/migration path:** có quy trình rõ ràng: ai giám sát DLQ, ngưỡng alert khi DLQ có message mới, cách
-replay (sau khi sửa nguyên nhân gốc) message từ DLQ trở lại pipeline chính.
+- **Đau lúc nào:** traffic tăng, chỉ một consumer làm được việc và không scale được.
+- ✅ **Sửa:** xác định phạm vi thứ tự thật sự cần, thường là theo entity. Xem [ordering và scalability](../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md).
 
-## 🚫 No schema governance
+## 9. Event-driven mọi nơi
 
-**Vì sao team hay rơi vào:** giai đoạn đầu ít team, ít consumer, thay đổi schema tự do không gây vấn đề gì rõ
-ràng — nên không đầu tư quy trình governance ngay từ đầu.
+❌ Kiểm tra tồn kho trước khi xác nhận đơn cũng làm bằng hai topic request và reply.
 
-**Nó đau ở đâu:** khi số team/consumer tăng, 1 thay đổi schema của 1 team có thể phá vỡ consumer của team khác
-mà không ai biết trước — không có cơ chế nào chặn hoặc cảnh báo.
+- **Đau lúc nào:** phải tự làm correlation id, timeout, xử lý trả lời muộn. Khó trace, latency người dùng tăng.
+- ✅ **Sửa:** cần câu trả lời ngay thì HTTP hoặc gRPC. Kafka cho sự kiện đã xảy ra và fan-out. Xem [Kafka cho microservices](../03-design-and-architecture/08-kafka-for-microservices.md).
 
-**Khi nào mới lộ hậu quả:** khi hệ thống đã có nhiều team phụ thuộc lẫn nhau qua event contract, và 1 breaking
-change được deploy không có review, gây lỗi dây chuyền qua nhiều service — xem
-[`../06-troubleshooting/06-schema-and-serialization-errors.md`](../06-troubleshooting/06-schema-and-serialization-errors.md).
+## 10. Coi row change là business event
 
-**Cách sửa/migration path:** áp dụng Schema Registry với compatibility mode phù hợp, có quy trình review schema
-thay đổi như review code — xem
-[`../04-ecosystem/02-schema-registry.md`](../04-ecosystem/02-schema-registry.md).
+❌ Service khác subscribe thẳng topic CDC của bảng `orders`.
 
-## ➗ Over-partitioning
+- **Đau lúc nào:** chủ database đổi cột vì lý do nội bộ, consumer bên ngoài vỡ. `status` đổi có thể do sửa dữ liệu chứ không phải nghiệp vụ.
+- ✅ **Sửa:** CDC thô cho đồng bộ nội bộ (cache, search, audit). Ra ngoài ranh giới service thì [outbox](../04-ecosystem/05-debezium-cdc.md).
 
-**Vì sao team hay rơi vào:** nghĩ "càng nhiều partition càng dễ scale sau này", nên tạo topic với số partition
-rất lớn ngay từ đầu dù traffic hiện tại nhỏ.
+## 11. Side effect không idempotent
 
-**Nó đau ở đâu:** mỗi partition tạo thêm overhead ở broker (file handle, metadata, replication traffic) — số
-lượng partition lớn không cần thiết làm tăng chi phí vận hành cluster mà không mang lại lợi ích parallelism
-tương xứng với traffic thực tế.
+❌ Nhận `PaymentRequested` là gọi cổng thanh toán, không khoá gì.
 
-**Khi nào mới lộ hậu quả:** khi cluster có nhiều topic đều bị over-partition cộng dồn, tổng số partition toàn
-cluster vượt ngưỡng khuyến nghị, gây chậm rebalance, chậm controller failover, tăng áp lực metadata — xem
-[`../05-operations/02-scaling.md`](../05-operations/02-scaling.md).
+- **Vì sao hay làm:** tin vào "exactly-once".
+- **Đau lúc nào:** crash đúng giữa lúc gọi xong và lúc commit. Hiếm nên test không thấy.
+- ✅ **Sửa:** [idempotent consumer](01-good-patterns.md#2-idempotent-consumer), idempotency key cho API ngoài.
 
-**Cách sửa/migration path:** chọn partition count dựa trên throughput mục tiêu và consumer parallelism thực tế
-cần có, không dựa trên "phòng hờ tương lai xa" — xem
-[`../03-design-and-architecture/02-partition-strategy.md`](../03-design-and-architecture/02-partition-strategy.md).
+## 12. Commit trước khi xử lý xong
 
-## 🔗 Strict global ordering obsession
+❌ Đẩy việc vào hàng đợi nội bộ hoặc không `await`, trong khi client vẫn tự commit.
 
-**Vì sao team hay rơi vào:** lo lắng "nếu không giữ ordering tuyệt đối, dữ liệu sẽ sai" — áp dụng ordering
-toàn cục (dùng 1 partition duy nhất, hoặc key cố định) cho toàn bộ topic để "chắc chắn an toàn".
+```ts
+eachMessage: async ({ message }) => {
+  void this.process(message); // offset được coi là xong dù việc chưa làm
+},
+```
 
-**Nó đau ở đâu:** triệt tiêu hoàn toàn khả năng song song hoá — toàn bộ topic chỉ được xử lý bởi 1 consumer duy
-nhất tại 1 thời điểm, giới hạn throughput nghiêm trọng dù cluster có bao nhiêu broker/consumer đi nữa.
+✅ Chờ xử lý xong:
 
-**Khi nào mới lộ hậu quả:** khi traffic tăng, hệ thống không thể scale được nữa vì bottleneck nằm ở đúng chỗ 1
-partition/1 consumer duy nhất — không có cách nào thêm parallelism mà không phá vỡ giả định ordering đã đặt ra.
+```ts
+eachMessage: async ({ message }) => {
+  await this.process(message); // lỗi thì ném ra, offset không được coi là xong
+},
+```
 
-**Cách sửa/migration path:** xác định lại phạm vi ordering thực sự cần (thường chỉ cần ordering trong phạm vi 1
-entity, không cần toàn cục) — xem
-[`../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md`](../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md).
+- **Đau lúc nào:** restart là mất việc đang dở. Lag bằng 0 nên không ai biết.
+- Xem [quản lý offset](../01-foundation/08-consumer-configs-and-offset-management.md).
 
-## 🌊 Event-driven everywhere
+## 13. Để mặc định ở production
 
-**Vì sao team hay rơi vào:** sau khi thấy lợi ích của event-driven ở 1 vài use case, áp dụng nó cho **mọi**
-tương tác giữa các service, kể cả những nơi cần phản hồi đồng bộ ngay lập tức.
+| Mặc định | Rủi ro | Nên đặt |
+|---|---|---|
+| `default.replication.factor=1` | Hỏng một broker là mất dữ liệu | 3 |
+| `min.insync.replicas=1` | `acks=all` vẫn ghi khi chỉ còn leader | 2 (với RF 3) |
+| `auto.create.topics.enable=true` | Gõ sai tên topic là tạo ra topic mới 1 partition | `false`, quản lý topic bằng code |
+| `num.partitions=1` | Topic tự tạo không scale được | Khai báo khi tạo |
+| `auto.offset.reset=latest` | Group mới hoặc đã hết hạn offset bỏ qua dữ liệu | Chọn có chủ đích |
 
-**Nó đau ở đâu:** những tương tác vốn cần request-response đồng bộ (ví dụ: kiểm tra tồn kho trước khi xác nhận
-đơn hàng ngay lập tức) bị ép thành async qua Kafka, làm phức tạp hoá logic (cần thêm reply topic, correlation
-ID, timeout handling) mà không có lợi ích decoupling tương xứng.
+Đây là mặc định của Apache Kafka 4.4. Dịch vụ managed và bản phân phối khác có thể đặt khác.
 
-**Khi nào mới lộ hậu quả:** khi cần latency thấp, phản hồi tức thời cho người dùng cuối, nhưng kiến trúc buộc
-phải đi qua nhiều bước async không cần thiết — trải nghiệm người dùng bị ảnh hưởng trực tiếp.
+## 14. Câu hỏi phỏng vấn
 
-**Cách sửa/migration path:** đánh giá lại từng tương tác — chỉ dùng Kafka cho integration event (mô tả sự thật
-đã xảy ra) hoặc nơi decoupling thực sự có giá trị; giữ request-response đồng bộ (REST/gRPC) cho tương tác cần
-phản hồi ngay — xem
-[`../03-design-and-architecture/08-kafka-for-microservices.md`](../03-design-and-architecture/08-kafka-for-microservices.md).
+> [!question]- Kể một lần dùng Kafka sai cách.
+> Chọn một hai trường hợp, nói vì sao lúc đó trông hợp lý, dấu hiệu lộ ra, và cách chuyển đổi mà không dừng hệ thống.
 
-## 🔄 CDC row change bị hiểu nhầm là business event
+> [!question]- Kafka làm database chính được không?
+> Được cho log sự kiện và trạng thái mới nhất theo key, không được cho truy vấn tuỳ ý và ràng buộc. Materialize sang kho phù hợp.
 
-**Vì sao team hay rơi vào:** CDC (Debezium) tạo ra event mỗi khi có thay đổi ở database, nhìn có vẻ giống
-"business event" nên team dùng trực tiếp CDC event làm event nghiệp vụ cho consumer khác.
+> [!question]- Đã có topic per consumer, sửa thế nào?
+> Lập topic chuẩn, producer ghi vào đó, derived job nuôi các topic cũ, chuyển dần từng consumer, rồi bỏ topic cũ.
 
-**Nó đau ở đâu:** row change (ví dụ `UPDATE status = 'shipped'`) không mang đầy đủ ngữ nghĩa nghiệp vụ như 1
-event thực sự (`OrderShipped` với đầy đủ context); consumer phải tự suy luận ngược lại "row này thay đổi nghĩa
-là gì về mặt nghiệp vụ" — dễ sai và dễ vỡ khi schema bảng thay đổi.
+## Tham khảo
 
-**Khi nào mới lộ hậu quả:** khi table nguồn thay đổi cấu trúc (thêm/xoá cột, đổi kiểu dữ liệu) vì lý do hoàn
-toàn nội bộ của service sở hữu database, nhưng làm vỡ mọi consumer đang phụ thuộc trực tiếp vào CDC event —
-xem [`../04-ecosystem/05-debezium-cdc.md`](../04-ecosystem/05-debezium-cdc.md).
+- [Apache Kafka: Broker configs](https://kafka.apache.org/44/configuration/broker-configs/)
+- [Apache Kafka: Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
 
-**Cách sửa/migration path:** dùng CDC cho use case nội bộ (đồng bộ cache, search index, audit) nơi row-level
-semantics chấp nhận được; với business event cần ngữ nghĩa rõ ràng cho consumer bên ngoài, dùng outbox pattern
-để publish event có cấu trúc nghiệp vụ tường minh thay vì để consumer tự suy luận từ row change.
+---
 
-## 🔓 No idempotency around external side effects
-
-**Vì sao team hay rơi vào:** tin tưởng Kafka "exactly-once" hoặc idempotent producer đã giải quyết đủ vấn đề
-duplicate, không thiết kế thêm idempotency cho side effect ngoài Kafka (gọi API thanh toán, gửi email, ghi DB
-khác).
-
-**Nó đau ở đâu:** at-least-once delivery (mặc định và phổ biến nhất trong thực tế) nghĩa là consumer **có thể**
-xử lý lại cùng 1 message sau khi restart — nếu side effect không idempotent, hậu quả là trừ tiền 2 lần, gửi
-email 2 lần, ghi dữ liệu trùng.
-
-**Khi nào mới lộ hậu quả:** khi consumer crash đúng lúc giữa "đã xử lý xong side effect" và "đã commit offset"
-— hậu quả không xuất hiện thường xuyên (may mắn hiếm khi crash đúng thời điểm này) nên dễ bị bỏ qua cho tới khi
-xảy ra ở production với khách hàng thật.
-
-**Cách sửa/migration path:** thiết kế idempotency key ở tầng ứng dụng cho mọi side effect không tự nhiên
-idempotent — xem
-[`../06-troubleshooting/03-message-loss-duplicates.md`](../06-troubleshooting/03-message-loss-duplicates.md)
-và [`01-good-patterns.md`](01-good-patterns.md#-idempotent-consumer).
-
-## 🎤 Interview lens
-
-**"Bạn đã từng thấy team dùng Kafka sai cách như thế nào?"**
-> Câu trả lời tốt nên chọn 1-2 anti-pattern cụ thể (không liệt kê hết cả 11), giải thích rõ **vì sao lúc đầu nó
-> có vẻ hợp lý** (áp lực ngắn hạn, thiếu thông tin tại thời điểm quyết định) và **khi nào hậu quả mới lộ ra** —
-> thể hiện hiểu biết thực tế hơn là chỉ liệt kê "không nên làm X".
-
-**"Kafka có thể dùng làm database chính không?"**
-> Câu trả lời tốt cần phân biệt rõ: Kafka là log sự kiện tuyệt vời (append-only, replay được, retention linh
-> hoạt), nhưng thiếu khả năng query đa chiều/index phức tạp mà 1 database thực sự cần — nên dùng kết hợp
-> (Kafka làm nguồn sự thật cho sự kiện, materialize vào DB/search phù hợp cho từng loại truy vấn).
-
-## ✅ Key takeaways
-
-- Phần lớn anti-pattern **không phải do thiếu hiểu biết** mà do quyết định hợp lý trong ngắn hạn không tính
-  tới chi phí dài hạn khi scale.
-- Hậu quả của anti-pattern thường **không lộ ra ngay** — chỉ xuất hiện khi traffic tăng, số team/consumer tăng,
-  hoặc gặp đúng edge case hiếm.
-- Mỗi anti-pattern đều có migration path cụ thể — không phải "phải viết lại từ đầu", mà thường là áp dụng đúng
-  pattern tương ứng ở [`01-good-patterns.md`](01-good-patterns.md).
-
-## 🔗 Xem tiếp / Liên kết liên quan
-
-- [`01-good-patterns.md`](01-good-patterns.md) — pattern đối lập nên áp dụng thay thế.
-- [`03-common-architecture-scenarios.md`](03-common-architecture-scenarios.md) — map anti-pattern rủi ro theo
-  từng loại scenario kiến trúc.
-- [`../06-troubleshooting/README.md`](../06-troubleshooting/README.md) — sự cố thực tế bắt nguồn từ các
-  anti-pattern này.
-- [`README.md`](README.md) — quay lại tổng quan phần Patterns and Anti-patterns.
+← [Pattern tốt](01-good-patterns.md) · [Kịch bản kiến trúc](03-common-architecture-scenarios.md) →

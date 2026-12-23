@@ -1,268 +1,247 @@
-# Replication, ISR, Leader Election
+---
+title: "Replication, ISR và leader election"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Replication, ISR và leader election
 
-Đây là file **quan trọng bậc nhất** của `02-core-internals/` — phần lớn câu hỏi troubleshooting dạng "mất dữ
-liệu"/"cluster unavailable" đều bắt nguồn từ hiểu sai chính xác nội dung ở đây. Sau khi đọc xong, bạn sẽ:
-- Hiểu chính xác **ISR không phải "mọi replica"** — nó là tập con động, thay đổi theo thời gian thực.
-- Hiểu **`acks=all` thực sự dựa vào cái gì** ở mức cơ chế — không chỉ ở mức khái niệm.
-- Truy vết được **leader election xảy ra khi nào**, và hậu quả cụ thể (availability gap, khả năng mất dữ liệu)
-  tùy theo thời điểm leader chết.
-- Hiểu vì sao **unclean leader election** là con dao hai lưỡi, và khi nào nó nguy hiểm thực sự.
-- Phân biệt rõ **replication** và **backup** ở mức cơ chế, không chỉ ở mức khái niệm (đã nhắc ở
-  [`../01-foundation/03-brokers-clusters-replication.md`](../01-foundation/03-brokers-clusters-replication.md)).
+> [!summary] Tóm tắt 30 giây
+> - Mỗi partition có một **leader** và các **follower**. Follower tự fetch từ leader.
+> - **ISR** là tập replica đang theo kịp. Nó co giãn theo thời gian, không cố định bằng replication factor.
+> - **Controller quorum KRaft** phát hiện broker chết và chọn leader mới. ZooKeeper đã bị gỡ từ Kafka 4.0.
+> - `acks=all` + `min.insync.replicas=2` + RF 3: mất một broker vẫn ghi được và không mất dữ liệu đã ack.
+> - **ELR** (mặc định bật trên cluster mới từ 4.1) nhớ thêm những replica ngoài ISR vẫn đủ dữ liệu để làm leader an toàn.
+> - Replication **không phải backup**: xoá nhầm cũng được sao chép.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: Replica, Leader, Follower, ISR](#-mental-model-replica-leader-follower-isr)
-- [Diagram 1: Leader + Followers + ISR](#️-diagram-1-leader--followers--isr)
-- [ISR không phải "mọi replica"](#-isr-không-phải-mọi-replica)
-- [`acks=all` thực sự dựa vào cái gì](#-acksall-thực-sự-dựa-vào-cái-gì)
-- [Leader election xảy ra khi nào](#-leader-election-xảy-ra-khi-nào)
-- [Diagram 2: Leader failure / election path](#️-diagram-2-leader-failure--election-path)
-- [Unclean leader election — con dao hai lưỡi](#-unclean-leader-election--con-dao-hai-lưỡi)
-- [Bảng: Event → điều gì xảy ra → risk chính](#-bảng-event--điều-gì-xảy-ra--risk-chính)
-- [Replica lag ảnh hưởng an toàn dữ liệu thế nào](#-replica-lag-ảnh-hưởng-an-toàn-dữ-liệu-thế-nào)
-- [⚙️ Key configs](#️-key-configs)
-- [🚨 Failure modes](#-failure-modes)
-- [🔍 Debugging hints](#-debugging-hints)
-- [⚖️ Trade-off: durability vs availability](#️-trade-off-durability-vs-availability)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Khái niệm](#1-khái-niệm)
+- [2. ISR co giãn thế nào](#2-isr-co-giãn-thế-nào)
+- [3. High watermark và min.insync.replicas](#3-high-watermark-và-mininsyncreplicas)
+- [4. KRaft: ai quyết định leader](#4-kraft-ai-quyết-định-leader)
+- [5. Leader election](#5-leader-election)
+- [6. ELR: Eligible Leader Replicas](#6-elr-eligible-leader-replicas)
+- [7. Unclean leader election](#7-unclean-leader-election)
+- [8. Leader epoch](#8-leader-epoch)
+- [9. Cấu hình](#9-cấu-hình)
+- [10. Tự kiểm chứng](#10-tự-kiểm-chứng)
+- [11. Failure mode và cách debug](#11-failure-mode-và-cách-debug)
+- [12. Lỗi thường gặp](#12-lỗi-thường-gặp)
+- [13. Mini scenario](#13-mini-scenario)
+- [14. Câu hỏi phỏng vấn](#14-câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: Replica, Leader, Follower, ISR
+## 1. Khái niệm
 
-Nhắc lại nhanh (chi tiết đầy đủ ở `../01-foundation/03-brokers-clusters-replication.md`), rồi đào sâu ở mức cơ
-chế:
-
-- **Replica**: 1 bản sao vật lý của partition, nằm trên 1 broker.
-- **Leader**: replica duy nhất phục vụ đọc/ghi tại một thời điểm.
-- **Follower**: replica sao chép dữ liệu bằng cách **tự fetch** từ leader (giống hệt cơ chế 1 consumer bình
-  thường — không có "push" đặc biệt nào, đã nhắc ở [`01-write-path.md`](01-write-path.md)).
-- **ISR (In-Sync Replicas)**: tập hợp **động** các replica (bao gồm leader) được coi là "đủ đồng bộ" tại
-  thời điểm hiện tại.
-
-📌 Điểm mấu chốt của cả file này: **ISR là một tập hợp thay đổi theo thời gian thực**, không phải một con số cố
-định bằng replication factor. Một replica có thể **rớt khỏi ISR** (nếu lag quá xa) và **quay lại ISR** (khi bắt
-kịp) — mọi suy luận về durability của Kafka phải dựa trên **ISR tại thời điểm đó**, không phải replication
-factor khai báo lúc tạo topic.
-
-## 🗺️ Diagram 1: Leader + Followers + ISR
+| Thuật ngữ | Nghĩa |
+|---|---|
+| **Replica** | Một bản sao của partition trên một broker |
+| **Replication factor (RF)** | Số replica được khai báo |
+| **Leader** | Replica nhận mọi ghi (và mặc định cả đọc) |
+| **Follower** | Replica sao chép bằng cách gửi Fetch tới leader |
+| **ISR** | In-Sync Replicas: leader và các follower đang theo kịp |
+| **LEO / HW** | Offset kế tiếp sẽ ghi / mốc mọi replica trong ISR đã có |
 
 ```mermaid
 flowchart LR
-    subgraph ISR["ISR (đang đồng bộ đủ tốt)"]
-        L["Broker 1: Leader"]
-        F1["Broker 2: Follower"]
+    subgraph ISR["ISR"]
+        L["Broker 1: leader, LEO 100"]
+        F1["Broker 2: follower, LEO 100"]
     end
-    subgraph OutOfSync["Ngoài ISR"]
-        F2["Broker 3: Follower (lag quá xa)"]
-    end
-    L -.replicate.-> F1
-    L -.replicate chậm.-> F2
+    F2["Broker 3: follower, LEO 40, ngoài ISR"]
+    F1 -- "fetch" --> L
+    F2 -- "fetch, đang đuổi" --> L
 ```
 
-- Replication factor của topic này là **3** (1 leader + 2 follower khai báo), nhưng ISR hiện tại chỉ có **2**
-  thành viên (Broker 1 và 2) — Broker 3 vẫn tồn tại và vẫn đang cố bắt kịp, nhưng **không được tính** vào ISR vì
-  lag của nó vượt ngưỡng `replica.lag.time.max.ms`.
-- ⚠️ Đây chính là điểm dễ hiểu nhầm nhất: nhìn "replication factor = 3" và mặc định rằng dữ liệu luôn có 3 bản
-  sao an toàn — thực tế tại thời điểm này chỉ có **2 bản sao** được coi là đáng tin cậy để phục vụ failover an
-  toàn.
+RF bằng 3 nhưng lúc này chỉ có **2** bản sao đáng tin để failover.
 
-## 🔍 ISR không phải "mọi replica"
+Mô hình ISR khác quorum đa số: với `f+1` replica, Kafka chịu được `f` replica hỏng mà không mất dữ liệu đã commit, còn bỏ phiếu đa số cần `2f+1`. Đổi lại, ghi phải chờ replica **chậm nhất** trong ISR.
 
-Một replica được đưa vào ISR khi nó **đã fetch và bắt kịp** dữ liệu của leader trong giới hạn thời gian cho
-phép (`replica.lag.time.max.ms`, mặc định 30 giây). Nó bị **loại khỏi ISR** khi:
+## 2. ISR co giãn thế nào
 
-- Không gửi fetch request trong khoảng thời gian đó (broker chậm/quá tải/network chậm).
-- Đã fetch nhưng **tụt lại quá xa** so với LEO của leader trong khoảng thời gian đó.
+Follower bị loại khỏi ISR khi trong `replica.lag.time.max.ms` (mặc định **30 giây**) nó không gửi fetch, hoặc không lần nào đuổi kịp LEO của leader. Kafka đo bằng **thời gian**, không đo bằng số message.
 
-💡 Hệ quả trực tiếp: ISR **co giãn liên tục** theo tình trạng sức khỏe thực tế của từng broker — một cluster
-"khỏe mạnh" có ISR gần bằng replication factor; một cluster đang gặp vấn đề (network chậm, broker quá tải) có
-thể có ISR nhỏ hơn hẳn, dù không có broker nào "chết" theo nghĩa crash hoàn toàn.
+Nguyên nhân thường gặp: đĩa hoặc CPU của broker quá tải, mạng giữa các zone chậm, GC pause dài, broker vừa khởi động lại đang đuổi dữ liệu, một đợt ghi lớn vượt băng thông replication.
 
-## 🔐 `acks=all` thực sự dựa vào cái gì
+Khi đuổi kịp, follower được thêm lại. ISR thay đổi được leader gửi lên controller và ghi vào metadata log.
 
-Đã nhắc ở [`01-write-path.md`](01-write-path.md), nhưng đây là điểm quan trọng cần khắc sâu:
+> [!note]
+> ISR nhỏ chưa làm mất dữ liệu. Nó làm mỏng **vùng đệm an toàn**: nếu leader chết lúc này thì còn ít lựa chọn, và nếu ISR dưới `min.insync.replicas` thì ngừng ghi.
 
-> 📌 `acks=all` nghĩa là leader chờ **xác nhận từ toàn bộ ISR hiện tại**, không phải toàn bộ replica đã khai
-> báo.
+## 3. High watermark và min.insync.replicas
 
-Kết hợp với `min.insync.replicas` (cấu hình ở cấp topic/broker), Kafka có 2 lớp bảo vệ:
+| `acks` | `min.insync.replicas` | ISR hiện tại | Kết quả |
+|---|---|---|---|
+| `all` | 2 | 3 | Ghi được, chờ cả 3 |
+| `all` | 2 | 2 | Ghi được, chờ 2 |
+| `all` | 2 | 1 | Từ chối: `NOT_ENOUGH_REPLICAS` |
+| `all` | 1 | 1 | Ghi được, độ bền thực tế như `acks=1` |
+| `1` | 2 | 1 | **Ghi được**: kiểm tra này chỉ áp dụng cho `acks=all` |
 
-- `acks=all`: producer **yêu cầu** chờ ISR xác nhận.
-- `min.insync.replicas=N`: nếu ISR hiện tại **nhỏ hơn N**, broker sẽ **từ chối ghi** (trả lỗi
-  `NotEnoughReplicas`) thay vì âm thầm chấp nhận ghi với durability yếu hơn dự kiến.
+`min.insync.replicas` mặc định là **1**, nên phải tự đặt. Từ Kafka 4.0 (khi ELR bật), HW cũng không tiến khi ISR nhỏ hơn `min.insync.replicas`, kể cả với record ghi bằng `acks=1`: consumer chưa thấy chúng cho tới khi ISR đủ lại.
 
-⚠️ Nếu chỉ đặt `acks=all` mà **không** đặt `min.insync.replicas ≥ 2` (trên replication factor 3), hệ thống vẫn
-sẽ **chấp nhận ghi thành công** ngay cả khi ISR đã shrink xuống còn 1 (chỉ leader) — lúc đó `acks=all` về mặt
-durability thực tế **tương đương `acks=1`**, dù cấu hình trông có vẻ an toàn tuyệt đối.
+| RF | `min.insync.replicas` | Mất 1 broker | Mất 2 broker |
+|---|---|---|---|
+| 3 | 1 | Ghi được | Ghi được, rủi ro cao |
+| 3 | 2 | **Ghi được, an toàn** | Ngừng ghi, vẫn đọc được |
+| 3 | 3 | Ngừng ghi | Ngừng ghi |
 
-## 👑 Leader election xảy ra khi nào
+## 4. KRaft: ai quyết định leader
 
-Leader election (bầu lại leader cho 1 partition) được kích hoạt khi:
+Từ 4.0, metadata của cluster nằm trong một **metadata log** (`__cluster_metadata`) được một nhóm **controller** nhân bản bằng Raft. Một controller là **active**, các controller còn lại theo sát log và thay thế ngay khi cần. Broker tải metadata bằng cách đọc log này.
 
-1. **Broker giữ leader hiện tại chết/mất kết nối** (crash, network partition, restart có kế hoạch).
-2. **Controller** (1 broker đặc biệt trong cluster, quản lý trạng thái toàn cluster) phát hiện leader cũ không
-   còn healthy, chọn 1 replica **trong ISR** làm leader mới.
-3. Trong khoảng thời gian bầu lại (thường vài giây, phụ thuộc cấu hình phát hiện lỗi), partition đó **tạm thời
-   không phục vụ được** request đọc/ghi — đây chính là **availability gap** cụ thể, không phải lý thuyết suông.
+| Việc | Chi tiết |
+|---|---|
+| Phát hiện broker chết | Broker gửi heartbeat tới controller. Quá `broker.session.timeout.ms` (mặc định 9 giây) thì bị **fence** |
+| Số controller | 3 chịu được 1 hỏng, 5 chịu được 2 |
+| Vai trò node | `process.roles=broker`, `controller`, hoặc cả hai. Chế độ gộp không khuyến nghị cho môi trường quan trọng |
+| Xem trạng thái | `kafka-metadata-quorum --bootstrap-server ... describe --status` |
 
-## 🗺️ Diagram 2: Leader failure / election path
+## 5. Leader election
+
+Xảy ra khi broker giữ leader chết hoặc bị fence, khi shutdown có kế hoạch, khi reassign partition, và khi cân bằng về **preferred leader** (`auto.leader.rebalance.enable`, mặc định bật).
 
 ```mermaid
 sequenceDiagram
+    participant B1 as Broker 1 leader
+    participant C as Active controller
+    participant B2 as Broker 2 follower trong ISR
     participant P as Producer
-    participant B1 as Broker 1 (Leader cũ)
-    participant B2 as Broker 2 (Follower, trong ISR)
-    participant Ctrl as Controller
-
-    B1--xB1: crash
-    Ctrl->>Ctrl: phát hiện B1 mất kết nối
-    Ctrl->>B2: chỉ định làm leader mới
-    P->>B1: request (lỗi: not leader)
-    P->>Ctrl: refresh metadata
-    P->>B2: request (thành công, B2 là leader mới)
+    B1--xC: mất heartbeat
+    C->>C: fence broker 1, chọn broker 2, tăng leader epoch
+    C-->>B2: metadata mới, bạn là leader
+    P->>B1: Produce thất bại
+    P->>B2: refresh metadata rồi gửi lại
 ```
 
-- Khoảng thời gian giữa "B1 crash" và "B2 được chỉ định làm leader mới" là **availability gap** của riêng
-  partition đó — producer/consumer đang nhắm vào B1 sẽ gặp lỗi tạm thời (`NotLeaderForPartition`), tự động
-  refresh metadata và retry tới leader mới.
-- 📌 Dữ liệu **chỉ mất** nếu B2 (leader mới) **chưa kịp** có bản ghi mà B1 đã ack cho producer trước khi chết —
-  đây chính là lý do `acks=all` (chờ ISR, bao gồm B2) loại bỏ được rủi ro này, còn `acks=1` (chỉ chờ B1) thì
-  không.
+- Partition **không phục vụ được** trong khoảng từ lúc broker chết tới lúc leader mới nhận việc: chủ yếu là thời gian phát hiện.
+- **Controlled shutdown** (dừng broker đúng cách) chuyển leader trước khi tắt nên gián đoạn rất ngắn. `kill -9` thì phải chờ timeout.
+- Rolling restart: chờ **hết under-replicated partition** rồi mới restart broker kế tiếp.
 
-## ⚡ Unclean leader election — con dao hai lưỡi
+## 6. ELR: Eligible Leader Replicas
 
-Nếu **toàn bộ ISR chết cùng lúc** (hiếm nhưng có thể xảy ra — ví dụ mất điện cả rack), Kafka đứng trước 2 lựa
-chọn, kiểm soát bởi `unclean.leader.election.enable`:
+Vấn đề cũ: ISR co lại còn một replica, rồi replica đó chết và **mất dữ liệu trên đĩa**. Các replica khác bị coi là không đủ điều kiện, dù chúng vẫn có mọi record đã commit (vì khi ISR dưới `min.insync.replicas`, HW không tiến thêm).
 
-| Lựa chọn | Hành vi | Trade-off |
+ELR (KIP-966 phần 1) ghi lại các replica ngoài ISR **chắc chắn còn đủ dữ liệu tới HW**. Thứ tự chọn leader:
+
+1. Một replica trong ISR.
+2. Nếu ISR rỗng: một replica trong ELR không bị fence.
+3. Cuối cùng: last known leader nếu nó không bị fence.
+
+| Phiên bản | ELR |
+|---|---|
+| 4.0 | Có, mặc định tắt |
+| 4.1 trở lên | Bật mặc định trên cluster **mới**. Cluster nâng cấp bật bằng `eligible.leader.replicas.version=1` |
+
+Khi ELR bật, `min.insync.replicas` được quản lý ở **cấp cluster** (cấu hình riêng theo từng broker bị gỡ), cấp topic vẫn đặt được. Đổi giá trị này sẽ xoá trạng thái ELR tương ứng.
+
+## 7. Unclean leader election
+
+Khi không còn replica đủ điều kiện nào sống:
+
+| `unclean.leader.election.enable` | Hành vi | Đổi lấy |
 |---|---|---|
-| `false` (mặc định, khuyến nghị) | Partition đó **không phục vụ được** cho tới khi 1 replica trong ISR cũ khôi phục | Ưu tiên **durability tuyệt đối** — chấp nhận downtime để không mất dữ liệu |
-| `true` | Cho phép 1 replica **ngoài ISR** (đã tụt lại, thiếu 1 số bản ghi mới nhất) trở thành leader mới | Ưu tiên **availability** — hệ thống tiếp tục chạy, nhưng **mất vĩnh viễn** các bản ghi mà replica đó chưa kịp có |
+| `false` (mặc định) | Partition offline cho tới khi replica đủ điều kiện quay lại | Downtime, không mất dữ liệu |
+| `true` | Replica bất kỳ còn sống làm leader | Chạy tiếp, **mất vĩnh viễn** record nó chưa có. Offset có thể bị dùng lại cho record khác |
 
-⚠️ Đây là quyết định kiến trúc quan trọng cần đưa ra **trước** khi xảy ra sự cố, không phải quyết định tùy hứng
-lúc incident đang diễn ra — bật `unclean.leader.election.enable=true` cho topic chứa dữ liệu tài chính là một
-sai lầm nghiêm trọng (chấp nhận mất dữ liệu để đổi lấy uptime), trong khi với topic dữ liệu ít quan trọng
-(logging, metrics), đây có thể là lựa chọn hợp lý.
+Quyết định này theo từng topic và phải chốt **trước** sự cố. Thanh toán: `false`. Metrics: `true` có thể hợp lý. Lúc sự cố có thể bầu thủ công, cũng chấp nhận mất dữ liệu:
 
-## 📊 Bảng: Event → điều gì xảy ra → risk chính
+```bash
+kafka-leader-election --bootstrap-server localhost:9092 --election-type unclean --topic metrics --partition 0
+```
 
-| Event | Điều gì xảy ra | Risk chính |
-|---|---|---|
-| Follower lag vượt `replica.lag.time.max.ms` | Follower bị loại khỏi ISR, vẫn tiếp tục cố fetch để bắt kịp | ISR shrink → `acks=all` bảo vệ ít replica hơn dự kiến |
-| Leader chết, ISR còn ≥ 1 replica khác | Controller bầu 1 replica trong ISR làm leader mới | Availability gap ngắn (vài giây); mất dữ liệu chỉ nếu dùng `acks=1`/`acks=0` |
-| Toàn bộ ISR chết cùng lúc, `unclean.leader.election.enable=false` | Partition không phục vụ được cho tới khi có replica ISR cũ khôi phục | Downtime kéo dài, nhưng không mất dữ liệu đã ack |
-| Toàn bộ ISR chết cùng lúc, `unclean.leader.election.enable=true` | Replica ngoài ISR (thiếu dữ liệu mới nhất) trở thành leader | Mất vĩnh viễn các bản ghi chưa kịp replicate tới replica đó |
-| `min.insync.replicas` lớn hơn ISR hiện tại | Broker từ chối ghi (`NotEnoughReplicas`), dù `acks=all` | Producer nhận lỗi ghi rõ ràng thay vì âm thầm ghi với durability yếu |
+## 8. Leader epoch
 
-## 📉 Replica lag ảnh hưởng an toàn dữ liệu thế nào
+Mỗi lần đổi leader, **leader epoch** tăng. Follower dùng epoch để biết phải cắt (truncate) log của mình tại đâu cho khớp leader mới, thay vì cắt theo HW (cách cũ có thể làm mất hoặc lệch dữ liệu). Client dùng epoch để nhận ra metadata cũ. Leader cũ "sống lại" với epoch thấp bị từ chối.
 
-Replica lag (khoảng cách offset giữa follower và leader) là chỉ số **tiền đề trực tiếp** cho việc rớt khỏi ISR.
-Nguyên nhân phổ biến của replica lag cao:
+## 9. Cấu hình
 
-- Follower đang trên broker quá tải (CPU/disk I/O bận bởi các partition khác trên cùng broker).
-- Network giữa các broker chậm/nghẽn (thường xảy ra khi các broker nằm ở các availability zone khác nhau với độ
-  trễ cao).
-- Follower vừa mới khởi động lại, đang phải "đuổi kịp" (catch up) một lượng lớn dữ liệu tồn đọng.
-
-💡 Lag replica cao **không tự động gây mất dữ liệu ngay** — nó chỉ **thu hẹp "vùng đệm an toàn"**: nếu leader
-chết đúng lúc ISR đang nhỏ (do lag), khả năng leader mới thiếu dữ liệu mới nhất tăng lên.
-
-## ⚙️ Key configs
-
-| Config | Ảnh hưởng | Trade-off | Failure mode khi cấu hình sai |
+| Config | Mặc định | Quyết định | Đặt sai thì |
 |---|---|---|---|
-| `replica.lag.time.max.ms` | Ngưỡng thời gian để 1 replica bị loại khỏi ISR | Ngưỡng thấp → ISR nhạy cảm hơn, dễ shrink khi có nhiễu tạm thời; ngưỡng cao → replica "gần chết" vẫn được tính vào ISR lâu hơn | Đặt quá cao → `acks=all` "tin tưởng" một replica thực ra đã tụt quá xa |
-| `min.insync.replicas` | Số replica tối thiểu trong ISR để chấp nhận ghi khi `acks=all` | An toàn hơn (từ chối ghi khi rủi ro) vs khả năng ghi bị gián đoạn khi ISR shrink | Đặt = replication factor → chỉ cần 1 broker chậm là mất khả năng ghi hoàn toàn |
-| `unclean.leader.election.enable` | Cho phép bầu leader ngoài ISR khi ISR chết hết | Availability vs durability tuyệt đối | Bật cho dữ liệu quan trọng → mất dữ liệu vĩnh viễn khi kích hoạt |
-| `acks` (nhắc lại liên hệ ISR) | Chờ ai xác nhận trước khi trả ack | Latency vs durability, phụ thuộc **kích thước ISR thực tế** | `acks=all` không có tác dụng bảo vệ thực sự nếu `min.insync.replicas` quá thấp |
+| `default.replication.factor` | `1` | RF cho topic tự tạo | RF 1: mất broker là mất partition |
+| `min.insync.replicas` | `1` | Ngưỡng ghi với `acks=all` | 1: không có bảo đảm. Bằng RF: một broker restart là ngừng ghi |
+| `replica.lag.time.max.ms` | `30000` | Khi nào loại khỏi ISR | Thấp: ISR nhấp nháy. Cao: ghi `acks=all` chờ follower chết lâu |
+| `unclean.leader.election.enable` | `false` | Availability hay không mất dữ liệu | `true` cho dữ liệu quan trọng |
+| `broker.rack` | trống | Rải replica qua rack hoặc zone | Trống: ba replica có thể chung một zone |
+| `num.replica.fetchers` | `1` | Số thread fetch mỗi broker nguồn | Thấp với nhiều partition: follower tụt lại |
 
-## 🚨 Failure modes
+## 10. Tự kiểm chứng
 
-| Sự kiện | Điều gì thực sự xảy ra | Hệ quả |
+Một broker không tạo được failover thật, nhưng kiểm tra được điều sau (đã chạy trên `cp-kafka:7.8.7`):
+
+```bash
+kafka-topics --bootstrap-server localhost:9092 --create --topic demo.isr \
+  --partitions 1 --replication-factor 1 --config min.insync.replicas=2
+echo y | kafka-console-producer --bootstrap-server localhost:9092 --topic demo.isr --request-required-acks -1
+kafka-get-offsets --bootstrap-server localhost:9092 --topic demo.isr
+# offset tăng: ghi THÀNH CÔNG
+```
+
+> [!warning] `min.insync.replicas` lớn hơn RF không chặn ghi
+> Ngưỡng có hiệu lực không vượt quá số replica của partition. Topic RF 1 đặt `min.insync.replicas=2` vẫn ghi được (trên 3.8), dù `--under-min-isr-partitions` vẫn liệt kê nó. Đừng dựa vào config này để phát hiện topic có RF quá thấp.
+
+`kafka-topics --describe` từ 3.8 đã in các cột ELR:
+
+```text
+Topic: demo  Partition: 0  Leader: 1  Replicas: 1  Isr: 1  Elr:   LastKnownElr:
+```
+
+Lệnh giám sát trên cluster nhiều broker:
+
+```bash
+kafka-topics --bootstrap-server localhost:9092 --describe --under-replicated-partitions
+kafka-topics --bootstrap-server localhost:9092 --describe --under-min-isr-partitions
+kafka-topics --bootstrap-server localhost:9092 --describe --unavailable-partitions
+```
+
+## 11. Failure mode và cách debug
+
+| Triệu chứng | Nghĩa | Hướng xử lý |
 |---|---|---|
-| Leader chết trước khi follower kịp fetch bản ghi mới nhất, `acks=1` | Bản ghi chỉ tồn tại trên leader cũ (đã chết) | **Mất dữ liệu đã ack thành công** |
-| ISR shrink xuống 1 (chỉ leader), vẫn `acks=all`, `min.insync.replicas=1` | Ghi vẫn được chấp nhận, chỉ chờ leader | Durability thực tế giảm về mức `acks=1` dù cấu hình là `acks=all` |
-| Rolling restart cả cụm broker quá nhanh, không chờ ISR ổn định giữa các lần restart | Nhiều partition có ISR nhỏ liên tiếp trong thời gian ngắn | Cửa sổ rủi ro mất dữ liệu tích lũy qua nhiều lần leader election liên tiếp |
-| `unclean.leader.election.enable=true` kích hoạt khi toàn bộ ISR chết | Leader mới thiếu dữ liệu mới nhất | Mất dữ liệu vĩnh viễn, không thể khôi phục bằng bất kỳ cách nào ở tầng Kafka |
+| `UnderReplicatedPartitions > 0` kéo dài | Follower không theo kịp | Đĩa, CPU, mạng của broker đó |
+| ISR co giãn liên tục (`IsrShrinksPerSec`) | Broker chập chờn hoặc GC | Log broker, GC log |
+| `NOT_ENOUGH_REPLICAS` | ISR dưới ngưỡng | Khôi phục broker, đừng hạ `min.insync.replicas` khi đang hoảng |
+| `OfflinePartitionsCount > 0` | Không có leader | Khôi phục broker giữ replica, chỉ unclean khi đã chấp nhận mất |
+| Leader dồn về vài broker sau restart | Chưa cân bằng preferred leader | `kafka-leader-election --election-type preferred` |
 
-## 🔍 Debugging hints
+## 12. Lỗi thường gặp
 
-- Nghi ngờ mất dữ liệu sau sự cố broker → kiểm tra **kích thước ISR tại thời điểm leader chết** (metric
-  `UnderReplicatedPartitions`, `ISR shrink/expand` trong broker log) và cấu hình `acks`/`min.insync.replicas`
-  đang dùng cho topic đó.
-- Thấy `NotEnoughReplicas` khi ghi → ISR hiện tại đang nhỏ hơn `min.insync.replicas` — kiểm tra broker nào đang
-  rớt khỏi ISR và lý do (quá tải? network?).
-- Metric `UnderReplicatedPartitions > 0` kéo dài → dấu hiệu ISR đang shrink thường xuyên — điều tra tài nguyên
-  broker (disk I/O, CPU, network) trước khi nghi ngờ do cấu hình.
-- Sau 1 sự cố mất điện/crash diện rộng, thấy dữ liệu "biến mất" ở vài record cuối → kiểm tra log controller xem
-  có sự kiện unclean leader election xảy ra không.
+❌ Nhìn RF 3 và nghĩ luôn có 3 bản sao. ✅ Giám sát ISR và under-replicated partitions.
 
-## ⚖️ Trade-off: durability vs availability
+❌ Coi replication là backup. Xoá topic, ghi dữ liệu sai, retention quá ngắn đều lan tới mọi replica. ✅ Cần sao lưu riêng hoặc cluster thứ hai có kiểm soát (MirrorMaker 2 cũng sao chép dữ liệu sai, nên kết hợp retention dài hoặc export).
 
-- ✅ ISR lớn + `acks=all` + `min.insync.replicas` hợp lý → durability mạnh.
-  ❌ Đổi lại: nếu ISR shrink dưới ngưỡng, hệ thống **từ chối ghi** — ưu tiên "thà không ghi còn hơn ghi thiếu an
-  toàn".
-- ✅ `unclean.leader.election.enable=false` → không bao giờ mất dữ liệu đã ack một cách "âm thầm".
-  ❌ Đổi lại: khi toàn bộ ISR chết cùng lúc, hệ thống **downtime** cho tới khi có replica ISR cũ khôi phục —
-  không có lựa chọn "chạy tiếp nhưng thiếu dữ liệu" trừ khi chủ động bật unclean election.
-- ✅ `unclean.leader.election.enable=true` → uptime cao hơn trong sự cố cực đoan.
-  ❌ Đổi lại: chấp nhận rủi ro mất dữ liệu vĩnh viễn — chỉ hợp lý cho dữ liệu không quan trọng tuyệt đối.
+❌ Hạ `min.insync.replicas` xuống 1 lúc sự cố rồi quên trả lại. ✅ Ghi vào runbook, đặt cảnh báo cho giá trị này.
 
-## 🧪 Mini scenarios
+❌ Dùng 2 controller "cho tiết kiệm". ✅ 2 controller không chịu được lỗi nào: dùng 3 hoặc 5.
 
-**Scenario 1 — Follower lag:**
-Broker 3 (follower của nhiều partition) đang bị nghẽn disk I/O do 1 job dọn dẹp log chạy nền chiếm hết
-throughput đĩa. Sau 45 giây (vượt `replica.lag.time.max.ms=30s` mặc định), các follower trên Broker 3 lần lượt
-bị loại khỏi ISR của nhiều partition — `UnderReplicatedPartitions` tăng vọt trên dashboard giám sát, dù chưa có
-broker nào crash.
+## 13. Mini scenario
 
-**Scenario 2 — Leader crash:**
-Broker 1 (đang giữ leader cho 200 partition) crash đột ngột do phần cứng lỗi. Controller phát hiện trong vài
-giây, bầu lại leader mới cho cả 200 partition từ các replica còn lại trong ISR tương ứng. Trong vài giây đó,
-producer/consumer nhắm vào các partition này nhận lỗi tạm thời và tự động retry sau khi refresh metadata — với
-`acks=all` đã cấu hình từ đầu, không có dữ liệu nào bị mất trong sự cố này.
+**Follower tụt.** Một job dọn file trên broker 3 chiếm hết I/O. Sau hơn 30 giây, các replica trên broker 3 rời ISR, dashboard báo under-replicated dù không broker nào chết. Ghi vẫn chạy vì ISR còn 2.
 
-**Scenario 3 — ISR shrink kèm cấu hình sai:**
-Team cấu hình `acks=all` nhưng quên đặt `min.insync.replicas` (mặc định thường là 1). Trong một đợt network
-degrade giữa các availability zone, ISR của nhiều partition shrink xuống chỉ còn leader. Hệ thống **vẫn ghi
-bình thường** (vì `min.insync.replicas=1` không chặn), nhưng thực chất đang chạy với durability tương đương
-`acks=1` mà không ai nhận ra — cho tới khi 1 trong các leader đó crash và dữ liệu gần nhất bị mất.
+**Broker chết đột ngột.** Broker 1 đang làm leader 200 partition bị hỏng phần cứng. Sau khoảng thời gian phát hiện (cỡ `broker.session.timeout.ms`), controller bầu leader mới cho cả 200. Producer retry và không mất gì nhờ `acks=all`.
 
-## 🎤 Interview lens
+**Cấu hình thiếu.** Team đặt `acks=all` nhưng để `min.insync.replicas=1`. Mạng giữa các zone suy giảm, ISR nhiều partition còn mỗi leader, hệ thống vẫn ghi bình thường. Một leader hỏng đĩa: mất các record chưa replicate, dù producer đã nhận thành công.
 
-**"`acks=all` có đảm bảo tuyệt đối không mất dữ liệu không?"**
-> Trả lời tốt: "Không tuyệt đối — nó đảm bảo chờ **ISR hiện tại** xác nhận, và ISR là tập hợp động. Nếu
-> `min.insync.replicas` được cấu hình quá thấp (ví dụ 1), ISR có thể shrink xuống chỉ còn leader mà hệ thống vẫn
-> chấp nhận ghi bình thường — lúc đó `acks=all` không còn tác dụng bảo vệ thực sự. Cần kết hợp `acks=all` với
-> `min.insync.replicas ≥ 2` (trên replication factor 3) để đảm bảo durability đúng như kỳ vọng."
+## 14. Câu hỏi phỏng vấn
 
-**"Leader election ảnh hưởng gì tới hệ thống đang chạy?"**
-> Trả lời tốt: "Nó tạo ra một khoảng gián đoạn ngắn (availability gap) cho đúng partition đó — thường vài giây
-> — trong lúc controller bầu lại leader mới. Producer/consumer sẽ gặp lỗi tạm thời rồi tự retry sau khi cập
-> nhật metadata. Về durability, dữ liệu chỉ mất nếu leader mới chưa kịp có bản ghi mà leader cũ đã ack — đây là
-> lý do `acks` và ISR liên hệ chặt với nhau."
+> [!question]- `acks=all` có đảm bảo không mất dữ liệu?
+> Chỉ tới mức ISR tại thời điểm ghi. Cần `min.insync.replicas` từ 2, unclean election tắt, replica ở các rack khác nhau. Vẫn không chống được xoá nhầm hay mất đồng thời mọi bản sao.
 
-## ✅ Key takeaways
+> [!question]- Vì sao Kafka dùng ISR thay vì quorum đa số?
+> Chịu cùng số lỗi với ít bản sao hơn (`f+1` thay vì `2f+1`), tiết kiệm đĩa và băng thông cho dữ liệu lớn. Trả giá bằng độ trễ phụ thuộc replica chậm nhất, được giới hạn nhờ loại nó khỏi ISR. Metadata thì KRaft vẫn dùng quorum đa số.
 
-- ISR là tập hợp **động**, không phải cố định bằng replication factor — mọi suy luận về durability phải dựa
-  trên ISR thực tế tại thời điểm đó.
-- `acks=all` chỉ mạnh khi kết hợp với `min.insync.replicas` hợp lý — nếu không, nó có thể suy biến về mức an
-  toàn tương đương `acks=1` khi ISR shrink.
-- Leader election tạo ra availability gap ngắn cho đúng partition bị ảnh hưởng; mất dữ liệu chỉ xảy ra nếu
-  leader mới thiếu bản ghi mà leader cũ đã ack.
-- Unclean leader election là lựa chọn kiến trúc availability-vs-durability phải quyết định **trước** sự cố, dựa
-  trên mức độ quan trọng thực sự của dữ liệu.
+> [!question]- ELR giải quyết gì?
+> Trường hợp ISR co còn một replica rồi replica đó mất dữ liệu. ELR cho phép chọn một replica ngoài ISR nhưng chắc chắn còn đủ mọi record đã commit, không cần unclean election.
 
-## 🔗 Xem tiếp / Liên kết liên quan
+> [!question]- Mất bao lâu để failover?
+> Chủ yếu là thời gian phát hiện. Shutdown có kế hoạch chuyển leader trước nên gần như không thấy. Crash thì chờ broker bị fence, cộng thời gian client refresh metadata và retry.
 
-- Tiếp theo: [`04-rebalancing.md`](04-rebalancing.md) — cơ chế phân phối lại (nhưng ở phía consumer group, khác
-  cơ chế leader election ở phía broker).
-- [`01-write-path.md`](01-write-path.md) — `acks` và ISR trong bối cảnh toàn bộ write path.
-- [`../01-foundation/03-brokers-clusters-replication.md`](../01-foundation/03-brokers-clusters-replication.md)
-  — nền tảng khái niệm broker/cluster/replication.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `ISR`, `leader`, `follower`, `replica`.
+## Tham khảo
+
+- [Kafka design: replication](https://kafka.apache.org/44/design/design/)
+- [Eligible Leader Replicas](https://kafka.apache.org/44/operations/eligible-leader-replicas/)
+- [KRaft operations](https://kafka.apache.org/44/operations/kraft/)
+- [Broker configs](https://kafka.apache.org/44/configuration/broker-configs/)
+
+---
+
+Bài trước: [Read path](02-read-path.md) · Bài sau: [Rebalancing](04-rebalancing.md)

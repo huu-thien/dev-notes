@@ -1,71 +1,185 @@
-# Mô hình DDD (Domain-Driven Design)
+---
+title: "Domain-Driven Design: tổng quan"
+status: done
+---
 
-Mô hình DDD (Domain-Driven Design) là một phương pháp tiếp cận trong việc phát triển phần mềm, tập trung vào việc xây dựng hệ thống dựa trên mô hình miền (domain model) và sự hợp tác giữa các chuyên gia trong lĩnh vực (domain experts) và các kỹ sư phần mềm. Mô hình DDD giúp phát triển ứng dụng một cách chặt chẽ và dễ dàng bảo trì khi hệ thống ngày càng trở nên phức tạp.
+# Domain-Driven Design: tổng quan
 
-## Các Layer trong Mô hình DDD
+> [!summary] Tóm tắt 30 giây
+> - **DDD** là cách thiết kế phần mềm xoay quanh **mô hình của nghiệp vụ**, xây cùng người hiểu nghiệp vụ (domain expert).
+> - **Strategic design**: chia bài toán lớn thành **subdomain** và **bounded context**, thống nhất **ubiquitous language**.
+> - **Tactical design**: các khối để viết code bên trong một context: Entity, Value Object, Aggregate, Repository, Domain Event…
+> - Phần strategic có giá trị nhất và hay bị bỏ qua nhất.
+> - Nghiệp vụ đơn giản (CRUD) thì **không cần** tactical DDD.
 
-Mô hình DDD thường được chia thành nhiều lớp (layers) để tổ chức và phân chia trách nhiệm trong phần mềm. Dưới đây là các lớp cơ bản trong một ứng dụng DDD và vai trò của từng lớp:
+## Mục lục
 
-### 🏢 **Domain Layer (Lớp Miền)**
+- [1. DDD giải quyết vấn đề gì](#1-ddd-giải-quyết-vấn-đề-gì)
+- [2. Strategic và tactical](#2-strategic-và-tactical)
+- [3. Các layer trong một bounded context](#3-các-layer-trong-một-bounded-context)
+- [4. Anemic và rich model](#4-anemic-và-rich-model)
+- [5. Khi nào dùng, khi nào không](#5-khi-nào-dùng-khi-nào-không)
+- [6. Lộ trình bộ bài](#6-lộ-trình-bộ-bài)
+- [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
 
-- **Vai trò**: Đây là lớp trung tâm trong DDD, chứa các khái niệm chủ yếu về doanh nghiệp và logic nghiệp vụ. Lớp này bao gồm các đối tượng như Entity, Value Object, Aggregate, và Domain Service.
-  
-- **Nhiệm vụ**: Cung cấp mô hình miền chính xác và biểu diễn logic nghiệp vụ của hệ thống.
+## 1. DDD giải quyết vấn đề gì
 
-- **Entity**: Là đối tượng có danh tính (identity) và có thể thay đổi theo thời gian.
-  
-- **Value Object**: Là đối tượng không có danh tính, thường dùng để mô tả các thuộc tính, trạng thái không thay đổi.
-  
-- **Aggregate**: Là nhóm các entity và value object được coi là một đơn vị toàn vẹn, quản lý sự thay đổi của chúng.
-  
-- **Domain Service**: Cung cấp các dịch vụ nghiệp vụ không thuộc về một entity hay value object cụ thể.
+Phần khó của nhiều hệ thống không nằm ở framework hay database, mà ở **luật nghiệp vụ**: khi nào được huỷ đơn, hạn mức tính ra sao, hoàn tiền một phần xử lý thế nào. Nếu lập trình viên hiểu sai, code chạy đúng kỹ thuật vẫn sai nghiệp vụ.
 
-### 📦 **Application Layer (Lớp Ứng Dụng)**
+Triệu chứng quen thuộc:
 
-- **Vai trò**: Lớp này chịu trách nhiệm điều phối và xử lý các yêu cầu từ bên ngoài (client), thực hiện các thao tác cần thiết và sử dụng các đối tượng trong domain layer để giải quyết yêu cầu nghiệp vụ.
-  
-- **Nhiệm vụ**: Cung cấp các trường hợp sử dụng (use cases) của hệ thống, thường chứa các lớp Application Service để gọi các phương thức của domain layer và trả về kết quả.
+- Cùng một chữ "khách hàng" nhưng phòng bán hàng, kế toán và CSKH hiểu ba kiểu.
+- Một luật ("đơn đã giao thì không sửa") bị chép ở controller, cron job và script import, rồi lệch nhau.
+- Class `User` hay `Order` có vài chục field, mọi team cùng sửa.
+- Đổi một luật phải đọc cả hệ thống để biết nó nằm ở đâu.
 
-- **Application Service**: Là lớp điều phối, nhận các yêu cầu từ bên ngoài (chẳng hạn như từ UI) và thực thi các nghiệp vụ thông qua domain layer.
+DDD (Eric Evans, sách *Domain-Driven Design*, 2003) đưa ra ba ý gốc:
 
-### 🔧 **Infrastructure Layer (Lớp Hạ Tầng)**
+1. Tập trung công sức vào **core domain**, phần tạo ra lợi thế của doanh nghiệp.
+2. Xây **model** cùng domain expert, và để code thể hiện đúng model đó.
+3. Dùng **ubiquitous language** bên trong một **bounded context** rõ ràng.
 
-- **Vai trò**: Lớp này cung cấp các công cụ và hạ tầng cần thiết cho việc triển khai ứng dụng, chẳng hạn như kết nối cơ sở dữ liệu, gửi email, hoặc gọi các API bên ngoài.
-  
-- **Nhiệm vụ**: Cung cấp các dịch vụ hỗ trợ kỹ thuật (data access, messaging, caching, v.v.), để domain layer có thể làm việc mà không cần biết chi tiết về cách thức thực thi bên ngoài.
+> [!note] DDD không phải là cấu trúc thư mục
+> Tạo folder `domain/`, `application/`, `infrastructure/` chưa phải DDD. Một project không có folder nào tên như vậy nhưng code nói đúng ngôn ngữ nghiệp vụ và giữ ranh giới context vẫn đang làm DDD.
 
-- **Repository**: Là lớp trong hạ tầng giúp truy xuất và lưu trữ dữ liệu của các entity và aggregate.
-  
-- **Persistence**: Lớp này cung cấp các phương thức để lưu trữ và truy xuất dữ liệu từ cơ sở dữ liệu.
+## 2. Strategic và tactical
 
-### 📱 **User Interface Layer (Lớp Giao Diện Người Dùng)**
+| | Strategic design | Tactical design |
+|---|---|---|
+| Câu hỏi | Chia hệ thống thế nào? Đầu tư vào đâu? | Viết model trong một context thế nào? |
+| Khái niệm | Domain, subdomain, bounded context, context map, ubiquitous language | Entity, value object, aggregate, repository, domain service, domain event, factory, specification |
+| Người tham gia | Domain expert, product, architect, dev | Chủ yếu dev, có domain expert kiểm tra |
+| Sai thì | Ranh giới service sai, rất tốn để sửa | Code khó bảo trì trong một module |
 
-- **Vai trò**: Lớp này cung cấp giao diện người dùng (UI) cho hệ thống, để người dùng có thể tương tác với ứng dụng.
-  
-- **Nhiệm vụ**: Chịu trách nhiệm giao tiếp với người dùng, nhận dữ liệu từ người dùng, truyền đạt các yêu cầu đến application layer và hiển thị kết quả trả về. Giao diện có thể là một ứng dụng web, desktop, hoặc mobile.
+```mermaid
+flowchart TD
+    D["Domain: toàn bộ lĩnh vực kinh doanh"] --> S["Chia thành subdomain"]
+    S --> B["Vẽ bounded context và context map"]
+    B --> T["Trong từng context: chọn mức tactical phù hợp"]
+    T --> C["Code và test"]
+    C -- "học thêm từ domain expert" --> S
+```
 
-- **Controller**: Là lớp điều phối giữa UI và ứng dụng, xử lý các yêu cầu từ người dùng và gọi các phương thức trong application layer.
+Vòng lặp ở sơ đồ là điều quan trọng: model không làm một lần rồi xong.
+
+## 3. Các layer trong một bounded context
+
+DDD thường tách code thành bốn lớp.
+
+| Layer | Trách nhiệm | Chứa gì | Không chứa |
+|---|---|---|---|
+| **Domain** | Luật và khái niệm nghiệp vụ | Entity, Value Object, Aggregate, Domain Service, Domain Event, **interface** của Repository | HTTP, SQL, decorator của ORM |
+| **Application** | Điều phối use case | Application Service (command/query handler), transaction, phân quyền theo use case, port ra ngoài | Luật nghiệp vụ |
+| **Infrastructure** | Chi tiết kỹ thuật | **Cài đặt** Repository, ORM, message broker, email, API ngoài | Quyết định nghiệp vụ |
+| **Interface** (presentation, UI) | Giao tiếp với bên ngoài | Controller, resolver, consumer, CLI, DTO, giao diện người dùng | Truy vấn database trực tiếp |
+
+```mermaid
+flowchart LR
+    I["Interface: controller, consumer, UI"] --> A["Application"]
+    A --> D["Domain"]
+    F["Infrastructure: database, broker, API ngoài"] -- "implements interface của" --> D
+    F -- "implements port của" --> A
+```
+
+Mũi tên là **chiều phụ thuộc trong code**: mọi thứ hướng vào domain, domain không phụ thuộc ai. Đây là **dependency inversion**, xem [SOLID](../../01-fundamentals/oop/02-solid.md) và [các kiến trúc hexagonal, onion, clean](../application-architecture/02-layered-hexagonal-onion-clean.md).
+
+> [!warning] Repository nằm ở đâu
+> **Interface** của repository thuộc domain (hoặc application), còn **class cài đặt** bằng SQL/ORM thuộc infrastructure. Nói gọn "Repository nằm ở infrastructure" làm mất đúng phần giúp domain không phụ thuộc database.
+
+## 4. Anemic và rich model
+
+```ts
+// ❌ Anemic: object chỉ là túi dữ liệu, ai cũng sửa được, luật nằm rải rác
+class Order {
+  status = 'DRAFT';
+  items: { price: number; quantity: number }[] = [];
+}
+
+const order = new Order();
+order.status = 'PLACED'; // đơn rỗng mà vẫn "đã đặt"
+console.log(order.status, order.items.length); // PLACED 0
+```
+
+```ts
+// ✅ Rich: trạng thái chỉ đổi qua hành vi, luật đi cùng dữ liệu
+class Order {
+  #status: 'DRAFT' | 'PLACED' = 'DRAFT';
+  #items: { price: number; quantity: number }[] = [];
+
+  get status() { return this.#status; }
+
+  add(price: number, quantity: number): void {
+    if (this.#status !== 'DRAFT') throw new Error('Đơn đã đặt, không thêm được');
+    this.#items.push({ price, quantity });
+  }
+
+  place(): void {
+    if (this.#items.length === 0) throw new Error('Đơn chưa có sản phẩm');
+    this.#status = 'PLACED';
+  }
+}
+
+const order = new Order();
+try {
+  order.place();
+} catch (error) {
+  console.log((error as Error).message); // Đơn chưa có sản phẩm
+}
+order.add(100, 2);
+order.place();
+console.log(order.status); // PLACED
+```
+
+Martin Fowler gọi kiểu đầu là **Anemic Domain Model**. Nó không sai với CRUD, nhưng là anti-pattern khi bạn đã trả chi phí dựng các layer DDD mà domain không giữ luật nào.
+
+> [!tip] Phong cách hàm cũng làm được DDD
+> Rich model không bắt buộc dùng class. Kiểu bất biến + hàm thuần (`place(order): Result<PlacedOrder, Error>`) vẫn giữ luật ở domain, và discriminated union của TypeScript giúp trạng thái sai không biểu diễn được.
+
+## 5. Khi nào dùng, khi nào không
+
+| Tình huống | Gợi ý |
+|---|---|
+| Nhiều luật, nhiều trạng thái, ngoại lệ chồng chéo (bảo hiểm, ngân hàng, logistics, đặt chỗ) | DDD đầy đủ cho **core domain** |
+| Nhiều team, một hệ thống lớn, thuật ngữ dễ nhầm | Strategic design, dù code đơn giản |
+| CRUD: danh mục, trang quản trị, CMS | Không dùng tactical DDD, controller → service → ORM là đủ |
+| Hệ thống chủ yếu biến đổi dữ liệu (ETL, pipeline) | Mô hình pipeline, không cần aggregate |
+| MVP chưa rõ nghiệp vụ, sẽ vứt đi nếu sai | Giữ đơn giản, chỉ ghi lại thuật ngữ |
+| Không tiếp cận được domain expert | Khó làm DDD đúng nghĩa, model sẽ là phỏng đoán |
+
+Không cần chọn một kiểu cho cả hệ thống: core domain đáng được model kỹ, phần phụ trợ viết CRUD hoặc mua ngoài.
+
+## 6. Lộ trình bộ bài
+
+| Bài | Nội dung |
+|---|---|
+| [02. Strategic design](02-strategic-design.md) | Domain, subdomain, bounded context, ubiquitous language, context map |
+| [03. Event Storming](03-event-storming.md) | Workshop khám phá nghiệp vụ |
+| [04. Tactical: các khối xây dựng](04-tactical-building-blocks.md) | Entity, Value Object, Aggregate, Domain Event, Domain Service, Factory, Specification |
+| [05. Repository và Application Service](05-repository-application-service.md) | Repository, transaction, Unit of Work, outbox, CQRS |
+| [06. Ví dụ NestJS](06-nestjs-ordering-example.md) | Module đặt hàng hoàn chỉnh, có test |
+| [07. Anti-pattern](07-anti-patterns.md) | Lỗi hay gặp, cách đưa DDD vào code cũ |
+
+## 7. Câu hỏi phỏng vấn
+
+> [!question]- DDD là gì? Giải thích trong một phút.
+> Cách thiết kế phần mềm lấy model của nghiệp vụ làm trung tâm. Ở mức strategic, chia domain thành subdomain và bounded context, mỗi context có ubiquitous language riêng. Ở mức tactical, dùng entity, value object, aggregate… để giữ luật trong code. Đáng dùng khi độ phức tạp nằm ở nghiệp vụ.
+
+> [!question]- Strategic và tactical khác nhau thế nào, cái nào quan trọng hơn?
+> Strategic quyết định ranh giới và nơi đầu tư, tactical quyết định cách viết code trong ranh giới. Ranh giới sai tốn kém hơn nhiều so với một class viết chưa đẹp, nên strategic thường quan trọng hơn. Dùng tactical mà bỏ strategic hay bị gọi là "DDD-lite".
+
+> [!question]- Anemic domain model là gì, có luôn xấu không?
+> Model chỉ có getter/setter, luật nằm hết ở service. Với CRUD thì chấp nhận được. Với nghiệp vụ phức tạp thì luật bị lặp và không có gì ngăn trạng thái không hợp lệ.
+
+> [!question]- Có cần microservices để làm DDD không?
+> Không. Bounded context là ranh giới **model**, microservice là ranh giới **triển khai**. Nhiều context sống tốt trong một modular monolith, xem [vertical slice và modular monolith](../application-architecture/03-vertical-slice-modular-monolith.md).
+
+## Tham khảo
+
+- [DDD Reference, Eric Evans](https://www.domainlanguage.com/ddd/reference/)
+- [Martin Fowler: Domain Driven Design](https://martinfowler.com/bliki/DomainDrivenDesign.html)
+- [Martin Fowler: Anemic Domain Model](https://martinfowler.com/bliki/AnemicDomainModel.html)
+- [DDD Crew: starter modelling process](https://github.com/ddd-crew/ddd-starter-modelling-process)
 
 ---
 
-## Tóm tắt các Layer trong DDD:
-
-- 🏢 **Domain Layer**: Chứa logic nghiệp vụ và mô hình miền (Entity, Value Object, Aggregate, Domain Service).
-  
-- 📦 **Application Layer**: Điều phối các yêu cầu ứng dụng và sử dụng các dịch vụ từ domain layer.
-  
-- 🔧 **Infrastructure Layer**: Cung cấp các dịch vụ hạ tầng hỗ trợ (cơ sở dữ liệu, API, v.v.).
-  
-- 📱 **User Interface Layer**: Cung cấp giao diện người dùng, tương tác với người dùng và gửi yêu cầu tới ứng dụng.
-
----
-
-## Các nguyên tắc trong DDD:
-
-- 🌐 **Ubiquitous Language (Ngôn ngữ chung)**: Tất cả các thành viên trong nhóm phát triển (kể cả các chuyên gia trong lĩnh vực) sử dụng một ngôn ngữ chung để tránh sự mơ hồ và đảm bảo rằng mọi người hiểu nhau.
-
-- 🛠️ **Bounded Context (Ngữ cảnh giới hạn)**: Mỗi phần của hệ thống có thể có một mô hình miền riêng, và các mô hình này được tách biệt nhau trong các ngữ cảnh giới hạn khác nhau. Điều này giúp tránh xung đột và làm cho các mô hình miền trở nên rõ ràng hơn.
-
----
-
-Mô hình DDD giúp phát triển hệ thống bền vững, dễ bảo trì và có khả năng mở rộng, đặc biệt là đối với các hệ thống phức tạp.
+Bài sau: [Strategic design](02-strategic-design.md)

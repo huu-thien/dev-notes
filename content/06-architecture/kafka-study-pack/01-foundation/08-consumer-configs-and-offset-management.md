@@ -1,200 +1,205 @@
-# Consumer Configs và Offset Management
+---
+title: "Cấu hình consumer và quản lý offset"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Cấu hình consumer và quản lý offset
 
-Cũng như file trước, đây không phải bảng tra cứu config. Với mỗi config/cơ chế, bạn sẽ nắm được: hành vi thực
-tế, trade-off, duplicate/loss risk, và failure mode khi cấu hình sai — đặc biệt là cơ chế **offset commit**,
-nơi phần lớn bug production về "mất dữ liệu" hoặc "xử lý trùng" thực sự bắt nguồn.
+> [!summary] Tóm tắt 30 giây
+> - Ba quyết định lớn: `group.id`, cách **commit**, và `auto.offset.reset`.
+> - `auto.offset.reset` chỉ có tác dụng khi group **không có** committed offset hợp lệ. Mặc định `latest`.
+> - `max.poll.interval.ms` bắt ứng dụng kẹt, `session.timeout.ms` bắt tiến trình chết.
+> - Đọc dữ liệu từ transactional producer: đặt `isolation.level=read_committed`.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Diagram: poll / process / commit và vị trí offset](#️-diagram-poll--process--commit-và-vị-trí-offset)
-- [Committed offset vs current position](#-committed-offset-vs-current-position)
-- [Bảng tổng hợp: Config → tác dụng → trade-off → common pitfall](#-bảng-tổng-hợp-config--tác-dụng--trade-off--common-pitfall)
-- [`group.id`](#-groupid)
-- [`enable.auto.commit` — vì sao nguy hiểm](#-enableautocommit--vì-sao-nguy-hiểm)
-- [Manual commit: sync vs async](#-manual-commit-sync-vs-async)
-- [`auto.offset.reset` — earliest vs latest](#-autoffsetreset--earliest-vs-latest)
-- [`max.poll.records` + `max.poll.interval.ms`](#-maxpollrecords--maxpollintervalms)
-- [`session.timeout.ms` + `heartbeat.interval.ms`](#-sessiontimeoutms--heartbeatintervalms)
-- [`fetch.min.bytes` + `fetch.max.bytes`](#-fetchminbytes--fetchmaxbytes)
-- [`isolation.level=read_committed`](#-isolationlevelreadcommitted)
-- [Debugging hints](#-debugging-hints)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Bảng tổng hợp](#1-bảng-tổng-hợp)
+- [2. Các loại offset](#2-các-loại-offset)
+- [3. Auto commit và commit tay](#3-auto-commit-và-commit-tay)
+- [4. auto.offset.reset](#4-autooffsetreset)
+- [5. Thời gian xử lý và timeout](#5-thời-gian-xử-lý-và-timeout)
+- [6. Fetch](#6-fetch)
+- [7. isolation.level](#7-isolationlevel)
+- [8. Reset offset có chủ đích](#8-reset-offset-có-chủ-đích)
+- [9. Chẩn đoán](#9-chẩn-đoán)
+- [10. Lỗi thường gặp](#10-lỗi-thường-gặp)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-## 🗺️ Diagram: poll / process / commit và vị trí offset
+## 1. Bảng tổng hợp
 
-```
-Partition (log):    [0][1][2][3][4][5][6][7][8][9]
-                                  ▲        ▲
-                          committed       current
-                           offset        position
-                          (group X)     (đã fetch,
-                                        chưa commit)
+Mặc định của Java client 4.4.
 
-  → Consumer group X: đã XỬ LÝ XONG và COMMIT tới offset 4.
-  → Consumer đã FETCH tới offset 6 (current position), đang xử lý 5-6.
-  → Nếu consumer crash NGAY BÂY GIỜ: khi restart, đọc lại từ offset 5 (committed + 1).
-```
-
-- `committed offset` là điểm **group đã xác nhận xử lý xong** — bền vững, lưu ở topic nội bộ
-  `__consumer_offsets`, dùng làm điểm khởi động lại khi restart/rebalance.
-- `current position` là điểm consumer **đã fetch tới** trong bộ nhớ của chính instance đó — chưa bền vững,
-  mất đi nếu consumer crash trước khi commit.
-
-## 🎯 Committed offset vs current position
-
-Đây là 2 khái niệm **thường bị gộp làm một**, nhưng khác nhau hoàn toàn về tính bền vững:
-
-| Khái niệm | Lưu ở đâu | Bền vững khi crash? | Ý nghĩa |
+| Config | Mặc định | Quyết định | Cấu hình sai thì |
 |---|---|---|---|
-| `current position` | Bộ nhớ trong của consumer instance | ❌ Không | "Tôi đã fetch/đọc tới đâu" (tại runtime) |
-| `committed offset` | Topic nội bộ `__consumer_offsets` (trên broker) | ✅ Có | "Group này đã xác nhận xử lý xong tới đâu" |
+| `group.id` | (không có) | Thuộc nhóm xử lý nào | Trùng giữa hai ứng dụng: mỗi bên mất một phần dữ liệu |
+| `group.protocol` | `classic` | Cách rebalance | |
+| `enable.auto.commit` | `true` | Commit định kỳ | Mất dữ liệu khi xử lý bất đồng bộ |
+| `auto.commit.interval.ms` | `5000` | Chu kỳ commit | Dài: xử lý lại nhiều khi crash |
+| `auto.offset.reset` | `latest` | Bắt đầu từ đâu khi chưa có offset | `latest` bỏ qua dữ liệu cũ mà không báo lỗi |
+| `max.poll.records` | `500` | Số record mỗi `poll` | Lớn và xử lý chậm: rebalance lặp |
+| `max.poll.interval.ms` | `300000` | Khoảng tối đa giữa hai `poll` | Quá cao: consumer treo lâu mới bị phát hiện |
+| `session.timeout.ms` | `45000` | Mất heartbeat bao lâu là chết (classic) | Thấp: rebalance giả do GC pause |
+| `heartbeat.interval.ms` | `3000` | Nhịp heartbeat (classic) | Nên không quá 1/3 session timeout |
+| `fetch.min.bytes` | `1` | Broker chờ đủ bao nhiêu dữ liệu | Cao: thêm độ trễ khi traffic thưa |
+| `fetch.max.wait.ms` | `500` | Chờ tối đa | |
+| `fetch.max.bytes` | 50 MiB | Cỡ một lần fetch | |
+| `max.partition.fetch.bytes` | 1 MiB | Cỡ mỗi partition | Nhiều partition: tốn bộ nhớ |
+| `isolation.level` | `read_uncommitted` | Có thấy dữ liệu transaction chưa commit | Đọc phải dữ liệu bị abort |
+| `group.instance.id` | (không) | Static membership | Trùng ID: instance cũ bị đẩy ra |
+| `client.rack` | rỗng | Đọc từ replica gần | |
 
-📌 Khoảng cách giữa 2 giá trị này (`current position - committed offset`) chính là "vùng rủi ro" — nếu consumer
-crash trong khoảng này, khi restart nó sẽ **đọc lại từ committed offset**, tức là xử lý lại toàn bộ vùng rủi ro
-đó. Khoảng cách này càng lớn (do commit ít thường xuyên), rủi ro duplicate xử lý càng lớn khi crash.
+## 2. Các loại offset
 
-## ⚙️ Bảng tổng hợp: Config → tác dụng → trade-off → common pitfall
+```text
+partition:  [log start] ......... [committed] ... [position] ..... [high watermark] [log end]
+```
 
-| Config | Tác dụng | Trade-off | Pitfall phổ biến |
-|---|---|---|---|
-| `group.id` | Định danh consumer group | Không phải trade-off — là quyết định kiến trúc | Dùng chung `group.id` cho 2 hệ thống khác nhau (xem [`06-consumer-groups.md`](06-consumer-groups.md)) |
-| `enable.auto.commit` | Tự động commit theo chu kỳ thời gian | Tiện lợi ⇄ Kiểm soát chính xác thời điểm commit | `true` + xử lý bất đồng bộ/theo batch → loss về nghiệp vụ |
-| `auto.offset.reset` | Consumer group **mới** (chưa có committed offset) bắt đầu đọc từ đâu | Đọc đủ lịch sử (`earliest`) ⇄ Chỉ đọc dữ liệu mới (`latest`) | `latest` cho hệ thống cần xử lý đầy đủ lịch sử → **bỏ sót toàn bộ dữ liệu cũ** mà không có lỗi nào báo hiệu |
-| `max.poll.records` | Số record tối đa trả về trong 1 lần `poll()` | Batch lớn hơn ⇄ Rủi ro vượt `max.poll.interval.ms` | Đặt quá cao cho luồng xử lý chậm (gọi API ngoài) → rebalance storm |
-| `max.poll.interval.ms` | Thời gian tối đa cho phép giữa 2 lần gọi `poll()` trước khi bị coi là "chết" | Chịu được xử lý chậm ⇄ Phát hiện consumer treo thực sự chậm hơn | Đặt quá cao → consumer treo thật sự (deadlock) mất rất lâu mới được phát hiện và thay thế |
-| `session.timeout.ms` | Thời gian group coordinator chờ heartbeat trước khi coi consumer là chết | Phát hiện crash nhanh ⇄ Nhạy cảm với GC pause/network jitter ngắn | Quá thấp → rebalance giả (false positive) khi chỉ có 1 lần trễ mạng ngắn |
-| `heartbeat.interval.ms` | Tần suất gửi heartbeat | Thường đặt = 1/3 `session.timeout.ms` | Đặt quá gần `session.timeout.ms` → không đủ số lần heartbeat để coordinator tin cậy trạng thái "còn sống" |
-| `fetch.min.bytes` | Broker chờ đủ dữ liệu tối thiểu mới trả response cho consumer | Giảm số round-trip ⇄ Tăng latency chờ | Đặt cao cho topic traffic thấp → consumer chờ lâu bất thường dù có dữ liệu (đến khi `fetch.max.wait.ms` hết hạn) |
-| `fetch.max.bytes` | Giới hạn tổng dung lượng trả về trong 1 lần fetch | Throughput cao hơn mỗi round-trip ⇄ Tốn bộ nhớ consumer | Quá thấp so với `max.poll.records` mong muốn → không đạt được batch lớn như kỳ vọng |
-| `isolation.level` | Có đọc message thuộc transaction đang dở (chưa commit) hay không | An toàn với transactional producer ⇄ Latency đọc tăng nhẹ | `read_uncommitted` (mặc định) khi tiêu thụ dữ liệu từ transactional producer → có thể đọc phải dữ liệu của transaction bị abort |
-
-## 🆔 `group.id`
-
-Không phải config "hiệu năng" — nó là **quyết định kiến trúc quan trọng nhất** ở phía consumer, vì nó định nghĩa
-"đây là cùng 1 nhóm xử lý hay 2 nhóm độc lập" (đã phân tích kỹ ở
-[`06-consumer-groups.md`](06-consumer-groups.md)). Không có "giá trị mặc định an toàn" — mỗi hệ thống tiêu thụ
-độc lập bắt buộc phải có `group.id` riêng, không có ngoại lệ.
-
-## ⏱️ `enable.auto.commit` — vì sao nguy hiểm
-
-`enable.auto.commit=true` (mặc định trong nhiều client) khiến Kafka client **tự động commit** theo chu kỳ
-(`auto.commit.interval.ms`, mặc định 5 giây), **hoàn toàn độc lập** với tiến độ xử lý thực tế của code:
-
-- Auto-commit tick không biết và không quan tâm bạn đã "xử lý xong" record nào — nó chỉ commit **current
-  position** tại đúng thời điểm tick xảy ra.
-- 🚨 Nếu code của bạn xử lý bất đồng bộ, theo batch, hoặc đơn giản là xử lý chậm hơn 5 giây cho 1 batch, auto-
-  commit có thể "tiến offset" **trước khi** business logic thực sự hoàn tất — nếu crash ngay sau đó, phần dữ
-  liệu chưa xử lý xong bị coi là đã xong, dẫn tới **loss về nghiệp vụ vĩnh viễn**.
-- ✅ **Khi nào auto-commit vẫn chấp nhận được**: xử lý đồng bộ, đơn giản, nhanh (< vài trăm ms mỗi record), và
-  dữ liệu không quá nhạy cảm với việc thỉnh thoảng bỏ sót 1 vài record (ví dụ log aggregation không yêu cầu
-  100% đầy đủ). Với luồng nghiệp vụ quan trọng (thanh toán, đơn hàng, tồn kho), **luôn nên tắt** và dùng manual
-  commit.
-
-## ✋ Manual commit: sync vs async
-
-| Cách | Hành vi | Khi dùng |
+| Offset | Nằm ở đâu | Ý nghĩa |
 |---|---|---|
-| `commitSync()` | Block cho tới khi broker xác nhận commit thành công (hoặc lỗi, có thể retry) | Khi cần chắc chắn tuyệt đối commit đã thành công trước khi tiếp tục vòng lặp — đơn giản, an toàn, đánh đổi bằng độ trễ nhỏ mỗi lần commit |
-| `commitAsync()` | Không block — gửi commit rồi tiếp tục ngay, xác nhận qua callback | Khi throughput quan trọng hơn việc chờ xác nhận từng lần — nhưng **phải** xử lý callback lỗi, và **không nên dùng để commit lần cuối trước khi đóng consumer** (nên dùng `commitSync()` cho lần commit cuối để đảm bảo chắc chắn) |
+| **Log start** | Broker | Record cũ nhất còn giữ |
+| **Committed** | `__consumer_offsets` | Record kế tiếp group cần đọc, sống qua restart |
+| **Position** | Bộ nhớ consumer | Record sẽ fetch tiếp |
+| **High watermark** | Broker | Giới hạn đọc được |
+| **Log end** | Broker | Offset của record ghi tiếp theo |
 
-📌 Nguyên tắc thực dụng ở mức foundation: dùng `commitSync()` sau khi xử lý xong mỗi batch cho phần lớn hệ
-thống — chỉ cân nhắc `commitAsync()` khi đã đo được rằng độ trễ của `commitSync()` thực sự là bottleneck.
+`lag = high watermark − committed`. Khoảng `position − committed` là phần sẽ **xử lý lại** nếu crash.
 
-## 🔰 `auto.offset.reset` — earliest vs latest
+Ví dụ: committed = 5 nghĩa là record 0 đến 4 đã xong, restart đọc **từ 5** (không phải 6).
 
-Config này **chỉ có tác dụng khi consumer group chưa từng có committed offset** cho partition đó (group hoàn
-toàn mới, hoặc committed offset đã bị xóa do hết retention của topic `__consumer_offsets`):
+## 3. Auto commit và commit tay
 
-| Giá trị | Hành vi | Rủi ro nếu chọn sai |
+Auto commit chấp nhận được khi: xử lý đồng bộ trong vòng poll, hiểu rõ hành vi client đang dùng, và trùng hay sót lẻ tẻ không gây hại (gom log, metric). Vì sao mỗi client khác nhau, xem [Consumer](05-consumers.md#5-commit-không-có-nghĩa-là-xử-lý-xong).
+
+| Cách commit (Java) | Hành vi | Dùng khi |
 |---|---|---|
-| `earliest` | Đọc từ offset sớm nhất còn tồn tại trong partition (đầu retention window) | Với topic traffic cao, consumer mới có thể phải xử lý **lượng backlog khổng lồ** ngay khi khởi động lần đầu |
-| `latest` | Đọc từ offset mới nhất (bỏ qua toàn bộ dữ liệu đã tồn tại trước đó) | Nếu hệ thống cần xử lý đầy đủ lịch sử (ví dụ rebuild state, audit), **bỏ sót toàn bộ dữ liệu cũ** mà không có bất kỳ lỗi/cảnh báo nào — đây là 1 trong những bug production khó phát hiện nhất vì mọi thứ "chạy bình thường", chỉ là thiếu dữ liệu |
+| `commitSync()` | Chặn tới khi broker xác nhận, tự retry lỗi tạm thời | Mặc định sau mỗi lô. Lần commit cuối trước khi đóng, và trong `onPartitionsRevoked` |
+| `commitAsync()` | Không chặn, không tự retry (để offset cũ không đè offset mới) | Throughput cao, kết hợp `commitSync()` khi đóng |
+| `commitSync(Map)` | Commit offset cụ thể | Commit giữa chừng một lô lớn. Nhớ dùng `lastOffset + 1` |
 
-⚠️ **`latest` nguy hiểm nhất khi**: consumer group mới được tạo ra để **thay thế** một group cũ nhưng vô tình
-dùng `group.id` khác (không kế thừa committed offset), và code không nhận ra rằng nó đang bỏ qua toàn bộ dữ
-liệu trước thời điểm khởi động. `earliest` nguy hiểm nhất khi: consumer group mới vô tình được tạo (ví dụ do
-lỗi cấu hình `group.id`) trên topic đã tích lũy dữ liệu rất lớn, gây "ngập lụt" xử lý ngoài dự kiến.
+Commit có thể lỗi vì consumer đã bị loại khỏi group (`CommitFailedException`): partition đã thuộc người khác, record sẽ được xử lý lại. Đây là lý do idempotency là bắt buộc, không phải tùy chọn.
 
-## 📏 `max.poll.records` + `max.poll.interval.ms`
+## 4. auto.offset.reset
 
-Hai config này **phải được cấu hình cùng nhau**, dựa trên tốc độ xử lý thực tế:
+Áp dụng khi group mới, khi offset đã hết hạn (group rỗng quá `offsets.retention.minutes`), hoặc khi offset đã commit nằm ngoài dữ liệu còn lại.
 
-- `max.poll.records`: giới hạn số record trả về trong 1 lần `poll()` (mặc định 500).
-- `max.poll.interval.ms`: thời gian tối đa cho phép giữa 2 lần gọi `poll()` liên tiếp trước khi group coordinator
-  coi consumer là "chết" và kích hoạt rebalance (mặc định 5 phút = 300000ms).
+| Giá trị | Hành vi | Rủi ro |
+|---|---|---|
+| `latest` | Chỉ record mới | Bỏ sót dữ liệu cũ, và record ghi vào partition mới thêm trước khi consumer nhận nó |
+| `earliest` | Từ log start | Backlog khổng lồ, xử lý lại side effect cũ |
+| `none` | Ném lỗi | Phải tự xử lý, an toàn khi muốn phát hiện bất thường |
+| `by_duration:PT1H` | Từ 1 giờ trước (có từ 4.0, KIP-1106) | Chưa chạy (broker kiểm chứng 3.8) |
 
-📌 **Công thức thực dụng**: `max.poll.records × thời gian xử lý trung bình mỗi record` phải **nhỏ hơn đáng kể**
-`max.poll.interval.ms` (nên chừa biên độ an toàn, ví dụ chỉ dùng tối đa 70-80% ngưỡng). Nếu xử lý mỗi record
-mất trung bình 800ms và `max.poll.records=500`, tổng thời gian xử lý 1 batch (400 giây) **vượt xa** ngưỡng mặc
-định 300 giây — gây rebalance storm dù consumer hoàn toàn khỏe mạnh (chi tiết ở
-[`09-rebalancing-and-group-behavior-basics.md`](09-rebalancing-and-group-behavior-basics.md)).
+Đã thử: topic có sẵn 3 record, group mới **không** cờ gì đọc được **0** record, group mới với `--from-beginning` đọc được **3**.
 
-## 💓 `session.timeout.ms` + `heartbeat.interval.ms`
+```bash
+# latest (mặc định của console consumer): không thấy dữ liệu cũ
+kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders --group late --timeout-ms 8000
+# earliest
+kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders --group early --from-beginning
+```
 
-- `session.timeout.ms`: thời gian group coordinator chờ heartbeat từ consumer trước khi coi nó đã chết (mặc
-  định thường 10-45 giây tùy phiên bản).
-- `heartbeat.interval.ms`: tần suất consumer gửi heartbeat (thường được khuyến nghị đặt ≈ 1/3
-  `session.timeout.ms`, để có ít nhất vài lần heartbeat "dự phòng" trước khi hết session timeout).
+`--from-beginning` cũng chỉ có tác dụng khi group chưa có offset.
 
-⚠️ Đây là 2 config **khác hoàn toàn** với `max.poll.interval.ms`: heartbeat được gửi trên 1 **thread riêng**
-(kể từ các phiên bản Kafka client hiện đại), độc lập với việc code xử lý trong vòng lặp `poll()` có đang chạy
-lâu hay không. Điều đó có nghĩa là:
-- `session.timeout.ms` phát hiện consumer **chết thực sự** (process crash, mất kết nối mạng hoàn toàn).
-- `max.poll.interval.ms` phát hiện consumer **treo trong logic xử lý** (vẫn sống, vẫn heartbeat được, nhưng
-  không gọi `poll()` tiếp vì đang kẹt xử lý quá lâu).
+## 5. Thời gian xử lý và timeout
 
-📌 Nhầm lẫn 2 cơ chế này là nguồn gốc phổ biến của việc "tăng `session.timeout.ms` mãi mà rebalance storm do xử
-lý chậm vẫn không hết" — vì nguyên nhân thực sự nằm ở `max.poll.interval.ms`/`max.poll.records`, không phải
-`session.timeout.ms`.
+```text
+thời gian một lô ≈ số record mỗi poll × thời gian mỗi record
+yêu cầu: thời gian một lô nhỏ hơn rõ rệt max.poll.interval.ms
+```
 
-## 📶 `fetch.min.bytes` + `fetch.max.bytes`
+500 record × 800 ms = 400 giây > 300 giây → consumer bị loại. Cách sửa theo thứ tự nên thử: xử lý nhanh hơn (ghi DB theo lô), giảm `max.poll.records`, rồi mới tăng `max.poll.interval.ms`.
 
-- `fetch.min.bytes` (mặc định 1 byte): broker sẽ **đợi** cho tới khi có đủ dữ liệu này mới trả response cho
-  consumer (trừ khi `fetch.max.wait.ms` hết hạn trước) — tăng giá trị này giúp **giảm số round-trip** khi
-  traffic thấp, đổi lại latency mỗi lần fetch tăng nhẹ.
-- `fetch.max.bytes`: giới hạn trên tổng dung lượng 1 lần fetch trả về — ảnh hưởng trực tiếp tới việc `poll()`
-  có thể trả về đủ `max.poll.records` mong muốn hay không nếu message có kích thước lớn.
+| | `session.timeout.ms` | `max.poll.interval.ms` |
+|---|---|---|
+| Phát hiện | Tiến trình chết, mất mạng, GC pause dài | Ứng dụng kẹt trong xử lý |
+| Ai gửi tín hiệu | Luồng heartbeat nền | Lời gọi `poll()` |
+| Tăng nó giúp khi | Mạng chập chờn | Xử lý chậm chính đáng |
 
-💡 2 config này ít khi cần chỉnh ở giai đoạn học nền tảng, nhưng cần biết chúng tồn tại vì chúng giải thích
-hiện tượng "tại sao consumer đôi khi có độ trễ nhỏ dù dữ liệu đã sẵn sàng trên broker" — đó là hành vi cố ý
-(gom đủ dữ liệu trước khi trả về), không phải lỗi.
+Với `group.protocol=consumer`, `session.timeout.ms` và `heartbeat.interval.ms` phía client không dùng được: broker quyết định (`group.consumer.session.timeout.ms=45000`, `group.consumer.heartbeat.interval.ms=5000`).
 
-## 🔒 `isolation.level=read_committed`
+**KafkaJS (NestJS)** không có `max.poll.interval.ms`: handler chạy lâu hơn `sessionTimeout` (30 giây) mà không gọi `heartbeat()` là bị loại.
 
-Chỉ liên quan khi topic được ghi bởi **transactional producer** (xem
-[`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md) và
-`../02-core-internals/06-exactly-once-idempotence-transactions.md`, sẽ mở rộng ở lượt sau):
+```ts
+@EventPattern('report-requested')
+async handle(@Payload() job: ReportJob, @Ctx() ctx: KafkaContext) {
+  const heartbeat = ctx.getHeartbeat();
+  for (const chunk of job.chunks) {
+    await this.reports.build(chunk);
+    await heartbeat(); // báo còn sống giữa các bước dài
+  }
+}
+```
 
-- `read_uncommitted` (mặc định): consumer đọc **mọi** message đã ghi vào log, kể cả message thuộc transaction
-  **chưa commit hoặc đã bị abort**.
-- `read_committed`: consumer chỉ đọc message thuộc transaction **đã commit thành công**, bỏ qua hoàn toàn
-  message thuộc transaction bị abort (Kafka lọc ở tầng broker/client, không trả về cho consumer).
+## 6. Fetch
 
-📌 Nếu bạn tiêu thụ dữ liệu từ 1 producer có bật transactions nhưng **quên** đặt `isolation.level=read_committed`
-ở phía consumer, bạn có thể vô tình đọc phải dữ liệu "dở dang" (thuộc transaction đã bị rollback) — đây là lỗi
-cấu hình rất dễ bị bỏ sót vì nó không gây crash, chỉ gây **sai lệch dữ liệu âm thầm**.
+Broker trả response khi đủ `fetch.min.bytes` hoặc hết `fetch.max.wait.ms`. Tăng `fetch.min.bytes` giảm số request (đỡ tải broker), thêm tối đa 500 ms độ trễ khi traffic thưa. Các giới hạn byte là **mềm**: record đầu tiên lớn hơn giới hạn vẫn được trả để consumer không kẹt.
 
-## 🔍 Debugging hints
+`max.poll.records` không đổi lượng fetch qua mạng, chỉ đổi số record mỗi `poll()` trả cho ứng dụng.
 
-- **Nghi ngờ mất dữ liệu ở consumer mới**: kiểm tra `auto.offset.reset` — nếu là `latest` và group này mới được
-  tạo (hoặc `group.id` bị đổi), toàn bộ backlog trước thời điểm khởi động sẽ bị bỏ qua.
-- **Nghi ngờ rebalance storm**: đối chiếu thời gian xử lý trung bình mỗi record × `max.poll.records` với
-  `max.poll.interval.ms` — nếu vượt ngưỡng, đây gần như chắc chắn là nguyên nhân.
-- **Nghi ngờ loss âm thầm ở luồng quan trọng**: kiểm tra `enable.auto.commit` — nếu `true` và xử lý có phần bất
-  đồng bộ/theo batch, đây là nghi phạm số 1.
-- **Nghi ngờ đọc phải dữ liệu "dở dang"**: kiểm tra producer có dùng transactions không, và `isolation.level`
-  phía consumer có khớp (`read_committed`) hay không.
+## 7. isolation.level
 
-## 🔗 Xem tiếp / Liên kết liên quan
+| Giá trị | Đọc tới | Thấy gì |
+|---|---|---|
+| `read_uncommitted` | High watermark | Mọi record, kể cả của transaction đang mở hoặc đã abort |
+| `read_committed` | **LSO** (last stable offset) | Record không thuộc transaction, và record của transaction đã commit |
 
-- Tiếp theo: [`09-rebalancing-and-group-behavior-basics.md`](09-rebalancing-and-group-behavior-basics.md) —
-  điều gì xảy ra khi assignment thay đổi, và các config ở đây (`session.timeout.ms`, `max.poll.interval.ms`)
-  ảnh hưởng ra sao.
-- [`05-consumers.md`](05-consumers.md) — mental model nền tảng về poll/process/commit trước khi đi sâu config.
-- [`07-producer-configs-and-delivery-behavior.md`](07-producer-configs-and-delivery-behavior.md) — góc nhìn
-  đối xứng phía producer.
-- [`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md) — `isolation.level` trong bức tranh
-  đầy đủ về delivery semantics.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu `committed offset`, `lag (consumer lag)`.
+- Broker chỉ trả dữ liệu tới LSO, client lọc bỏ record của transaction bị abort.
+- Một transaction treo làm LSO đứng yên: consumer `read_committed` thấy lag tăng dù vẫn khỏe. Nó được hủy sau `transaction.timeout.ms` (60 giây).
+- Commit và abort marker chiếm offset, nên offset có "lỗ hổng". Đã thử ghi 5 record trong một transaction: log end offset là **6**.
+
+## 8. Reset offset có chủ đích
+
+Dùng để xử lý lại sau khi sửa bug, hoặc bỏ qua dữ liệu hỏng. Phải dừng hết consumer của group.
+
+```bash
+B="--bootstrap-server localhost:9092"
+kafka-consumer-groups.sh $B --group billing --topic orders \
+  --reset-offsets --to-earliest --dry-run          # xem trước
+kafka-consumer-groups.sh $B --group billing --topic orders \
+  --reset-offsets --to-datetime 2026-12-20T00:00:00.000 --execute
+kafka-consumer-groups.sh $B --group billing --topic orders:2 \
+  --reset-offsets --shift-by 1 --execute           # bỏ qua 1 record ở partition 2
+```
+
+Trước khi reset: xử lý có idempotent không? Có gửi email hay gọi thanh toán lại không?
+
+## 9. Chẩn đoán
+
+| Nghi ngờ | Kiểm tra |
+|---|---|
+| Consumer mới thiếu dữ liệu cũ | `auto.offset.reset`, `group.id` có bị đổi |
+| Tự dưng đọc lại từ đầu | Offset hết hạn sau khi group dừng lâu, hoặc đổi `group.id` |
+| Rebalance lặp | Thời gian một lô so với `max.poll.interval.ms` |
+| Lag tăng nhưng consumer rảnh | Transaction treo (`kafka-transactions.sh ... find-hanging`) |
+| Đọc phải dữ liệu lẽ ra đã hủy | Thiếu `read_committed` |
+
+## 10. Lỗi thường gặp
+
+| ❌ Sai | ✅ Cách đúng |
+|---|---|
+| Tăng `session.timeout.ms` để chữa rebalance do xử lý chậm | Chỉnh `max.poll.records` / `max.poll.interval.ms` |
+| Dùng `latest` cho consumer dựng lại trạng thái | `earliest` |
+| Commit sau **mỗi** record bằng `commitSync` khi traffic cao | Commit theo lô |
+| Bỏ qua lỗi của `commitAsync` | Log và giám sát, `commitSync` khi đóng |
+| Quên `read_committed` | Đặt khi upstream dùng transaction |
+
+## 11. Câu hỏi phỏng vấn
+
+> [!question]- Đặt `auto.offset.reset=earliest` mà consumer vẫn không đọc từ đầu, vì sao?
+> Group đã có committed offset. Cấu hình này chỉ dùng khi không có. Phải reset offset hoặc dùng group mới.
+
+> [!question]- `commitSync` và `commitAsync` khác gì?
+> Sync chặn và retry, an toàn nhưng chậm. Async không chặn và không retry vì retry có thể ghi đè offset mới hơn bằng offset cũ.
+
+> [!question]- Vì sao consumer `read_committed` bị lag dù đang rảnh?
+> Có transaction chưa kết thúc nên LSO không tiến.
+
+## Tham khảo
+
+- [Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- [Broker configs](https://kafka.apache.org/44/configuration/broker-configs/)
+- [Consumer rebalance protocol](https://kafka.apache.org/44/operations/consumer-rebalance-protocol/)
+- [NestJS: Kafka](https://docs.nestjs.com/microservices/kafka)
+- Trước đó: [Cấu hình producer](07-producer-configs-and-delivery-behavior.md)
+- Tiếp theo: [Rebalancing cơ bản](09-rebalancing-and-group-behavior-basics.md)
+- Thuật ngữ: [Glossary](../99-glossary.md)

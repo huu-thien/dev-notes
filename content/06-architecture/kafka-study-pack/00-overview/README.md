@@ -1,42 +1,30 @@
-# 00 — Overview
+---
+title: "00. Overview"
+status: done
+---
 
-## 🎯 Thư mục này dùng để làm gì
+# 00. Overview
 
-`00-overview/` là **nền móng tư duy** cho toàn bộ study pack — trả lời các câu hỏi lớn trước khi đi vào chi
-tiết kỹ thuật: Kafka thực sự là gì, khi nào nên/không nên dùng, và mental model tổng thể kết nối mọi khái niệm
-(producer, partition, replica, consumer group, offset...) thành **một bức tranh thống nhất** thay vì danh sách
-định nghĩa rời rạc.
+> [!summary] Tóm tắt 30 giây
+> Trả lời các câu hỏi lớn trước khi vào chi tiết: Kafka là gì, khi nào nên và không nên dùng, và các khái niệm nối với nhau ra sao.
 
-⚠️ **Vì sao không nên bỏ qua overview:** phần lớn hiểu lầm về Kafka (nhầm nó với queue, tưởng nó đảm bảo global
-ordering, tưởng exactly-once là mặc định...) hình thành ngay từ những buổi học đầu tiên và rất khó sửa sau khi
-đã "quen tay" viết code. Bỏ qua overview để nhảy thẳng vào code thường dẫn tới việc dùng đúng API nhưng sai
-mental model — biểu hiện ra ngoài là thiết kế partition/key sai, hoặc ngộ nhận về độ tin cậy khi không đọc kỹ
-phần trade-off.
+## Thứ tự đọc
 
-## 📚 Thứ tự đọc đề xuất
+| # | Bài | Câu hỏi nó trả lời |
+|---|---|---|
+| 0 | [Cách dùng pack](00-how-to-use-this-pack.md) | Đọc theo lộ trình nào, dựng môi trường thử ra sao |
+| 1 | [Kafka là gì](01-what-is-kafka.md) | Log khác queue ở đâu |
+| 2 | [Khi nào nên dùng](02-when-to-use-kafka.md) | Bài toán nào hợp, trả giá gì |
+| 3 | [Khi nào không nên dùng](03-when-not-to-use-kafka.md) | Dấu hiệu quá tay, phương án đơn giản hơn |
+| 4 | [Mental model tổng thể](04-kafka-core-mental-model.md) | Partition, ISR, group, offset, retention nối với nhau thế nào |
 
-1. [`00-how-to-use-this-pack.md`](00-how-to-use-this-pack.md) — cách dùng bộ tài liệu này hiệu quả nhất tùy mục
-   tiêu (học từ đầu / ôn nhanh / interview / debug).
-2. [`01-what-is-kafka.md`](01-what-is-kafka.md) — Kafka là gì thật sự, khác gì so với message queue truyền
-   thống, log mindset vs queue mindset.
-3. [`02-when-to-use-kafka.md`](02-when-to-use-kafka.md) — các bài toán Kafka giải tốt, và cái giá phải trả ngay
-   cả khi nó là lựa chọn đúng.
-4. [`03-when-not-to-use-kafka.md`](03-when-not-to-use-kafka.md) — khi nào Kafka là over-engineering, khi nào
-   giải pháp đơn giản hơn thắng thế.
-5. [`04-kafka-core-mental-model.md`](04-kafka-core-mental-model.md) — mental model tổng thể, kết nối toàn bộ
-   khái niệm cốt lõi thành một hệ thống thống nhất.
+Nếu chỉ đọc một bài, đọc [Mental model tổng thể](04-kafka-core-mental-model.md). Mọi chương sau dựa trên nó.
 
-## ⭐ File quan trọng nhất
+## Vì sao không nên bỏ qua
 
-[`04-kafka-core-mental-model.md`](04-kafka-core-mental-model.md) — nếu chỉ đọc 1 file trong thư mục này, đọc
-file này. Nó là nền tảng tư duy cho toàn bộ pack: mọi phần sau (foundation, internals, design, troubleshooting)
-đều dựa trên mental model được xây dựng ở đây.
+Các hiểu lầm như coi Kafka là queue, tưởng có thứ tự toàn cục, tưởng exactly-once là mặc định thường hình thành từ buổi đầu. Chúng dẫn tới code gọi đúng API nhưng chọn key, partition và cam kết độ tin cậy sai.
 
-## 🧭 Điều hướng
+## Điều hướng
 
-- ⬅️ Trước: (đây là điểm bắt đầu của pack)
-- ➡️ Sau: [`../01-foundation/README.md`](../01-foundation/README.md)
-
-## ✅ Trạng thái nội dung
-
-Đã hoàn thành đầy đủ nội dung (Lượt 1 trong `../GENERATION-PLAN.md`).
+- ← Trước: [Mục lục pack](../README.md)
+- → Sau: [01. Foundation](../01-foundation/README.md)

@@ -1,183 +1,173 @@
-# Slow Producer / Slow Consumer
+---
+title: "Slow producer / slow consumer"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Slow producer / slow consumer
 
-Sau khi đọc xong, bạn sẽ:
-- Phân tách rõ **producer-side, consumer-side, và broker-induced slowness** — 3 nguồn chậm hoàn toàn khác
-  nhau, dễ nhầm lẫn khi chỉ nhìn triệu chứng bề mặt.
-- Biết chính xác **config nào đáng nghi ngờ đầu tiên** cho từng loại chậm.
-- Có debugging workflow riêng cho 3 tình huống: producer chậm, consumer chậm, cả 2 cùng chậm.
+> [!summary] Tóm tắt 30 giây
+> - Tách lớp: **client producer**, **broker**, **client consumer**, **downstream**, **mạng**.
+> - Cả producer lẫn consumer cùng chậm → nghi broker hoặc mạng trước.
+> - Producer: thời gian nằm trong hàng đợi hay chờ broker trả lời?
+> - Consumer: thời gian chờ fetch hay xử lý?
 
-## 📖 Mục lục
+## Mục lục
 
-- [Symptom](#-symptom)
-- [Why this happens](#-why-this-happens)
-- [Likely cause families](#-likely-cause-families)
-- [Config suspects](#️-config-suspects)
-- [Debugging workflow](#-debugging-workflow)
-- [Common false assumptions](#-common-false-assumptions)
-- [Fix directions](#-fix-directions)
-- [Prevention / design fix](#-prevention--design-fix)
-- [❌ Anti-patterns](#-anti-patterns)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [Triệu chứng](#triệu-chứng)
+- [Một record đi qua đâu](#một-record-đi-qua-đâu)
+- [Nhóm nguyên nhân](#nhóm-nguyên-nhân)
+- [Workflow producer chậm](#workflow-producer-chậm)
+- [Workflow consumer chậm](#workflow-consumer-chậm)
+- [Cả hai cùng chậm](#cả-hai-cùng-chậm)
+- [Lỗi NestJS làm producer chậm](#lỗi-nestjs-làm-producer-chậm)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Ba tình huống](#ba-tình-huống)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 
-## 🔍 Symptom
+## Triệu chứng
 
-- Producer: `send()` mất nhiều thời gian hơn bình thường để hoàn tất (đo qua callback/future), hoặc throughput
-  ghi (records/giây) giảm rõ rệt so với baseline.
-- Consumer: thời gian giữa các lần `poll()` kéo dài, throughput đọc giảm, hoặc lag bắt đầu tăng dần dù traffic
-  producer không đổi (liên hệ [`01-high-consumer-lag.md`](01-high-consumer-lag.md)).
-- Cả 2: latency end-to-end (từ lúc producer gửi tới lúc consumer xử lý xong) tăng đáng kể.
+- Producer: `send()` lâu hơn bình thường, throughput ghi giảm, lỗi `TimeoutException`, buffer đầy.
+- Consumer: khoảng cách giữa các `poll()` dài ra, lag tăng dù traffic không đổi.
+- Latency end-to-end tăng.
 
-## 🧠 Why this happens
+## Một record đi qua đâu
 
-"Chậm" trong Kafka có thể xuất phát từ **4 lớp nguyên nhân độc lập**: cấu hình client (producer/consumer),
-broker đang chịu tải, network/disk vật lý, hoặc chi phí serialization/compression. Mỗi lớp có dấu hiệu và cách
-điều tra khác nhau — gộp chung "chậm" thành 1 vấn đề dẫn tới tune sai config mà không cải thiện gì.
+```mermaid
+flowchart LR
+    A["serialize"] --> B["chờ batch trong producer"]
+    B --> C["mạng"]
+    C --> D["broker: queue, ghi log, chờ follower"]
+    D --> E["consumer fetch"]
+    E --> F["xử lý và downstream"]
+```
 
-## 🗂️ Likely cause families
+## Nhóm nguyên nhân
 
-| Vị trí | Cause family | Cơ chế |
+| Vị trí | Nguyên nhân | Dấu hiệu |
 |---|---|---|
-| **Producer-side** | `linger.ms`/`batch.size` không phù hợp | Gửi từng message riêng lẻ (batch quá nhỏ) làm tăng round-trip; hoặc `linger.ms` quá cao làm trễ gửi không cần thiết |
-| **Producer-side** | `acks=all` với `min.insync.replicas` cao | Producer phải chờ nhiều replica ack hơn, tăng latency mỗi request (đánh đổi có chủ đích với data safety) |
-| **Producer-side** | Compression tốn CPU | Nén (đặc biệt `gzip`) tốn CPU đáng kể mỗi batch, có thể là bottleneck nếu CPU producer hạn chế |
-| **Consumer-side** | Xử lý per-record nặng | Logic nghiệp vụ trong vòng lặp xử lý tốn nhiều thời gian hơn tốc độ fetch |
-| **Consumer-side** | `fetch.min.bytes`/`max.poll.records` không phù hợp | Fetch quá ít dữ liệu mỗi lần (round-trip nhiều), hoặc fetch quá nhiều khiến 1 lần xử lý vượt `max.poll.interval.ms` |
-| **Broker-induced** | Broker quá tải (CPU/disk/network) | Request queue tại broker dài ra, cả producer request lẫn consumer fetch đều bị trễ dù client config không đổi |
-| **Broker-induced** | Disk I/O chậm (page cache miss) | Đọc dữ liệu cũ không còn trong page cache buộc phải đọc từ disk, tăng latency fetch — xem [`../05-operations/01-capacity-planning.md`](../05-operations/01-capacity-planning.md) |
-| **Network/serialization** | Message size lớn | Serialize/deserialize và truyền tải tốn thời gian tỉ lệ với kích thước payload — xem [`../03-design-and-architecture/05-message-size-throughput-latency.md`](../03-design-and-architecture/05-message-size-throughput-latency.md) |
+| Producer | Gửi từng record và `await` tuần tự | `records-per-request-avg` ≈ 1 |
+| Producer | `linger.ms` quá cao khi tải thấp | `record-queue-time-avg` ≈ `linger.ms` |
+| Producer | Compression nặng, serialize tốn CPU | CPU app cao |
+| Producer | Buffer đầy | `bufferpool-wait-ratio` tăng |
+| Broker | Quá tải CPU, disk, network | Request queue, idle percent thấp |
+| Broker | `acks=all` chờ follower chậm | `RemoteTimeMs` cao, ISR co |
+| Broker | Đọc dữ liệu cũ ngoài page cache | Disk read tăng, `LocalTimeMs` fetch cao |
+| Cả hai | Quota | `*-throttle-time-avg` > 0 |
+| Consumer | Xử lý từng record nặng | `poll-idle-ratio-avg` gần 0 |
+| Consumer | Downstream chậm | Latency gọi DB/API |
+| Consumer | Fetch nhỏ, commit đồng bộ từng record | Nhiều request, throughput thấp |
+| Mạng | Xuyên region, message lớn | Latency cao đều, `fetch-latency` cao |
 
-## ⚙️ Config suspects
+## Workflow producer chậm
 
-| Config | Ảnh hưởng nếu sai |
-|---|---|
-| `linger.ms` | Quá thấp → gửi nhiều batch nhỏ, giảm throughput; quá cao → tăng latency mỗi message không cần thiết |
-| `batch.size` | Quá nhỏ → nhiều round-trip network; quá lớn → tốn memory buffer producer, có thể trễ nếu chờ đầy batch |
-| `acks` | `acks=all` chậm hơn `acks=1` nhưng an toàn hơn — đây là trade-off có chủ đích, không phải "bug" |
-| `fetch.min.bytes`/`fetch.max.wait.ms` | Fetch quá ít dữ liệu mỗi lần làm tăng round-trip; cấu hình sai có thể tạo độ trễ nhân tạo giữa các lần fetch |
-| `max.poll.records` | Quá thấp → nhiều vòng `poll()` không cần thiết; quá cao → có thể vượt `max.poll.interval.ms` nếu xử lý chậm |
-| `compression.type` | Cân bằng giữa CPU (nén/giải nén) và network/disk bandwidth (dữ liệu nhỏ hơn) — chọn sai thuật toán nén cho profile tải có thể làm chậm hơn là nhanh hơn |
+1. `record-queue-time-avg` cao → nằm trong producer: batch, `linger.ms`, `max.in.flight`, buffer.
+2. `request-latency-avg` cao → phía broker/mạng, xem `TotalTimeMs` và các thành phần
+   ([monitoring](../05-operations/03-monitoring-and-alerting.md)).
+3. Cả hai thấp mà `send()` vẫn chậm → serialize, event loop bị chặn, chờ metadata (`max.block.ms`), DNS/TLS
+   handshake do tạo producer mới liên tục.
+4. Tái hiện bằng công cụ chuẩn để loại code ứng dụng:
 
-## 🧭 Debugging workflow
+```bash
+kafka-producer-perf-test.sh --topic perf --num-records 200000 --record-size 200 --throughput -1 \
+  --producer-props bootstrap.servers=localhost:9092 acks=all linger.ms=20 batch.size=65536 \
+  --print-metrics
+```
 
-**Nếu producer chậm:**
-1. Đo latency `send()` qua callback — tách riêng thời gian chờ do batch (`linger.ms`) và thời gian chờ ack từ
-   broker.
-2. Kiểm tra CPU producer — nếu cao bất thường, nghi ngờ compression hoặc serialization tốn kém.
-3. Kiểm tra broker có đang quá tải không (request queue time trên broker) — nếu có, vấn đề không nằm ở producer
-   config mà ở broker.
+Số đo thật trên một broker 3.8 (chỉ để thấy xu hướng): `linger.ms=0` 26,9 MB/s; `linger.ms=20` +
+`batch.size=65536` 36,5 MB/s; thêm `gzip` còn 13,8 MB/s vì CPU thành nút thắt. Bảng đầy đủ ở
+[backpressure](../05-operations/04-backpressure-lag-and-throughput.md). Từ 4.2 dùng `--command-property` thay
+`--producer-props`.
 
-**Nếu consumer chậm:**
-1. Đo thời gian giữa các lần `poll()` — nếu thời gian xử lý 1 batch gần chạm `max.poll.interval.ms`, đây là dấu
-   hiệu cảnh báo sớm cho rebalance sắp xảy ra (xem [`05-rebalance-storms.md`](05-rebalance-storms.md)).
-2. Tách riêng thời gian fetch (network) và thời gian xử lý (logic nghiệp vụ) — nếu thời gian xử lý chiếm phần
-   lớn, vấn đề nằm ở code, không phải Kafka config.
-3. Kiểm tra downstream call latency (nếu consumer gọi ra hệ thống ngoài) riêng biệt.
+`acks=all` chậm hơn `acks=1` là đánh đổi **có chủ đích**. Đừng hạ `acks` để chữa latency trước khi biết vì sao
+follower chậm.
 
-**Nếu cả 2 cùng chậm:**
-1. Ưu tiên kiểm tra **broker trước** — nếu cả producer và consumer cùng chậm đồng thời, khả năng cao là broker
-   đang quá tải (CPU/disk/network) hoặc network giữa client-broker có vấn đề, không phải trùng hợp 2 client
-   cùng có bug riêng biệt.
-2. Kiểm tra metric broker: request queue time, request handler idle ratio, disk I/O, network throughput.
-3. Nếu broker khoẻ mạnh nhưng cả 2 vẫn chậm, nghi ngờ vấn đề hạ tầng chung (network switch, DNS, load balancer
-   nếu có).
+## Workflow consumer chậm
 
-## ⚠️ Common false assumptions
+1. `poll-idle-ratio-avg` gần 1 → đang rảnh, chờ dữ liệu: xem broker, `fetch.min.bytes`, hoặc producer gửi ít.
+2. Gần 0 → bận xử lý: đo riêng logic và downstream.
+3. `time-between-poll-max` gần `max.poll.interval.ms` (300 giây) → sắp rebalance, xem
+   [rebalance storms](05-rebalance-storms.md). KafkaJS thì so thời gian xử lý một record với `sessionTimeout`
+   (30 giây).
+4. Đo trần đọc của hạ tầng, tách khỏi code:
 
-- ❌ "Producer chậm chắc do broker" — bỏ qua khả năng do chính config producer (`linger.ms` quá cao, compression
-  tốn CPU) hoặc do serialization phía client.
-- ❌ "Tăng `acks` xuống thấp hơn sẽ tự động nhanh hơn mà không mất gì" — quên rằng đây là đánh đổi trực tiếp với
-  độ an toàn dữ liệu (xem [`03-message-loss-duplicates.md`](03-message-loss-duplicates.md)).
-- ❌ "Consumer chậm nghĩa là code có bug" — quên khả năng downstream call (API/DB) mới là nơi chậm thực sự, code
-  consumer tự nó không đổi gì.
-- ❌ "Compression luôn giúp nhanh hơn" — compression giảm dữ liệu truyền tải nhưng tốn CPU; nếu CPU là bottleneck
-  thay vì network, compression có thể làm chậm hơn.
+```bash
+kafka-consumer-perf-test.sh --bootstrap-server localhost:9092 --topic perf --num-records 1000000
+```
 
-## 🛠️ Fix directions
+(3.8 dùng `--messages`.) Nếu công cụ đọc hàng trăm MB/s mà app chỉ vài MB/s thì nút thắt ở app.
 
-| Nguyên nhân | Hướng fix |
-|---|---|
-| Batch quá nhỏ | Tăng `linger.ms`/`batch.size` hợp lý, đo lại throughput trước/sau |
-| `acks=all` chậm nhưng cần thiết | Chấp nhận latency, không hạ `acks` chỉ vì lý do hiệu năng nếu dữ liệu quan trọng |
-| Compression tốn CPU | Thử đổi thuật toán nén (`lz4`/`zstd` thường nhanh hơn `gzip`), hoặc tắt nếu CPU là bottleneck rõ ràng |
-| Xử lý per-record nặng | Tối ưu logic, xử lý bất đồng bộ nếu hợp lý, tách phần nặng ra khỏi hot path |
-| Fetch config không phù hợp | Tune `fetch.min.bytes`, `max.poll.records` theo profile tải thực tế, đo lại sau mỗi lần đổi |
-| Broker quá tải | Xem [`../05-operations/02-scaling.md`](../05-operations/02-scaling.md) — có thể cần thêm broker hoặc rebalance partition |
+## Cả hai cùng chậm
 
-## 🧱 Prevention / design fix
+1. Offline, under-min-ISR, ISR shrink?
+2. `RequestHandlerAvgIdlePercent`, request queue, disk util, network của broker.
+3. Một broker hay tất cả? Một broker → hot partition hoặc disk của node đó.
+4. Có reassignment, catch-up, hay job backfill đang chạy?
+5. Broker khoẻ → mạng, DNS, load balancer giữa client và broker.
 
-- Instrument riêng biệt thời gian ở từng bước (batch/gửi/ack cho producer; fetch/xử lý/downstream cho consumer)
-  ngay từ đầu — giúp debug nhanh hơn nhiều khi có sự cố thay vì phải thêm log giữa chừng.
-- Load test với message size và traffic pattern thực tế trước khi go-live, không chỉ test với dữ liệu mẫu nhỏ.
-- Xem lại chiến lược message size từ thiết kế — xem
-  [`../03-design-and-architecture/05-message-size-throughput-latency.md`](../03-design-and-architecture/05-message-size-throughput-latency.md).
+## Lỗi NestJS làm producer chậm
 
-## ❌ Anti-patterns
+❌ Gửi tuần tự trong vòng lặp:
 
-### ❌ Đổi config hàng loạt mà không đo trước/sau
-**Biểu hiện:** khi thấy chậm, đổi nhiều config cùng lúc (`linger.ms`, `batch.size`, `acks`, `compression`) rồi
-xem tổng thể có nhanh hơn không.
-**Tại sao hay làm vậy:** muốn "thử cho nhanh" thay vì điều tra từng bước.
-**Tại sao là vấn đề:** không biết chính xác thay đổi nào thực sự có tác dụng, dễ giữ lại cấu hình không tối ưu
-hoặc đánh đổi an toàn dữ liệu (hạ `acks`) mà không nhận ra.
-**Thay vào đó nên làm:** ✅ Đổi từng config một, đo lại throughput/latency sau mỗi lần đổi.
+```ts
+for (const order of orders) {
+  await lastValueFrom(this.client.emit('orders.created', { key: order.id, value: order }))
+}
+```
 
-### ❌ Kết luận "consumer có bug" mà chưa tách downstream call
-**Biểu hiện:** thấy consumer xử lý chậm, lập tức nghi ngờ và review lại code logic consumer.
-**Tại sao hay làm vậy:** code consumer là phần dễ truy cập và review nhất trong tầm kiểm soát trực tiếp của
-team.
-**Tại sao là vấn đề:** nếu downstream (DB, API ngoài) mới là nơi chậm, review code consumer không tìm ra gì và
-lãng phí thời gian điều tra.
-**Thay vào đó nên làm:** ✅ Đo riêng downstream call latency trước khi kết luận nguyên nhân nằm ở logic
-consumer.
+Mỗi vòng chờ một round-trip: 1.000 record × 5 ms = 5 giây.
 
-## 🧪 Mini scenarios
+✅ Gửi một lô bằng producer của KafkaJS (chưa chạy):
 
-**Scenario 1 — Producer chậm do compression tốn CPU:**
-Producer bật `compression.type=gzip` để tiết kiệm network bandwidth. Throughput ghi giảm rõ rệt sau khi bật.
-Điều tra: CPU producer tăng cao, gzip tốn nhiều CPU hơn dự tính cho payload có tỉ lệ nén thấp (dữ liệu đã gần
-như ngẫu nhiên). Fix: đổi sang `lz4` — nhanh hơn nhiều, tỉ lệ nén thấp hơn gzip nhưng chấp nhận được.
+```ts
+await this.producer.send({
+  topic: 'orders.created',
+  messages: orders.map((o) => ({ key: o.id, value: JSON.stringify(o) })),
+})
+```
 
-**Scenario 2 — Consumer chậm do downstream DB, không phải code:**
-Consumer xử lý chậm dần, thời gian giữa các lần `poll()` tăng. Review code không thấy gì bất thường. Điều tra
-sâu hơn: đo riêng thời gian gọi DB ghi kết quả, thấy DB latency tăng gấp 10 lần bình thường do 1 index bị xoá
-nhầm trong migration gần đây. Fix: khôi phục index.
+- Cùng key vẫn giữ thứ tự trong lô.
+- Tạo producer **một lần** khi khởi động, không tạo mỗi request.
+- Đừng làm việc CPU nặng đồng bộ (JSON khổng lồ, nén tự viết) trên event loop: nó chặn cả heartbeat của consumer
+  trong cùng process.
 
-**Scenario 3 — Cả producer và consumer cùng chậm do broker quá tải:**
-Cả throughput ghi và đọc đều giảm cùng lúc, không có thay đổi code hay config nào gần đây. Điều tra broker
-metric: request queue time tăng cao, disk I/O bão hoà do 1 topic khác trên cùng broker đột nhiên tăng traffic
-mạnh. Fix: rebalance partition sang broker khác bớt tải, xem thêm
-[`../05-operations/02-scaling.md`](../05-operations/02-scaling.md).
+Consumer: tăng `partitionsConsumedConcurrently` cho workload chờ I/O. Thứ tự trong từng partition vẫn giữ.
 
-## 🎤 Interview lens
+## Lỗi thường gặp
 
-**"Producer của bạn đột nhiên chậm hẳn, bạn điều tra thế nào?"**
-> Câu trả lời tốt cần thể hiện khả năng **tách lớp nguyên nhân**: đo riêng thời gian chờ batch (`linger.ms`),
-> thời gian chờ ack từ broker, CPU của chính producer (nghi ngờ compression/serialization), và kiểm tra broker
-> có đang quá tải hay không — không kết luận ngay 1 nguyên nhân duy nhất.
+- ❌ Đổi 5 config cùng lúc. ✅ Đổi một, đo, giữ hoặc bỏ.
+- ❌ Kết luận "consumer có bug" khi chưa đo downstream.
+- ❌ "Compression luôn nhanh hơn." ✅ Tuỳ CPU, mạng, loại dữ liệu. `lz4` và `zstd` thường rẻ hơn `gzip`.
+- ❌ "Producer chậm chắc do broker." ✅ Xem queue time trước.
+- ❌ Tăng timeout cho hết lỗi. ✅ Timeout chỉ là chỗ triệu chứng lộ ra.
 
-**"acks=all làm producer chậm hơn — bạn có nên hạ xuống acks=1 để cải thiện hiệu năng không?"**
-> Đây là câu hỏi test hiểu biết về trade-off. Câu trả lời tốt: chỉ nên hạ nếu đã xác nhận dữ liệu chấp nhận được
-> rủi ro mất mát khi leader chết trước khi replicate — không nên đổi chỉ vì lý do hiệu năng đơn thuần mà chưa
-> đánh giá rủi ro dữ liệu tương ứng.
+## Ba tình huống
 
-## ✅ Key takeaways
+1. **gzip:** bật để tiết kiệm mạng, throughput giảm, CPU tăng, dữ liệu nén kém. Đổi `lz4`, hoặc tắt.
+2. **Mất index:** consumer chậm dần, code không đổi. Latency ghi DB gấp 10 vì migration xoá nhầm index. Khôi phục
+   index.
+3. **Noisy neighbor:** ghi và đọc cùng giảm, request queue tăng, một topic khác trên cùng broker tăng traffic đột
+   biến. Đặt quota cho client đó, reassign partition
+   ([scaling](../05-operations/02-scaling.md)).
 
-- Slowness có 4 lớp nguyên nhân độc lập: producer config, consumer config, broker load, network/serialization
-  — cần tách lớp trước khi tune.
-- Config như `acks`, `compression.type` luôn đi kèm trade-off — không có "giá trị đúng tuyệt đối", chỉ có giá
-  trị phù hợp với yêu cầu cụ thể.
-- Khi cả producer và consumer cùng chậm đồng thời, ưu tiên nghi ngờ broker/hạ tầng trước khi soát riêng từng
-  client.
+## Câu hỏi phỏng vấn
 
-## 🔗 Xem tiếp / Liên kết liên quan
+> [!question]- Producer đột nhiên chậm, điều tra thế nào?
+> Tách queue time và request latency. Queue time → cấu hình batch/buffer. Request latency → broker (queue, disk,
+> follower) hoặc mạng, quota. Kiểm tra CPU và event loop của app.
 
-- [`01-high-consumer-lag.md`](01-high-consumer-lag.md) — khi consumer chậm dẫn tới lag tăng.
-- [`../03-design-and-architecture/05-message-size-throughput-latency.md`](../03-design-and-architecture/05-message-size-throughput-latency.md)
-  — trade-off batching/compression/message size ở tầng thiết kế.
-- [`../05-operations/02-scaling.md`](../05-operations/02-scaling.md) — khi broker chính là bottleneck.
-- [`README.md`](README.md) — quay lại tổng quan phần Troubleshooting.
+> [!question]- Có nên đổi `acks=all` sang `acks=1` cho nhanh?
+> Chỉ khi dữ liệu chấp nhận mất lúc leader chết, và idempotence sẽ phải tắt theo. Trước đó xem vì sao follower
+> chậm.
+
+> [!question]- Vì sao một handler đồng bộ nặng trong Node có thể gây rebalance?
+> Nó chặn event loop nên heartbeat của KafkaJS không gửi được.
+
+## Tham khảo
+
+- [Kafka — Producer configs](https://kafka.apache.org/44/configuration/producer-configs/)
+- [Kafka — Monitoring](https://kafka.apache.org/44/operations/monitoring/)
+- [KafkaJS — Consuming](https://kafka.js.org/docs/consuming)
+
+---
+
+[← Message loss và duplicates](03-message-loss-duplicates.md) · [Rebalance storms →](05-rebalance-storms.md)

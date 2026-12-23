@@ -1,168 +1,147 @@
+---
+title: "Khi nào nên dùng Kafka?"
+status: done
+---
+
 # Khi nào nên dùng Kafka?
 
-## 🎯 Mục tiêu học
+> [!summary] Tóm tắt 30 giây
+> - Dấu hiệu mạnh nhất: **nhiều bên độc lập** cần cùng dữ liệu, **tốc độ khác nhau**, và/hoặc cần **replay**.
+> - Sáu nhóm bài toán hợp: event-driven, decoupling quy mô lớn, audit/event log, stream processing, CDC và data pipeline, fan-out có replay.
+> - Đúng bài toán vẫn phải trả giá: vận hành cluster, thiết kế partition, quản lý schema.
 
-Sau khi đọc file này, bạn sẽ:
-- Nhận diện được các **dấu hiệu hệ thống thực sự cần Kafka**, thay vì chọn Kafka vì nó phổ biến.
-- Biết 6 nhóm use case mà Kafka giải quyết tốt, và **vì sao** log-based architecture phù hợp với từng nhóm.
-- Hiểu rõ **cái giá phải trả** ngay cả khi Kafka là lựa chọn đúng — không có quyết định kiến trúc nào miễn phí.
-- Có thể phân tích một architecture interview question theo hướng "khi nào Kafka hợp lý".
+## Mục lục
 
-## 📖 Mục lục
+- [1. Dấu hiệu hệ thống cần Kafka](#1-dấu-hiệu-hệ-thống-cần-kafka)
+- [2. Sáu nhóm use case](#2-sáu-nhóm-use-case)
+- [3. Cái giá theo từng use case](#3-cái-giá-theo-từng-use-case)
+- [4. Ví dụ: tracking hành vi người dùng](#4-ví-dụ-tracking-hành-vi-người-dùng)
+- [5. Lỗi khi đánh giá](#5-lỗi-khi-đánh-giá)
+- [6. Mini scenario](#6-mini-scenario)
+- [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-- [Dấu hiệu hệ thống cần Kafka](#-dấu-hiệu-hệ-thống-cần-kafka)
-- [6 nhóm use case Kafka giải quyết tốt](#-6-nhóm-use-case-kafka-giải-quyết-tốt)
-- [Bảng: Use case → vì sao Kafka phù hợp → cái giá phải trả](#-bảng-use-case--vì-sao-kafka-phù-hợp--cái-giá-phải-trả)
-- [Mini scenarios](#-mini-scenarios)
-- [Architecture interview scenario](#-architecture-interview-scenario)
-- [Trade-off tổng quát khi chọn Kafka](#️-trade-off-tổng-quát-khi-chọn-kafka)
-- [Common mistakes khi đánh giá "có nên dùng Kafka"](#-common-mistakes-khi-đánh-giá-có-nên-dùng-kafka)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+## 1. Dấu hiệu hệ thống cần Kafka
 
-## 🔍 Dấu hiệu hệ thống cần Kafka
+Càng nhiều câu trả lời "có", Kafka càng đáng cân nhắc:
 
-Trước khi liệt kê use case cụ thể, hãy tự hỏi các câu sau về hệ thống bạn đang thiết kế. Càng nhiều câu trả lời
-"có", Kafka càng có khả năng là lựa chọn đúng:
+- Có **nhiều hơn một bên độc lập** cần biết cùng một sự kiện?
+- Các bên tiêu thụ có **tốc độ khác nhau nhiều** (real-time và batch hằng ngày)?
+- Có khả năng **thêm bên đọc mới** mà không muốn sửa producer?
+- Cần **đọc lại dữ liệu cũ** để dựng lại state, sửa bug, nạp hệ thống mới?
+- Cần **lịch sử** "điều gì đã xảy ra, theo thứ tự nào"?
+- Throughput từ hàng nghìn event mỗi giây trở lên, để scale ngang có ý nghĩa?
 
-- ❓ Có **nhiều hơn một bên độc lập** cần biết về cùng một sự kiện (không phải chỉ 1 producer → 1 consumer)?
-- ❓ Các bên tiêu thụ có **tốc độ xử lý khác nhau đáng kể** (real-time vs batch hàng ngày)?
-- ❓ Có khả năng trong tương lai sẽ cần **thêm consumer mới** mà không muốn đổi code ở phía producer?
-- ❓ Có nhu cầu **đọc lại dữ liệu cũ** (replay) để build lại state, debug, hoặc phục vụ consumer mới xuất hiện?
-- ❓ Hệ thống cần **audit trail** đáng tin cậy về "điều gì đã xảy ra, theo thứ tự nào"?
-- ❓ Throughput dự kiến đủ lớn (hàng nghìn đến hàng triệu event/giây) để lợi ích scale-out có ý nghĩa?
+```mermaid
+flowchart TD
+    A{"Nhiều bên đọc độc lập hoặc cần replay?"}
+    A -- "Có" --> B{"Có người vận hành hoặc dùng được Kafka managed?"}
+    A -- "Không" --> C{"Throughput vượt sức queue hay database?"}
+    C -- "Có" --> B
+    C -- "Không" --> D["Chọn giải pháp đơn giản hơn"]
+    B -- "Có" --> E["Kafka là ứng viên tốt"]
+    B -- "Không" --> D
+```
 
-Nếu phần lớn câu trả lời là "không" — ví dụ chỉ có 1 producer, 1 consumer, xử lý ngay lập tức, không cần lịch
-sử — Kafka **có thể vẫn chạy được**, nhưng bạn nên đọc `03-when-not-to-use-kafka.md` trước khi quyết định.
+Throughput không phải điều kiện bắt buộc: một hệ thống vài chục event mỗi giây vẫn có thể cần Kafka vì replay và CDC. Ngược lại, throughput cao mà chỉ có một bên đọc thì vẫn có lựa chọn khác.
 
-## 🧩 6 nhóm use case Kafka giải quyết tốt
+## 2. Sáu nhóm use case
 
-### 1. Event-driven architecture
-Các service publish event khi có việc gì đó xảy ra ("OrderCreated", "PaymentFailed"), các service khác tự lắng
-nghe và phản ứng — không có service nào gọi trực tiếp service nào. Kafka phù hợp vì **producer không cần biết
-consumer nào tồn tại**, giúp thêm/bớt service không đòi hỏi đổi code ở nơi phát sinh sự kiện.
+### 2.1 Event-driven architecture
 
-### 2. Async decoupling ở quy mô lớn
-Khác với queue đơn giản (1 producer, thường 1-vài consumer), khi số lượng consumer độc lập và throughput đều
-lớn, Kafka cho phép decoupling **mà vẫn giữ được thứ tự cần thiết** (trong partition) và khả năng scale đọc theo
-chiều ngang (nhiều consumer instance trong 1 group).
+Service publish `OrderCreated`, `PaymentFailed`. Service khác tự nghe và phản ứng. **Producer không biết consumer nào tồn tại**, nên thêm bớt service không phải sửa nơi phát sự kiện. Xem [Kafka cho microservices](../03-design-and-architecture/08-kafka-for-microservices.md).
 
-### 3. Audit log / event sourcing
-Vì dữ liệu là log bất biến, có thứ tự, Kafka tự nhiên phù hợp để lưu **lịch sử đầy đủ các thay đổi** — nền tảng
-cho event sourcing, nơi trạng thái hiện tại được suy ra từ việc replay toàn bộ event, thay vì chỉ lưu trạng thái
-cuối cùng.
+### 2.2 Decoupling bất đồng bộ quy mô lớn
 
-### 4. Stream processing
-Khi cần xử lý dữ liệu **liên tục** (tính tổng chạy, phát hiện bất thường real-time, join nhiều stream với nhau)
-thay vì xử lý theo batch định kỳ, Kafka + Kafka Streams/ksqlDB (xem `../04-ecosystem/`) cung cấp nền tảng cho
-việc này mà không cần tự xây dựng cơ chế theo dõi trạng thái đọc.
+Nhiều consumer độc lập, throughput lớn, vẫn cần thứ tự theo entity. Mỗi group scale ngang bằng cách thêm instance (tối đa bằng số partition).
 
-### 5. CDC (Change Data Capture) / data pipeline
-Khi cần đồng bộ thay đổi từ database sang nhiều hệ thống đích (data warehouse, search index, cache) mà không
-muốn mỗi hệ thống đích tự poll database, Kafka (kết hợp Debezium — xem `../04-ecosystem/05-debezium-cdc.md`)
-đóng vai trò lớp trung gian phát tán thay đổi một cách đáng tin cậy và có thứ tự.
+### 2.3 Audit log và event sourcing
 
-### 6. Fan-out cho nhiều downstream consumers + khả năng replay
-Khi cùng một luồng dữ liệu cần được nhiều hệ thống tiêu thụ **độc lập, ở tốc độ khác nhau**, và có khả năng một
-consumer mới xuất hiện sau này cần "bắt kịp" toàn bộ lịch sử — đây là use case mà log abstraction (không phải
-queue) mới giải quyết tự nhiên.
+Log bất biến, có thứ tự, giữ lịch sử thay đổi. Lưu ý giới hạn: Kafka không query được theo key và không có optimistic concurrency theo aggregate, nên **event store** chính của event sourcing thường vẫn là database, Kafka lo phần phân phối.
 
-## 📊 Bảng: Use case → vì sao Kafka phù hợp → cái giá phải trả
+### 2.4 Stream processing
 
-| Use case | Vì sao Kafka phù hợp | Cái giá phải trả |
+Tính tổng chạy, phát hiện bất thường, join các stream. [Kafka Streams](../04-ecosystem/03-kafka-streams.md) và [ksqlDB](../04-ecosystem/04-ksqldb.md) lo state và offset thay bạn.
+
+### 2.5 CDC và data pipeline
+
+Đọc thay đổi từ transaction log của database ([Debezium](../04-ecosystem/05-debezium-cdc.md)) rồi đẩy tới search index, warehouse, cache bằng [Kafka Connect](../04-ecosystem/01-kafka-connect.md). Các đích không phải tự poll database.
+
+### 2.6 Fan-out kèm replay
+
+Cùng một luồng cho nhiều hệ thống đọc ở tốc độ khác nhau, hệ thống mới sau này cần "bắt kịp" lịch sử.
+
+> [!note] Task queue cần scale worker
+> Trước đây đây là điểm yếu: số consumer bị chặn bởi số partition. **Share group** (production từ 4.2) cho phép nhiều consumer hơn partition, ack từng record, có đếm số lần giao lại, và từ 4.4 có DLQ. Nếu bạn **đã** vận hành Kafka, có thể dùng nó thay vì dựng thêm một broker thứ hai. Đó chưa phải lý do đủ mạnh để dựng Kafka chỉ cho task queue.
+
+## 3. Cái giá theo từng use case
+
+| Use case | Vì sao Kafka hợp | Cái giá |
 |---|---|---|
-| Event-driven architecture | Producer/consumer không phụ thuộc lẫn nhau; dễ mở rộng số lượng service lắng nghe | Cần thiết kế schema event ổn định lâu dài (xem `../03-design-and-architecture/04-schema-design-avro-protobuf-json.md`); debug flow khó hơn gọi trực tiếp |
-| Async decoupling quy mô lớn | Scale đọc/ghi ngang hàng bằng partition; consumer group song song hóa tự nhiên | Cần hiểu rõ partition strategy để tránh hot partition; vận hành cluster phức tạp hơn queue đơn giản |
-| Audit/event log | Dữ liệu bất biến, có thứ tự, tồn tại lâu dài theo retention | Retention dài đồng nghĩa chi phí lưu trữ disk tăng; cần chiến lược compaction hợp lý |
-| Stream processing | Xử lý liên tục dựa trên log thay vì batch định kỳ | Cần thêm layer (Kafka Streams/ksqlDB), tăng độ phức tạp vận hành và học tập |
-| CDC/data pipeline | Một nguồn thay đổi, nhiều đích tiêu thụ độc lập, đảm bảo thứ tự thay đổi | Cần vận hành thêm Kafka Connect + connector; xử lý schema evolution từ phía database |
-| Fan-out + replay | Nhiều consumer group đọc độc lập; consumer mới có thể replay lịch sử | Retention/replay đòi hỏi disk lớn hơn; cần kỷ luật thiết kế event immutable, không mang state tạm thời |
+| Event-driven | Hai đầu không phụ thuộc nhau | Phải giữ [schema](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md) tương thích lâu dài, lần theo luồng khó hơn gọi trực tiếp |
+| Decoupling quy mô lớn | Scale bằng partition và group | Phải tránh hot partition, xử lý trùng phải idempotent |
+| Audit / event log | Bất biến, có thứ tự | Retention dài tốn storage, dữ liệu cá nhân khó xoá riêng lẻ |
+| Stream processing | Xử lý liên tục thay vì batch | Thêm state store, changelog topic, vận hành ứng dụng stateful |
+| CDC / pipeline | Một nguồn, nhiều đích | Vận hành Connect và connector, schema đổi theo database |
+| Fan-out + replay | Group độc lập, đọc lại được | Consumer phải chịu được việc xử lý lại |
 
-## 🧪 Mini scenarios
+## 4. Ví dụ: tracking hành vi người dùng
 
-**Scenario 1 — Event-driven e-commerce:**
-Hệ thống thương mại điện tử có 5 service: `orders`, `billing`, `inventory`, `shipping`, `notification`. Mỗi khi
-đơn hàng thay đổi trạng thái, `orders` publish event vào topic `order-events`. Bốn service còn lại là 4 consumer
-group độc lập. 6 tháng sau, công ty thêm service `analytics` để tính báo cáo doanh thu real-time — chỉ cần thêm
-1 consumer group mới, không đổi gì ở `orders`. ✅ Đây là use case lý tưởng: nhiều consumer độc lập, khả năng mở
-rộng không cần đổi producer.
+**Đề:** 10 triệu người dùng hoạt động mỗi ngày. Cần dashboard real-time, pipeline ML chạy đêm, và hệ thống gửi thông báo gần real-time.
 
-**Scenario 2 — CDC pipeline đồng bộ dữ liệu:**
-Một hệ thống có database chính (PostgreSQL) cần đồng bộ dữ liệu sang Elasticsearch (tìm kiếm) và data warehouse
-(báo cáo). Thay vì viết 2 job poll database riêng biệt (dễ trễ, dễ trùng lặp, tải thêm cho DB), team dùng
-Debezium capture thay đổi từ PostgreSQL, đẩy vào Kafka, rồi 2 connector khác nhau đẩy tiếp vào Elasticsearch và
-data warehouse. ✅ Một nguồn thay đổi, nhiều đích tiêu thụ độc lập — đúng thế mạnh của Kafka.
+**Ước lượng** (giả định 50 event mỗi người mỗi ngày, 1 KB mỗi event, đỉnh gấp 3 trung bình):
 
-**Scenario 3 — Stream processing phát hiện gian lận:**
-Hệ thống thanh toán cần phát hiện giao dịch bất thường trong **thời gian thực** (ví dụ: 5 giao dịch trong 1 phút
-từ cùng 1 thẻ ở các địa điểm khác nhau). Dữ liệu giao dịch được đẩy vào topic `transactions`, một Kafka Streams
-application join/aggregate theo cửa sổ thời gian (time window) để phát hiện pattern bất thường và publish cảnh
-báo vào topic `fraud-alerts`. ✅ Đây là bài toán xử lý liên tục theo thời gian thực — khó làm gọn gàng bằng
-batch job định kỳ.
+```ts
+const events = 10_000_000 * 50;            // 500 triệu event/ngày
+const avgPerSec = events / 86_400;
+const peakMBps = (avgPerSec * 3 * 1024) / 1024 / 1024;
+const storageTB = (events * 1024 * 7 * 3) / 1024 ** 4; // 7 ngày, RF=3, chưa nén
+console.log(Math.round(avgPerSec), peakMBps.toFixed(1), storageTB.toFixed(1));
+// 5787 17.0 9.8
+```
 
-## 🏛️ Architecture interview scenario
+**Thiết kế:**
 
-> **Câu hỏi:** "Thiết kế hệ thống ghi nhận và xử lý sự kiện người dùng (user activity tracking) cho một nền tảng
-> có 10 triệu người dùng hoạt động/ngày, cần phục vụ: dashboard real-time, machine learning pipeline (batch,
-> chạy hàng đêm), và hệ thống gửi thông báo (near real-time). Bạn sẽ dùng Kafka ở đâu và vì sao?"
+- Một topic `user-activity-events`, key là `user_id` để event của một người giữ đúng thứ tự.
+- Ba consumer group: `dashboard`, `ml-export`, `notification`.
+- Retention đủ dài để job đêm trễ vẫn không mất (ví dụ 7 ngày).
+- Bật nén (`lz4` hoặc `zstd`) ở producer để giảm network và disk.
 
-**Hướng phân tích tốt (không phải "đáp án mẫu" để học thuộc):**
+**Trade-off nên nói ra:** đỉnh 17 MB/s không lớn với Kafka, số partition quyết định bởi **tốc độ consumer** chứ không phải broker. Kafka chỉ vận chuyển và lưu event, logic nghiệp vụ nằm ở từng consumer. Xem [Capacity planning](../05-operations/01-capacity-planning.md).
 
-1. Xác định rằng có **3 consumer với tốc độ khác nhau hoàn toàn** (real-time dashboard, batch ML, near
-   real-time notification) cùng tiêu thụ **một nguồn sự kiện chung** (user activity) → đây chính là dấu hiệu
-   kinh điển cho fan-out + đa tốc độ tiêu thụ.
-2. Đề xuất: 1 topic `user-activity-events` (hoặc tách theo domain nếu volume rất lớn — xem
-   `../03-design-and-architecture/01-topic-design.md`), producer là service ghi nhận activity, 3 consumer group
-   độc lập cho 3 hệ thống trên.
-3. Chỉ ra trade-off: cần xác định retention đủ dài để ML batch job (chạy hàng đêm) không bị mất dữ liệu nếu job
-   trễ; cần partition key hợp lý (ví dụ theo `user_id`) để cân bằng tải mà vẫn giữ thứ tự sự kiện của từng user
-   nếu cần.
-4. Thể hiện rằng bạn hiểu **Kafka không phải nơi xử lý logic nghiệp vụ** — nó là lớp vận chuyển và lưu trữ sự
-   kiện; logic dashboard/ML/notification vẫn nằm ở service tiêu thụ tương ứng.
+## 5. Lỗi khi đánh giá
 
-💡 Điều interviewer thực sự muốn thấy: bạn nhận diện đúng **loại bài toán** (fan-out, đa tốc độ, cần replay cho
-ML) dẫn tới Kafka, chứ không phải bạn "biết vẽ sơ đồ có chữ Kafka ở giữa".
-
-## ⚖️ Trade-off tổng quát khi chọn Kafka
-
-Ngay cả khi use case phù hợp, chọn Kafka vẫn là một quyết định có cái giá:
-
-- ✅ Decoupling, replay, fan-out mạnh
-  ❌ Chi phí vận hành cluster (broker, monitoring, capacity planning — xem `../05-operations/`) cao hơn hẳn
-  queue đơn giản hoặc gọi HTTP trực tiếp.
-- ✅ Scale throughput tốt qua partition
-  ❌ Partition strategy sai (xem `../03-design-and-architecture/02-partition-strategy.md`) có thể tạo hot
-  partition, làm mất đi lợi ích scale.
-- ✅ Đảm bảo thứ tự trong partition, hỗ trợ audit trail đáng tin cậy
-  ❌ Không có global ordering toàn topic; team phải thiết kế key đúng nếu ordering theo entity là yêu cầu bắt
-  buộc.
-- ✅ Retention dài cho phép replay
-  ❌ Chi phí lưu trữ tăng theo retention; cần cân nhắc compaction/tiering (xem `../02-core-internals/` và
-  `../05-operations/01-capacity-planning.md`).
-
-## ❌ Common mistakes khi đánh giá "có nên dùng Kafka"
-
-| Sai lầm | Vì sao dễ mắc | Hậu quả |
+| ❌ Sai | Hậu quả | ✅ Nên làm |
 |---|---|---|
-| Chọn Kafka vì "công ty lớn nào cũng dùng Kafka" | Hiệu ứng đám đông, muốn CV đẹp | Chọn công cụ không khớp bài toán, tốn chi phí vận hành không cần thiết |
-| Chỉ nhìn throughput mà bỏ qua số lượng consumer độc lập | Throughput là con số dễ đo, "số consumer" bị xem nhẹ | Bỏ lỡ trường hợp 1 producer/1 consumer tốc độ cao — RabbitMQ/SQS có thể đơn giản và rẻ hơn |
-| Không hỏi "có cần replay không" trước khi chọn | Replay là tính năng dễ bị coi là "extra", không phải yêu cầu ban đầu | Thiết kế retention/compaction sai ngay từ đầu, phải sửa lại tốn kém sau này |
+| Chọn vì "công ty lớn đều dùng" | Công cụ không khớp bài toán | Viết ra yêu cầu rồi mới chọn |
+| Chỉ nhìn throughput | Dựng Kafka cho một producer một consumer | Đếm số bên đọc độc lập, hỏi về replay |
+| Không hỏi "có cần replay không" | Đặt retention sai từ đầu, mất dữ liệu cần dùng lại | Chốt retention theo độ trễ tối đa và nhu cầu dựng lại |
+| Quên chuyện consumer xử lý lại | Gửi email hai lần khi replay | Thiết kế [idempotent](../03-design-and-architecture/07-retry-dlq-idempotency.md) ngay từ đầu |
 
-## ✅ Key takeaways
+## 6. Mini scenario
 
-- Kafka phù hợp nhất khi có **nhiều consumer độc lập, tốc độ tiêu thụ khác nhau, và/hoặc cần replay**.
-- 6 nhóm use case mạnh: event-driven architecture, async decoupling quy mô lớn, audit/event log, stream
-  processing, CDC/data pipeline, fan-out + replay.
-- Ngay cả khi use case phù hợp, vẫn phải trả giá bằng độ phức tạp vận hành — "phù hợp" không có nghĩa là "miễn
-  phí".
-- Khi phân tích architecture interview, điều quan trọng là nhận diện đúng **loại bài toán** dẫn tới Kafka, không
-  phải chỉ vẽ sơ đồ có Kafka ở giữa.
+**E-commerce.** `orders`, `billing`, `inventory`, `shipping`, `notification`. `orders` publish `order-events`, bốn service còn lại là bốn group. Sau này thêm `analytics`: thêm một group, không đổi gì ở `orders`.
 
-## 🔗 Xem tiếp / Liên kết liên quan
+**CDC.** PostgreSQL cần đồng bộ sang Elasticsearch và data warehouse. Hai job poll database vừa trễ vừa tốn tải. Debezium đọc WAL, đẩy vào Kafka, hai sink connector đẩy tiếp.
 
-- Tiếp theo: [`03-when-not-to-use-kafka.md`](03-when-not-to-use-kafka.md) — mặt còn lại của quyết định: khi nào
-  Kafka là lựa chọn tồi.
-- [`01-what-is-kafka.md`](01-what-is-kafka.md) — nền tảng để hiểu vì sao các use case này phù hợp với log
-  abstraction.
-- `../03-design-and-architecture/` (sẽ mở rộng ở lượt sau) — áp dụng cụ thể các use case này vào thiết kế thật.
-- `../07-patterns-and-anti-patterns/` (sẽ mở rộng ở lượt sau) — pattern kiến trúc chi tiết hơn cho từng use case.
+**Phát hiện gian lận.** Topic `transactions` key theo số thẻ đã băm. Một ứng dụng Kafka Streams đếm giao dịch theo time window, phát cảnh báo sang `fraud-alerts`. Ví dụ luật: 5 giao dịch trong 1 phút ở nhiều địa điểm.
+
+## 7. Câu hỏi phỏng vấn
+
+> [!question]- Khi nào bạn chọn Kafka thay vì RabbitMQ?
+> Khi nhiều hệ thống cần cùng dữ liệu một cách độc lập, cần replay, throughput lớn, hoặc dữ liệu là nguồn cho stream processing và CDC. RabbitMQ hợp hơn khi cần routing linh hoạt qua exchange, priority, delay, hoặc task queue thuần. Xem [bảng so sánh](../03-design-and-architecture/09-kafka-vs-rabbitmq-vs-sqs-pulsar.md).
+
+> [!question]- Thiết kế hệ thống tracking cho 10 triệu người dùng, Kafka nằm ở đâu?
+> Nêu loại bài toán trước (fan-out, nhiều tốc độ, cần replay), ước lượng throughput và storage, chọn key theo `user_id`, ba group, retention, rồi nói trade-off: partition tính theo consumer, xử lý phải idempotent, cần giám sát lag. Chỉ vẽ sơ đồ có hộp "Kafka" ở giữa là chưa đủ.
+
+> [!question]- Kafka có thay được database không?
+> Không cho truy vấn nghiệp vụ. Kafka đọc theo offset, không query theo điều kiện, không có index theo key. Compacted topic giữ giá trị mới nhất theo key nhưng muốn tra cứu phải nạp vào một store khác.
+
+## Tham khảo
+
+- [Kafka: Use cases](https://kafka.apache.org/uses)
+- [Kafka Documentation: Design](https://kafka.apache.org/documentation/#design)
+
+---
+
+← [Kafka là gì](01-what-is-kafka.md) | Bài sau: [Khi nào không nên dùng](03-when-not-to-use-kafka.md) →

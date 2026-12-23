@@ -1,271 +1,239 @@
-# Mental Model tổng thể của Kafka
+---
+title: "Mental model tổng thể của Kafka"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Mental model tổng thể của Kafka
 
-Đây là file **quan trọng nhất** của thư mục `00-overview/`. Sau khi đọc xong, bạn sẽ:
-- Nhìn ra được **một bức tranh thống nhất**, không phải danh sách định nghĩa rời rạc, kết nối: producer, broker,
-  topic, partition, replica, leader, follower, consumer, consumer group, offset, retention, ordering, replay.
-- Biết chính xác **cái gì Kafka đảm bảo** và **cái gì Kafka không đảm bảo** — nguồn gốc của phần lớn câu hỏi
-  interview và phần lớn sự cố production.
-- Có một mental model đủ vững để **tự suy luận ra** hành vi của Kafka trong tình huống mới, thay vì phải nhớ
-  từng trường hợp riêng lẻ.
+> [!summary] Tóm tắt 30 giây
+> - Producer ghi vào **một partition** của topic. Partition là log, đơn vị của thứ tự và song song.
+> - Mỗi partition có một **leader** và các **follower**. Follower theo kịp thì nằm trong **ISR**.
+> - **Consumer group** chia partition cho các thành viên. Các group độc lập với nhau.
+> - **Offset** là vị trí đọc của từng group. **Retention** quyết định replay được tới đâu.
+> - **KRaft controller** giữ metadata và bầu leader.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Vì sao cần một mental model thống nhất, không phải danh sách định nghĩa](#-vì-sao-cần-một-mental-model-thống-nhất-không-phải-danh-sách-định-nghĩa)
-- [Ba diagram cốt lõi: mental model theo từng lớp](#️-ba-diagram-cốt-lõi-mental-model-theo-từng-lớp)
-- [Đi qua từng mối quan hệ trong diagram](#-đi-qua-từng-mối-quan-hệ-trong-diagram)
-- [Nếu chỉ nhớ 5 điều về Kafka](#-nếu-chỉ-nhớ-5-điều-về-kafka)
-- [Mental model sai phổ biến](#-mental-model-sai-phổ-biến)
-- [🎤 Interview lens](#-interview-lens)
-- [Mini scenarios](#-mini-scenarios)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Ba lớp của bức tranh](#1-ba-lớp-của-bức-tranh)
+- [2. Chuỗi nhân quả](#2-chuỗi-nhân-quả)
+- [3. Mô phỏng bằng TypeScript](#3-mô-phỏng-bằng-typescript)
+- [4. Kafka đảm bảo gì và không đảm bảo gì](#4-kafka-đảm-bảo-gì-và-không-đảm-bảo-gì)
+- [5. Năm điều cần nhớ](#5-năm-điều-cần-nhớ)
+- [6. Mental model sai](#6-mental-model-sai)
+- [7. Mini scenario](#7-mini-scenario)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## 🧠 Vì sao cần một mental model thống nhất, không phải danh sách định nghĩa
+## 1. Ba lớp của bức tranh
 
-Cách học Kafka phổ biến nhất — và kém hiệu quả nhất — là học thuộc định nghĩa từng khái niệm riêng lẻ: "broker
-là...", "partition là...", "offset là...". Vấn đề của cách học này: bạn có thể trả lời đúng từng câu hỏi định
-nghĩa, nhưng **không suy luận được** khi gặp tình huống mới (ví dụ: "nếu tôi tăng số partition, điều gì xảy ra
-với ordering?" hoặc "nếu một broker chết, consumer có bị mất dữ liệu không?").
+Học rời từng định nghĩa thì trả lời được "partition là gì" nhưng không suy ra được "tăng partition thì thứ tự ra sao". Bài này nối các khái niệm với nhau.
 
-File này cố tình đi ngược cách tiếp cận đó: thay vì định nghĩa rời rạc, chúng ta xây dựng **một bức tranh duy
-nhất** nơi mọi khái niệm được giải thích **thông qua mối quan hệ của nó với các khái niệm khác**.
-
-## 🗺️ Ba diagram cốt lõi: mental model theo từng lớp
-
-Thay vì một sơ đồ khổng lồ cố nhồi mọi thứ vào một hình (khó đọc, nhiều mũi tên chồng chéo), mental model của
-Kafka được tách thành **3 lớp**, mỗi lớp trả lời đúng 1 câu hỏi. Đọc theo đúng thứ tự 1 → 2 → 3.
-
-### Diagram 1 — High-level: dữ liệu đi từ đâu tới đâu
+### 1.1 Dữ liệu đi từ đâu tới đâu
 
 ```mermaid
 flowchart LR
-    P["📤 Producer"] -->|ghi theo key| PART["🧱 Partition (log)"]
-    PART -->|đọc theo offset| CG["👥 Consumer Group"]
-    PART -.->|giữ theo retention| RP["⏪ Replay"]
+    P["Producer"] -- "chọn partition theo key" --> PART["Partition (log)"]
+    PART -- "đọc theo offset" --> CG["Consumer group"]
+    PART -. "giữ theo retention" .-> RP["Replay"]
 ```
 
-- 📌 Mọi thứ trong Kafka xoay quanh **partition** ở giữa — nó vừa là nơi producer ghi vào, vừa là nơi consumer
-  group đọc ra, vừa là thứ quyết định replay có khả thi hay không (thông qua retention). Producer và consumer
-  group không liên hệ trực tiếp với nhau, chỉ liên hệ qua partition.
+Phóng to một partition:
 
-Chi tiết hơn, đây là view "phóng to" bên trong **một partition duy nhất** — nơi offset, retention, và replay
-thực sự xảy ra:
-
-```
-Partition 1 (log vật lý trên đĩa, append-only):
-
-  offset:   0    1    2    3    4    5    6    7
-           [m0] [m1] [m2] [m3] [m4] [m5] [m6] [m7]
-            ▲                        ▲          ▲
-        earliest                committed    log end
-        offset*                offset**     offset (LEO)
-
-  *  earliest offset: giới hạn bởi retention — dữ liệu cũ hơn có thể đã bị xóa
-  ** committed offset: vị trí group "billing-service" đã xử lý xong (đang ở offset 5)
-
-  → Group mới đặt offset = "earliest" → đọc lại từ offset 0 (nếu chưa bị retention xóa) → REPLAY.
-  → Ordering chỉ đảm bảo theo trục offset NÀY — trong phạm vi 1 partition, không xuyên suốt cả topic.
+```text
+offset:   0    1    2    3    4    5    6    7
+         [m0] [m1] [m2] [m3] [m4] [m5] [m6] [m7]
+          ▲                        ▲     ▲      ▲
+   log start offset        committed     HW    LEO = 8
+   (dữ liệu cũ hơn đã xoá) của billing
 ```
 
-- ⚠️ "Log end offset" không phải là "message mới nhất mà consumer đã đọc" — đó là hai khái niệm khác nhau. LEO
-  là vị trí **ghi** mới nhất (thuộc về partition); committed offset là vị trí **đọc xong** của một consumer
-  group cụ thể. Một partition có 1 LEO duy nhất, nhưng có thể có nhiều committed offset khác nhau — mỗi cái
-  ứng với 1 consumer group.
+| Mốc | Thuộc về | Nghĩa |
+|---|---|---|
+| **Log start offset** | Partition | Offset nhỏ nhất còn đọc được |
+| **LEO** (log end offset) | Mỗi replica | Offset sẽ cấp cho record kế tiếp |
+| **High watermark (HW)** | Partition | Consumer chỉ đọc được record **dưới** mốc này (đã đủ replica) |
+| **Committed offset** | Từng group | Offset của record **tiếp theo** group sẽ đọc |
 
-### Diagram 2 — Consumer group đọc như thế nào (scale & giới hạn ordering)
+Một partition có một HW nhưng nhiều committed offset, mỗi group một cái.
 
+### 1.2 Consumer group
+
+```text
+Topic orders (3 partition), group order-service
+
+  Partition 0 ──► Consumer 1
+  Partition 1 ──► Consumer 2
+  Partition 2 ──► Consumer 3
+                  Consumer 4: không có partition, đứng chờ (dự phòng)
 ```
-Topic "orders" — 3 partitions, 1 consumer group "order-service":
 
-  Partition 0  ──────►  Consumer 1  ┐
-  Partition 1  ──────►  Consumer 2  ├─  Group: order-service
-  Partition 2  ──────►  Consumer 3  ┘
+Với consumer group, số consumer **có việc làm** tối đa bằng số partition. Việc gán không cố định: thành viên vào ra thì rebalance. Share group (4.2+) không bị giới hạn này nhưng cũng không giữ thứ tự xử lý như vậy.
 
-  Thêm Consumer 4 vào group?  →  không nhận được partition nào (đứng chờ, idle)
-  Vì:  số consumer instance HỮU ÍCH tối đa trong 1 group = số partition
-```
-
-- 📌 Song song hóa việc đọc trong Kafka bị **giới hạn cứng bởi số partition** — không phải cứ thêm consumer là
-  tự động nhanh hơn. Muốn scale thêm, phải tăng partition trước (và cân nhắc ảnh hưởng ordering, xem phần
-  dưới).
-- ⚠️ Đừng nghĩ "Consumer 1 luôn đọc Partition 0 mãi mãi" — sự gán ghép (assignment) này có thể thay đổi khi có
-  rebalance (một consumer rời/tham gia group). Diagram chỉ minh họa trạng thái ổn định tại 1 thời điểm.
-
-### Diagram 3 — Replication: leader, follower, ISR liên hệ ra sao
+### 1.3 Replication và controller
 
 ```mermaid
-flowchart LR
+flowchart TB
+    C["KRaft controller quorum"]
     subgraph B1["Broker 1"]
-        L["Partition 2 — Leader"]
+        L["P2 leader"]
     end
     subgraph B2["Broker 2"]
-        F1["Partition 2 — Follower (ISR)"]
+        F1["P2 follower trong ISR"]
     end
     subgraph B3["Broker 3"]
-        F2["Partition 2 — Follower (ISR)"]
+        F2["P2 follower trong ISR"]
     end
-    L -.replicate.-> F1
-    L -.replicate.-> F2
+    F1 -- "fetch" --> L
+    F2 -- "fetch" --> L
+    C -. "metadata, bầu leader" .-> B1
 ```
 
-- 📌 Một partition không nằm trên 1 broker duy nhất — nó có nhiều **replica** trên nhiều broker khác nhau,
-  nhưng chỉ **1 replica đóng vai trò leader** phục vụ đọc/ghi tại một thời điểm. Follower chỉ chép lại dữ liệu;
-  nếu leader chết, Kafka bầu leader mới **từ các follower đang trong ISR** (đã đồng bộ đủ gần với leader).
-- 💡 Ở mức mental model, mỗi topic thường có **nhiều partition**, và mỗi partition sẽ có bộ leader/follower
-  riêng của nó, thường được rải đều trên các broker để cân bằng tải — diagram này chỉ minh họa 1 partition để
-  giữ gọn; chi tiết đầy đủ cả cluster nhiều partition sẽ ở
-  `../02-core-internals/03-replication-isr-leader-election.md` (mở rộng ở lượt sau).
-- ⚠️ Đừng nghĩ "có 3 bản sao thì đọc nhanh gấp 3" — theo mặc định, mọi đọc/ghi đều đi qua leader. Replication ở
-  đây phục vụ **chịu lỗi (fault tolerance)**, không phải **scale đọc**.
+- Follower **kéo** dữ liệu từ leader, leader không đẩy.
+- Mọi lệnh ghi đi qua leader. Đọc mặc định cũng ở leader. Có thể cho consumer đọc từ follower cùng rack (`client.rack` kèm `replica.selector.class`, từ 2.4) để giảm chi phí mạng liên zone.
+- Replication để **chịu lỗi**, không để tăng khả năng ghi.
 
-## 🔗 Đi qua từng mối quan hệ trong 3 diagram
+## 2. Chuỗi nhân quả
 
-Đừng đọc phần này như định nghĩa — đọc như **một chuỗi nhân quả**, mỗi bước giải thích tại sao bước trước dẫn
-tới bước sau, nối lại 3 diagram ở trên thành một mạch suy luận duy nhất.
+1. **Producer → partition.** Code gửi vào topic, nhưng client phải chọn một partition. Có key: `murmur2(key) mod số partition` (client Java). Không có key: gom một lượng dữ liệu vào một partition rồi mới đổi (sticky), không phải round-robin từng record. Vì vậy **thiết kế key quyết định thứ tự**.
 
-**1. Producer → Partition (không phải → Topic):**
-Producer gọi API gửi message vào một **topic**, nhưng Kafka client thực sự chọn **một partition cụ thể** để ghi
-(theo key hash, hoặc round-robin nếu không có key, hoặc partitioner tùy chỉnh). Đây là lý do vì sao **key design
-quyết định ordering** — hai message có cùng key luôn vào cùng partition, do đó giữ được thứ tự tương đối giữa
-chúng.
+   > [!warning]
+   > Client dựa trên librdkafka mặc định dùng hàm băm khác (CRC32). Trộn client Java và librdkafka trên cùng topic thì phải cấu hình `partitioner` cho giống nhau. `@confluentinc/kafka-javascript` ở chế độ API KafkaJS đã mặc định `murmur2_random`.
 
-**2. Partition → Broker (Leader):**
-Mỗi partition có đúng **1 leader** tại một thời điểm, và leader này nằm trên một broker cụ thể. Mọi request ghi/
-đọc cho partition đó **phải đi qua leader** — followers không phục vụ trực tiếp (trừ cấu hình đọc từ follower
-trong một số phiên bản Kafka mới). Đây là lý do vì sao "leader chết" là sự kiện quan trọng: phải có cơ chế bầu
-leader mới trước khi partition đó tiếp tục nhận ghi/đọc.
+2. **Partition → leader.** Mỗi partition có một leader trên một broker. Leader chết thì phải bầu leader mới rồi mới ghi đọc tiếp được.
+3. **Leader → ISR → HW.** Follower theo kịp (trong `replica.lag.time.max.ms`, mặc định 30 s) thuộc ISR. HW chỉ tiến khi các replica trong ISR đã có record. Leader mới được chọn từ ISR, từ 4.x còn có **ELR** (Eligible Leader Replicas, bật mặc định cho cluster mới từ 4.1).
+4. **`acks` và `min.insync.replicas`.** `acks=all` (mặc định) chờ mọi replica trong ISR. `min.insync.replicas` là số ISR tối thiểu để còn nhận ghi. Cấu hình phổ biến: RF=3, `min.insync.replicas=2`.
+5. **Partition → consumer.** Trong một group, mỗi partition một consumer.
+6. **Partition → nhiều group.** Mỗi group có offset riêng.
+7. **Offset + retention → replay.** Offset là con trỏ, dữ liệu vẫn trên đĩa tới khi retention xoá hoặc compaction nén. Offset đã commit của group không còn hoạt động cũng hết hạn (`offsets.retention.minutes`, mặc định 7 ngày).
+8. **Thứ tự** là hệ quả: chỉ có trong một partition. Cần thứ tự giữa các event của một entity thì dùng ID của entity làm key.
 
-**3. Leader → Follower (Replication → ISR):**
-Leader nhận ghi xong sẽ replicate dữ liệu sang các follower. Follower nào **theo kịp** leader trong giới hạn thời
-gian cho phép được coi là **ISR (In-Sync Replicas)**. Khi leader chết, Kafka chỉ bầu leader mới **từ tập ISR**
-(mặc định) — đây là cơ chế đảm bảo dữ liệu không bị mất khi failover, với điều kiện `acks` của producer được cấu
-hình đúng (chi tiết ở `../02-core-internals/03-replication-isr-leader-election.md`, sẽ mở rộng ở lượt sau).
+## 3. Mô phỏng bằng TypeScript
 
-**4. Partition → Consumer (trong 1 Consumer Group):**
-Trong **một consumer group**, mỗi partition chỉ được gán cho **đúng 1 consumer instance**. Đây là cơ chế cho
-phép song song hóa việc đọc: nếu topic có 3 partition và consumer group có 3 instance, mỗi instance xử lý 1
-partition song song — nhưng **số consumer instance hữu ích tối đa = số partition**; thêm consumer instance thứ
-4 sẽ không có việc gì để làm (partition idle).
+Đoạn này **không phải Kafka**, chỉ là mô hình trong bộ nhớ để thấy log, key và offset theo group hoạt động cùng nhau. Chạy được bằng Node 24+.
 
-**5. Partition → Nhiều Consumer Group độc lập:**
-Một partition có thể được đọc bởi **nhiều consumer group khác nhau cùng lúc**, mỗi group có offset riêng, hoàn
-toàn độc lập với nhau. Đây là cơ chế cho phép "billing-service" và "analytics-service" cùng đọc dữ liệu mà không
-ảnh hưởng lẫn nhau — khác biệt cốt lõi so với queue truyền thống.
+```ts
+type Rec = { key: string; value: string };
 
-**6. Offset → Retention → Replay:**
-Offset là con trỏ **thuộc về consumer group**, không thuộc về broker theo nghĩa "đã xóa message này chưa".
-Message vẫn tồn tại trên đĩa cho tới khi retention policy xóa nó (theo thời gian hoặc dung lượng) hoặc bị nén
-lại (compaction). Vì vậy, "replay" chỉ đơn giản là: một consumer (group mới hoặc group cũ reset lại) đặt offset
-về một điểm cũ hơn, và đọc lại — miễn là dữ liệu đó chưa bị retention xóa.
+function murmur2(data: Buffer): number {
+  const m = 0x5bd1e995;
+  let h = (0x9747b28c ^ data.length) | 0;
+  let i = 0;
+  for (; i + 4 <= data.length; i += 4) {
+    let k = Math.imul(data.readInt32LE(i), m);
+    k = Math.imul(k ^ (k >>> 24), m);
+    h = Math.imul(h, m) ^ k;
+  }
+  const rest = data.length - i;
+  if (rest === 3) h ^= data[i + 2] << 16;
+  if (rest >= 2) h ^= data[i + 1] << 8;
+  if (rest >= 1) h = Math.imul(h ^ data[i], m);
+  h = Math.imul(h ^ (h >>> 13), m);
+  return h ^ (h >>> 15);
+}
 
-**7. Ordering — hệ quả của tất cả những điều trên:**
-Vì mỗi partition là một log độc lập với offset riêng, **thứ tự chỉ có ý nghĩa trong phạm vi 1 partition**. Nếu
-bạn cần thứ tự giữa các message liên quan tới nhau (ví dụ mọi event của cùng 1 đơn hàng), bạn **phải** đảm bảo
-chúng luôn được gửi với cùng 1 key (thường là entity ID) để rơi vào cùng 1 partition. Đây không phải giới hạn
-"khó chịu" của Kafka — đây là **đánh đổi có chủ đích** để đạt được khả năng song song hóa.
+const partitionFor = (key: string, n: number) => (murmur2(Buffer.from(key)) & 0x7fffffff) % n;
 
-## 🧠 Nếu chỉ nhớ 5 điều về Kafka
+class Topic {
+  logs: Rec[][];
+  private offsets = new Map<string, number>(); // "group/partition" -> offset kế tiếp
 
-Nếu bạn quên hết mọi chi tiết trong pack này, hãy giữ lại 5 điều sau — chúng đủ để bạn suy luận ra gần như mọi
-hành vi khác của Kafka:
+  constructor(partitions: number) {
+    this.logs = Array.from({ length: partitions }, () => []);
+  }
+  send(rec: Rec) {
+    const p = partitionFor(rec.key, this.logs.length);
+    this.logs[p].push(rec); // chỉ nối vào cuối
+    return p;
+  }
+  poll(group: string): string[] {
+    return this.logs.flatMap((log, p) => {
+      const from = this.offsets.get(`${group}/${p}`) ?? 0;
+      this.offsets.set(`${group}/${p}`, log.length); // "commit"
+      return log.slice(from).map((r) => `p${p} ${r.key} ${r.value}`);
+    });
+  }
+  reset(group: string) {
+    this.logs.forEach((_, p) => this.offsets.delete(`${group}/${p}`));
+  }
+}
 
-1. **Kafka là log, không phải queue.** Dữ liệu không biến mất sau khi đọc; nó tồn tại theo retention, cho phép
-   nhiều bên đọc độc lập và replay.
-2. **Partition là đơn vị thứ tự và song song hóa — không phải topic.** Ordering chỉ đảm bảo trong 1 partition;
-   song song hóa đạt được bằng cách chia nhỏ dữ liệu thành nhiều partition.
-3. **Offset thuộc về consumer (group), không thuộc về message.** Broker không "biết" ai đã đọc gì theo nghĩa xóa
-   dữ liệu — mỗi consumer group tự theo dõi vị trí đọc của riêng mình.
-4. **Replication (leader/follower/ISR) là cơ chế chịu lỗi, không phải cơ chế scale đọc (theo mặc định).** Đừng
-   nhầm "có nhiều bản sao dữ liệu" với "đọc nhanh hơn" — mục đích chính là sống sót khi broker chết.
-5. **Consumer group là đơn vị cạnh tranh partition; nhiều consumer group là độc lập hoàn toàn.** Trong 1 group,
-   các consumer instance "chia nhau" partition. Giữa các group khác nhau, không ai tranh giành ai.
+const t = new Topic(3);
+for (const [key, value] of [['order-1', 'Created'], ['order-2', 'Created'], ['order-1', 'Paid']]) {
+  t.send({ key, value });
+}
+console.log(t.poll('billing'));   // [ 'p0 order-2 Created', 'p1 order-1 Created', 'p1 order-1 Paid' ]
+console.log(t.poll('billing'));   // []
+console.log(t.poll('analytics').length); // 3
+t.reset('billing');
+console.log(t.poll('billing').length);   // 3
+console.log(partitionFor('order-1', 3), partitionFor('order-1', 4)); // 1 2
+```
 
-## ❌ Mental model sai phổ biến
+Dòng cuối là lý do không nên tuỳ tiện tăng partition: cùng key `order-1` đổi chỗ từ partition 1 sang 2. Hàm băm này cho cùng kết quả với console producer của Kafka 3.8 trên các key đã thử.
 
-| Mental model sai | Vì sao nó trông hợp lý ban đầu | Thực tế đúng |
+## 4. Kafka đảm bảo gì và không đảm bảo gì
+
+| Đảm bảo | Điều kiện |
+|---|---|
+| Thứ tự ghi được giữ trong một partition | Idempotent producer (mặc định) để retry không đảo thứ tự |
+| Record đã commit không mất khi broker hỏng | Còn ít nhất một replica đủ điều kiện, không bật unclean leader election |
+| Retry của producer không tạo bản trùng | Trong phạm vi một phiên producer. Ứng dụng tự gọi `send` lại thì vẫn trùng |
+| Ghi atomic nhiều partition kèm offset | Dùng transaction |
+
+| Không đảm bảo | Ai phải lo |
+|---|---|
+| Thứ tự toàn topic | Thiết kế key, hoặc một partition |
+| Consumer xử lý đúng một lần với hệ thống ngoài | Ứng dụng: idempotency |
+| Dữ liệu tồn tại mãi | Cấu hình retention |
+| Đã fsync xuống đĩa khi trả ack | Kafka dựa vào replication, không fsync từng record |
+
+## 5. Năm điều cần nhớ
+
+1. **Kafka là log, không phải queue.** Đọc không xoá.
+2. **Partition, không phải topic, là đơn vị thứ tự và song song.**
+3. **Offset thuộc về consumer group**, không phải thuộc về message.
+4. **Replication để chịu lỗi**, không phải để scale.
+5. **Trong một group thì chia nhau, giữa các group thì độc lập.**
+
+## 6. Mental model sai
+
+| ❌ Sai | Vì sao trông hợp lý | ✅ Đúng |
 |---|---|---|
-| "Kafka đảm bảo thứ tự cho toàn bộ topic" | Trong demo với 1 partition, đúng là có thứ tự toàn cục, dễ khái quát nhầm | Thứ tự chỉ đảm bảo trong 1 partition; topic nhiều partition không có global ordering |
-| "Consumer đọc xong thì message bị xóa khỏi Kafka" | Đây là hành vi của queue truyền thống, người mới dễ mang mental model đó sang | Message tồn tại theo retention, độc lập với việc consumer đã đọc hay chưa |
-| "Thêm nhiều broker/replica giúp đọc nhanh hơn" | "Nhiều bản sao" nghe giống "nhiều nguồn để đọc song song" | Theo mặc định, đọc luôn qua leader; replica chủ yếu phục vụ chịu lỗi, không phải scale đọc |
-| "Consumer group chỉ là một cái tên, không ảnh hưởng gì nhiều" | Trong code, consumer group chỉ là 1 tham số cấu hình đơn giản (`group.id`) | Đây là khái niệm quyết định cả việc song song hóa (trong group) và cô lập (giữa các group) |
-| "Tăng số partition bất kỳ lúc nào cũng an toàn" | Về mặt kỹ thuật, Kafka cho phép tăng partition dễ dàng | Tăng partition có thể phá vỡ ordering theo key đã có từ trước (key cũ có thể hash sang partition khác), ảnh hưởng tới consumer đang phụ thuộc vào thứ tự |
+| Cả topic có thứ tự | Demo một partition thì đúng | Chỉ trong partition |
+| Đọc xong là xoá | Thói quen từ queue | Còn theo retention |
+| Thêm replica thì nhanh hơn | "Nhiều bản sao, nhiều nguồn đọc" | Replica để chịu lỗi, ghi còn chậm hơn một chút |
+| `group.id` chỉ là cái tên | Nó chỉ là một dòng cấu hình | Quyết định chia việc hay nhận bản sao riêng |
+| Tăng partition lúc nào cũng an toàn | Lệnh chạy được ngay | Đổi ánh xạ key, và không giảm lại được |
+| Leader nhận là an toàn | Send không lỗi | Phụ thuộc `acks`, ISR, `min.insync.replicas` |
 
-## 🎤 Interview lens
+## 7. Mini scenario
 
-Câu hỏi interview về Kafka thường xoáy vào **offset, partition, consumer group, ordering** — vì đây chính là nơi
-mental model sai dễ lộ ra nhất. Cách tư duy đúng cho từng câu hỏi:
+**Scale consumer.** `payment-events` 6 partition, 2 instance, mỗi cái 3 partition. Mùa sale scale lên 6 instance, mỗi cái 1 partition. Scale lên 8 thì 2 cái đứng không. Muốn hơn phải tăng partition (cân nhắc thứ tự) hoặc xử lý song song theo key bên trong consumer.
 
-**"Offset là gì, và ai quản lý nó?"**
-> Trả lời tốt: "Offset là vị trí tuần tự của một message trong một partition cụ thể. Điều quan trọng là offset
-> được theo dõi **theo từng consumer group**, không phải một giá trị toàn cục của message — cùng một message có
-> thể có 'trạng thái đã đọc hay chưa' khác nhau tùy theo consumer group nào đang hỏi."
+**Replay.** Logic tính điểm thưởng sai suốt 2 tuần, retention 30 ngày: sửa code, dừng consumer, reset offset về mốc 2 tuần trước (`--to-datetime`), chạy lại. Việc cộng điểm phải idempotent, nếu không sẽ cộng hai lần. Retention chỉ 3 ngày thì không làm được.
 
-**"Nếu tăng số partition của một topic đang chạy, điều gì xảy ra?"**
-> Trả lời tốt: "Message mới sẽ được phân phối lại theo hàm hash mới (vì số partition thay đổi), nên các message
-> có cùng key **từ giờ trở đi** có thể rơi vào partition khác với message cũ cùng key — điều này phá vỡ giả định
-> ordering theo key cho dữ liệu cũ và mới. Vì vậy tăng partition cần cân nhắc kỹ, không chỉ là thao tác kỹ
-> thuật đơn giản."
+**Thứ tự và throughput.** Dùng `order_id` làm key thì `Created → Paid → Shipped` đúng thứ tự. Nhưng một đơn bị lỗi gửi lặp hàng nghìn event sẽ dồn vào một partition, các partition khác rảnh cũng không giúp được.
 
-**"Consumer group hoạt động thế nào khi có nhiều instance?"**
-> Trả lời tốt: "Trong một consumer group, các partition được chia đều cho các consumer instance — mỗi partition
-> chỉ gán cho đúng 1 instance tại một thời điểm. Nếu số instance nhiều hơn số partition, instance dư sẽ không
-> nhận partition nào (idle). Khi 1 instance rời đi hoặc thêm mới, xảy ra rebalance để phân phối lại."
+## 8. Câu hỏi phỏng vấn
 
-**"Kafka có đảm bảo thứ tự không?"**
-> Trả lời tốt (đã nêu ở `01-what-is-kafka.md`, nhắc lại có chủ đích): "Có, nhưng chỉ trong phạm vi 1 partition.
-> Để đảm bảo thứ tự cho các message liên quan tới cùng một entity, cần dùng cùng key để chúng luôn vào cùng một
-> partition — đây là trade-off có chủ đích giữa ordering và khả năng song song hóa."
+> [!question]- Offset là gì, ai quản lý?
+> Số thứ tự của record trong một partition. Tiến độ đọc được lưu **theo từng group** (topic `__consumer_offsets`), committed offset là offset của record kế tiếp. Cùng một record có thể "đã đọc" với group này và "chưa đọc" với group khác.
 
-⚠️ Cờ đỏ: nếu bạn trả lời các câu trên mà không nhắc tới "partition" ở đâu đó, gần như chắc chắn bạn đang thiếu
-phần cốt lõi của câu trả lời.
+> [!question]- Tăng partition của topic đang chạy thì sao?
+> Record mới có cùng key có thể sang partition khác record cũ, nên thứ tự theo key bị đứt ở thời điểm đó. Consumer bị rebalance. Không giảm lại được. Cách an toàn khi cần giữ thứ tự: chờ consumer đọc hết rồi mới đổi, hoặc tạo topic mới và chuyển sang.
 
-## 🧪 Mini scenarios
+> [!question]- High watermark khác log end offset thế nào?
+> LEO là vị trí ghi của một replica. HW là mốc mà dữ liệu bên dưới đã có ở các replica trong ISR, consumer chỉ đọc tới đó. Nhờ vậy consumer không đọc phải record có thể biến mất khi đổi leader.
 
-**Scenario 1 — Scale consumer:**
-Topic `payment-events` có 6 partition. Consumer group `payment-processor` hiện có 2 instance, mỗi instance xử
-lý 3 partition. Do lượng giao dịch tăng gấp đôi vào mùa sale, team scale consumer group lên 6 instance — giờ mỗi
-instance xử lý đúng 1 partition, tăng gấp 3 lần khả năng xử lý song song. Nếu team tiếp tục scale lên 8 instance,
-2 instance sẽ **không nhận được partition nào** — đây là giới hạn cứng: **số consumer instance hữu ích tối đa
-trong 1 group = số partition của topic**. Muốn scale thêm, phải tăng số partition trước (và cân nhắc ảnh hưởng
-ordering như đã nói ở trên).
+> [!question]- Một broker chết thì consumer có mất dữ liệu không?
+> Với RF=3, `min.insync.replicas=2`, `acks=all`: không. Controller bầu leader mới từ ISR, client tự cập nhật metadata và tiếp tục. Với RF=1 thì partition đó ngừng phục vụ tới khi broker trở lại, mất đĩa là mất dữ liệu.
 
-**Scenario 2 — Replay dữ liệu cũ:**
-Team phát hiện một bug trong logic tính điểm thưởng (loyalty points) đã chạy sai trong 2 tuần qua. Vì
-`user-activity-events` được lưu với retention 30 ngày, team có thể: sửa lại logic, deploy consumer group mới (or
-reset offset về 2 tuần trước cho consumer group cũ), và để nó **đọc lại toàn bộ dữ liệu 2 tuần đó** để tính lại
-điểm thưởng đúng — không cần bất kỳ hệ thống nào gửi lại dữ liệu. Đây là minh họa trực tiếp cho nguyên lý "offset
-+ retention → replay" đã nêu ở trên. Nếu retention chỉ là 3 ngày, kịch bản này sẽ không thực hiện được — dữ liệu
-đã bị xóa.
+## Tham khảo
 
-**Scenario 3 — Ordering vs throughput:**
-Hệ thống xử lý đơn hàng cần đảm bảo các event của **cùng một đơn hàng** (`OrderCreated` → `OrderPaid` →
-`OrderShipped`) được xử lý đúng thứ tự. Team dùng `order_id` làm key khi publish — đảm bảo mọi event của 1 đơn
-hàng luôn vào cùng 1 partition, giữ đúng thứ tự. Nhưng điều này cũng có nghĩa: nếu một đơn hàng cụ thể có rất
-nhiều event dồn dập (ví dụ lỗi hệ thống gửi lặp), toàn bộ tải đó dồn vào **1 partition duy nhất** — không thể
-song song hóa việc xử lý các event của cùng đơn hàng đó, kể cả khi cluster có hàng chục partition khác đang rảnh.
-Đây chính là đánh đổi cốt lõi: **ordering theo entity luôn giới hạn khả năng song song hóa cho chính entity đó.**
+- [Kafka Design: Replication](https://kafka.apache.org/documentation/#replication)
+- [Kafka Design: The Consumer](https://kafka.apache.org/documentation/#theconsumer)
+- [Eligible Leader Replicas](https://kafka.apache.org/44/operations/eligible-leader-replicas/)
 
-## ✅ Key takeaways
+---
 
-- Kafka nên được hiểu như **một hệ thống thống nhất**: producer ghi vào partition (không phải topic trực tiếp),
-  partition có leader/follower để chịu lỗi, consumer group chia nhau partition để song song hóa, offset theo
-  dõi vị trí đọc riêng cho từng group, và retention quyết định replay được tới đâu.
-- 5 điều cốt lõi cần nhớ: Kafka là log không phải queue; partition quyết định ordering & song song hóa; offset
-  thuộc về consumer group; replication phục vụ chịu lỗi không phải scale đọc; consumer group vừa là đơn vị cạnh
-  tranh (bên trong) vừa là đơn vị độc lập (giữa các group).
-- Ordering và khả năng song song hóa là **hai mặt của cùng một đánh đổi** — không thể tối đa hóa cả hai cùng lúc
-  cho cùng một entity.
-- Phần lớn mental model sai bắt nguồn từ việc mang tư duy queue truyền thống (message biến mất sau khi đọc,
-  ordering toàn cục) áp vào Kafka.
-
-## 🔗 Xem tiếp / Liên kết liên quan
-
-- Trước đó: [`03-when-not-to-use-kafka.md`](03-when-not-to-use-kafka.md) — hoàn thiện bức tranh khi nào Kafka
-  không phù hợp.
-- `../01-foundation/README.md` — đào sâu từng khái niệm nền tảng đã được giới thiệu ở đây (topics/partitions/
-  offsets, producer/consumer/consumer group, ordering/delivery semantics, retention/compaction).
-- `../02-core-internals/03-replication-isr-leader-election.md` (sẽ mở rộng ở lượt sau) — chi tiết cơ chế
-  replication/ISR/leader election chỉ mới được giới thiệu ở mức mental model tại đây.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại định nghĩa ngắn gọn của từng thuật ngữ đã xuất hiện trong bài.
+← [Khi nào không nên dùng](03-when-not-to-use-kafka.md) | Bài sau: [Events và event streaming](../01-foundation/01-events-and-event-streaming.md) →

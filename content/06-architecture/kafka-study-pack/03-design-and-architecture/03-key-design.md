@@ -1,266 +1,204 @@
-# Key Design
+---
+title: "Key Design: key quyết định thứ tự và phân bố tải"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Key Design: key quyết định thứ tự và phân bố tải
 
-Sau khi đọc xong, bạn sẽ:
-- Hiểu chính xác **key quyết định partition selection** như thế nào ở mức cơ chế (hash key → partition).
-- Hiểu **ordering boundary** thực chất là hệ quả trực tiếp của key design, không phải một cấu hình riêng.
-- Biết cách chọn key cho các entity phổ biến (customer/order/account/tenant) và vì sao lựa chọn tưởng "hiển
-  nhiên" đôi khi lại gây hotspot.
-- Hiểu khi nào **null key/no key** là lựa chọn hợp lý, và **sticky partitioner** liên hệ thế nào tới batching.
-- Hiểu **key evolution** — khi business model thay đổi, key cũ có thể trở thành nguồn hotspot hoặc phá vỡ
-  ordering giả định trước đó.
+> [!summary] Tóm tắt 30 giây
+> - Java producer: `partition = toPositive(murmur2(keyBytes)) % số_partition`.
+> - **Cùng key → cùng partition → có thứ tự**, miễn là số partition không đổi và mọi producer dùng **cùng hàm hash, cùng cách serialize key**.
+> - Chọn key là **entity nhỏ nhất** cần giữ thứ tự. Key càng ít giá trị hoặc càng lệch thì càng dễ hot partition.
+> - Không có key: producer gom theo batch vào một partition rồi mới đổi (sticky), không round-robin từng message.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: key → partition mapping](#-mental-model-key--partition-mapping)
-- [Diagram: key → partition mapping](#️-diagram-key--partition-mapping)
-- [Key ảnh hưởng ordering boundary thế nào](#-key-ảnh-hưởng-ordering-boundary-thế-nào)
-- [Key ảnh hưởng hotspot thế nào](#-key-ảnh-hưởng-hotspot-thế-nào)
-- [Chọn key theo entity: customer/order/account/tenant](#-chọn-key-theo-entity-customerorderaccounttenant)
-- [Null key / no key khi nào hợp lý](#-null-key--no-key-khi-nào-hợp-lý)
-- [Sticky partitioner và batching khi không có key](#-sticky-partitioner-và-batching-khi-không-có-key)
-- [Key evolution khi business model thay đổi](#-key-evolution-khi-business-model-thay-đổi)
-- [Bảng: Key strategy → benefit → risk](#-bảng-key-strategy--benefit--risk)
-- [Key decisions](#-key-decisions)
-- [Design trade-offs](#️-design-trade-offs)
-- [Failure modes](#-failure-modes)
-- [❌ Anti-patterns](#-anti-patterns)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Từ key đến partition](#1-từ-key-đến-partition)
+- [2. Bẫy khi nhiều client cùng ghi](#2-bẫy-khi-nhiều-client-cùng-ghi)
+- [3. Key và thứ tự](#3-key-và-thứ-tự)
+- [4. Chọn key theo entity](#4-chọn-key-theo-entity)
+- [5. Hot key và composite key](#5-hot-key-và-composite-key)
+- [6. Không có key](#6-không-có-key)
+- [7. Đổi cấu trúc key](#7-đổi-cấu-trúc-key)
+- [8. Bảng chiến lược](#8-bảng-chiến-lược)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Tình huống thực tế](#10-tình-huống-thực-tế)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: key → partition mapping
+## 1. Từ key đến partition
 
-Cơ chế cốt lõi (đã nhắc ở [`../01-foundation/02-topics-partitions-offsets.md`](../01-foundation/02-topics-partitions-offsets.md)):
-
-```
-partition = hash(key) % số_partition   (khi có key, dùng partitioner mặc định)
-```
-
-📌 Từ công thức này suy ra 3 hệ quả nền tảng cho mọi quyết định key design:
-
-1. **Cùng key luôn vào cùng 1 partition** (miễn là số partition không đổi) → đây là cơ chế **duy nhất** để đạt
-   ordering theo entity trong Kafka, không có cấu hình nào khác thay thế được.
-2. **Phân bổ tải phụ thuộc hoàn toàn vào phân bổ giá trị key trong dữ liệu thực tế**, không phụ thuộc vào thuật
-   toán hash (hash function tự nó phân bổ đều — vấn đề là **cardinality và độ lệch** của chính giá trị key,
-   không phải do hash kém).
-3. **Số lượng partition thay đổi → mapping thay đổi** (đã nhắc ở
-   [`02-partition-strategy.md`](02-partition-strategy.md)) — key design và partition count là **2 quyết định
-   gắn chặt với nhau**, không thể xét độc lập.
-
-## 🗺️ Diagram: key → partition mapping
+Broker không chọn partition. **Producer** chọn, trước khi gửi.
 
 ```mermaid
 flowchart LR
-    K1["key=order_123"] -->|hash| P1["Partition 1"]
-    K2["key=order_456"] -->|hash| P2["Partition 2"]
-    K3["key=order_789"] -->|hash| P0["Partition 0"]
-    K1b["key=order_123 (event sau)"] -->|hash giống nhau| P1
+    K1["key order-1 event 1"] -->|"murmur2 mod 6"| P4["Partition 4"]
+    K1b["key order-1 event 2"] -->|"murmur2 mod 6"| P4
+    K2["key order-2"] -->|"murmur2 mod 6"| P3["Partition 3"]
+    K3["key order-7"] -->|"murmur2 mod 6"| P1["Partition 1"]
 ```
 
-- Hai message cùng `key=order_123` (dù cách nhau về thời gian, ví dụ `OrderCreated` rồi `OrderShipped`) luôn rơi
-  vào **cùng Partition 1** — đây là cơ chế cho phép consumer xử lý tuần tự đúng thứ tự vòng đời của order đó dù
-  hàng nghìn order khác được xử lý song song ở các partition khác.
-- Không có "ordering toàn cục" ở diagram này — `order_456` và `order_789` có thể được xử lý **trước hoặc sau**
-  `order_123` tuỳ tốc độ consumer ở từng partition, và điều đó **chấp nhận được** vì chúng là các entity độc
-  lập.
+Hàm này viết lại được bằng TypeScript thuần, và khi chạy cho đúng kết quả như console producer trên broker:
 
-## 🧵 Key ảnh hưởng ordering boundary thế nào
+```ts
+function murmur2(data: Buffer): number {
+  const m = 0x5bd1e995;
+  let h = (0x9747b28c ^ data.length) | 0;
+  let i = 0;
+  for (; i + 4 <= data.length; i += 4) {
+    let k = Math.imul(data.readInt32LE(i), m);
+    k ^= k >>> 24;
+    h = Math.imul(h, m) ^ Math.imul(k, m);
+  }
+  const rest = data.length - i;
+  if (rest === 3) h ^= data[i + 2] << 16;
+  if (rest >= 2) h ^= data[i + 1] << 8;
+  if (rest >= 1) h = Math.imul(h ^ data[i], m);
+  h = Math.imul(h ^ (h >>> 13), m);
+  return (h ^ (h >>> 15)) | 0;
+}
 
-Ordering trong Kafka **chỉ tồn tại trong 1 partition**. Vì vậy:
+const partitionFor = (key: string, n: number) => (murmur2(Buffer.from(key)) & 0x7fffffff) % n;
 
-- Key **là công cụ duy nhất** để nói "tôi cần các message này được xử lý đúng thứ tự với nhau" — bằng cách đảm
-  bảo chúng cùng rơi vào 1 partition.
-- Chọn sai key (ví dụ dùng key không đại diện đúng entity cần ordering) khiến các message **cần** đúng thứ tự
-  lại rơi vào các partition khác nhau, xử lý song song không kiểm soát được thứ tự tương đối.
-- 📌 Câu hỏi thiết kế đúng luôn là: **"ordering cần đảm bảo ở phạm vi entity nào?"** rồi mới chọn key = định
-  danh của entity đó — không phải chọn key trước rồi mới nghĩ về ordering.
+console.log(partitionFor('order-1', 6)); // 4
+console.log(partitionFor('order-7', 6)); // 1
+```
 
-## 🔥 Key ảnh hưởng hotspot thế nào
+## 2. Bẫy khi nhiều client cùng ghi
 
-Hotspot (hot partition) xảy ra khi **một hoặc vài giá trị key** chiếm tỷ trọng traffic vượt trội so với phần
-còn lại. Cơ chế: dù hash function phân bổ đều về mặt toán học, nếu **bản thân dữ liệu** phân bổ lệch (ví dụ 1
-tenant chiếm 70% traffic trong hệ thống SaaS đa khách hàng), toàn bộ traffic của tenant đó vẫn dồn vào **đúng 1
-partition** vì cùng key → cùng partition là bất biến của cơ chế.
+Thứ tự theo key chỉ đúng khi mọi producer tính ra **cùng một partition**.
 
-⚠️ Đây là lý do "tăng partition count" **không** giải quyết được hotspot do key skew — dù bạn có 100 partition,
-tenant chiếm 70% traffic vẫn chỉ dùng đúng 1 trong số đó.
+| Client | Partitioner mặc định khi có key |
+|---|---|
+| Java client, Kafka Streams, console producer | murmur2 |
+| `@confluentinc/kafka-javascript`, API kiểu KafkaJS | `murmur2_random`, tương thích Java |
+| librdkafka và các client dựa trên nó (Python, Go, .NET của Confluent) | `consistent_random` (CRC32), **khác Java** |
 
-## 🧩 Chọn key theo entity: customer/order/account/tenant
+❌ Service Java và service Go cùng ghi một topic với mặc định: cùng `orderId` rơi vào hai partition, thứ tự mất mà không có lỗi nào. ✅ Đặt `partitioner=murmur2_random` cho client librdkafka.
 
-| Entity làm key | Khi nào hợp lý | Rủi ro cần lưu ý |
+Hai bẫy tương tự:
+
+- **Serialize khác nhau**: `"123"` (chuỗi UTF-8), số nguyên 4 byte và `{"id":123}` là ba dãy byte khác nhau.
+- **Chuẩn hoá khác nhau**: `ACC-1` và `acc-1`, UUID có và không có dấu gạch.
+
+Hãy coi **định dạng key là một phần của contract** topic.
+
+## 3. Key và thứ tự
+
+Câu hỏi đúng: **"thứ tự cần đảm bảo trong phạm vi entity nào?"**, rồi key là định danh của entity đó.
+
+Key chỉ đảm bảo thứ tự **lưu** trong partition theo thứ tự broker nhận. Để thứ tự **xử lý** đúng còn cần producer không tự đảo khi retry và consumer không xử lý song song các record cùng key: xem [Ordering và scalability](06-ordering-vs-scalability-tradeoffs.md). Hai producer khác nhau ghi cùng key thì thứ tự giữa chúng là thứ tự đến broker, không phải thứ tự nghiệp vụ.
+
+## 4. Chọn key theo entity
+
+| Key | Hợp khi | Rủi ro |
 |---|---|---|
-| `order_id` | Ordering chỉ cần trong vòng đời 1 order (tạo → thanh toán → giao) | Cardinality rất cao, phân bổ đều tự nhiên — thường là lựa chọn an toàn nhất cho hệ order-centric |
-| `customer_id` | Cần ordering giữa các hành động của cùng 1 khách hàng (ví dụ tổng hợp hồ sơ khách hàng theo thời gian thực) | Khách hàng lớn/VIP có thể tạo skew nếu volume hành động của họ vượt trội |
-| `account_id` (tài chính) | Bắt buộc ordering tuyệt đối các giao dịch ghi nợ/ghi có cùng 1 tài khoản | Tài khoản hệ thống/tài khoản tổng hợp (ví dụ tài khoản "công ty") có thể có volume cực lớn → hot partition |
-| `tenant_id` (multi-tenant SaaS) | Cần cách ly dữ liệu/ordering theo tenant | **Rủi ro hotspot cao nhất** trong danh sách này — phân bổ tenant gần như luôn lệch (vài tenant lớn chiếm phần lớn traffic) |
+| `orderId` | Thứ tự trong vòng đời một order | Nhiều giá trị, phân bố đều: thường là lựa chọn an toàn |
+| `customerId` | Thứ tự giữa các hành động của một khách | Khách VIP hoặc bot gây lệch |
+| `accountId` | Ghi nợ, ghi có phải đúng thứ tự | Tài khoản tổng của công ty có thể cực nóng |
+| `tenantId` | Cần thứ tự toàn tenant | Lệch cao nhất: vài tenant lớn chiếm phần lớn traffic |
 
-📌 Quy tắc chọn: key nên là **đơn vị nhỏ nhất mà nghiệp vụ thực sự cần giữ thứ tự cùng nhau** — không chọn key
-ở mức "gộp" (tenant/account) nếu nghiệp vụ chỉ thực sự cần ordering ở mức "chi tiết" hơn (order/transaction).
-Key càng "gộp" (cardinality thấp, mỗi giá trị đại diện nhiều hoạt động) thì rủi ro hotspot càng cao.
+Đừng chọn key "gộp" (tenant) khi nghiệp vụ chỉ cần thứ tự ở mức mịn hơn (order). Đừng nhét ý định lọc vào key: consumer không đăng ký được "chỉ key bắt đầu bằng VN".
 
-## 🕳️ Null key / no key khi nào hợp lý
+## 5. Hot key và composite key
 
-Không dùng key (key = null) khi:
-- **Không có yêu cầu ordering theo entity nào cả** — mỗi message độc lập hoàn toàn (ví dụ log dòng sự kiện
-  không cần liên hệ tới nhau, metric telemetry).
-- Mục tiêu chính là **phân bổ đều tối đa** giữa các partition để tối ưu throughput/parallelism thuần tuý, không
-  quan tâm thứ tự.
+Mô phỏng 1.000 order trên 12 partition, tenant `acme` chiếm 70% (chạy bằng `partitionFor` ở trên; dòng đầu khớp đúng `kafka-get-offsets` trên broker):
 
-❌ Không dùng null key khi vẫn kỳ vọng ordering theo entity — đây là anti-pattern phổ biến (xem phần dưới).
-
-## 🌀 Sticky partitioner và batching khi không có key
-
-Khi không có key, partitioner mặc định (từ Kafka 2.4+) là **sticky partitioner**
-(xem [`../99-glossary.md`](../99-glossary.md#sticky-partitioner)):
-- Thay vì rải round-robin từng message một, sticky partitioner "dính" vào 1 partition cho tới khi batch hiện
-  tại đầy hoặc `linger.ms` hết hạn, rồi mới đổi partition.
-- 💡 Lý do tồn tại: round-robin thuần tuý (1 message/1 partition khác nhau liên tục) phá vỡ khả năng **batch**
-  hiệu quả — mỗi batch chỉ có 1 message, mất hoàn toàn lợi ích nén (compression) và giảm request overhead.
-  Sticky partitioner giữ đủ message trong 1 batch trước khi chuyển partition, nên vẫn đạt batching tốt dù
-  không có key để "gom" theo entity.
-- Không nên nhầm sticky partitioner với "ordering theo key" — nó chỉ tối ưu batching hiệu quả, **không** tạo ra
-  bất kỳ đảm bảo ordering nào theo entity.
-
-## 🔄 Key evolution khi business model thay đổi
-
-Business model thay đổi thường kéo theo **thay đổi ý nghĩa/cấu trúc key** — đây là rủi ro dễ bị bỏ qua:
-
-- Ví dụ: hệ thống ban đầu key theo `customer_id` (1 khách hàng = 1 tài khoản). Sau này chuyển sang mô hình
-  "tổ chức" (1 công ty có nhiều `customer_id` con thuộc cùng 1 `organization_id`) — nếu nghiệp vụ giờ cần
-  ordering ở mức `organization_id`, key cũ (`customer_id`) không còn đúng ngữ nghĩa ordering mà nghiệp vụ mới
-  cần.
-- 🚨 Đổi key cho topic đang chạy có cùng hệ quả như tăng partition count: **message cũ và message mới có thể
-  rơi vào partition khác nhau cho "cùng 1 khái niệm nghiệp vụ mở rộng"** — cần coi đây là thay đổi breaking,
-  lên kế hoạch migrate (topic mới + cutover) thay vì đổi ngầm trong code producer.
-
-## 📊 Bảng: Key strategy → benefit → risk
-
-| Key strategy | Benefit | Risk |
+| Key | Partition nặng nhất | Thứ tự còn lại |
 |---|---|---|
-| Key = entity ID cardinality cao (order_id, transaction_id) | Phân bổ đều tự nhiên, ordering đúng phạm vi cần thiết | Không có ordering giữa các entity khác nhau (thường chấp nhận được) |
-| Key = entity ID cardinality thấp (tenant_id, status) | Ordering ở mức nhóm lớn | Hotspot cao nếu phân bổ giá trị lệch (gần như luôn xảy ra trong thực tế) |
-| Composite key (tenant_id + hash bucket) | Giữ ordering tương đối theo tenant, phân tán tải tốt hơn key thô | Ordering không còn "toàn bộ theo tenant" mà theo từng bucket con — phải xác nhận nghiệp vụ chấp nhận được mức nới lỏng này |
-| Null key (round-robin/sticky) | Phân bổ đều tối đa, batching hiệu quả | Không có bất kỳ đảm bảo ordering nào theo entity |
-| Random key (UUID không liên quan business) | Phân bổ rất đều | Vô nghĩa nếu vẫn kỳ vọng ordering — bản chất giống null key nhưng đánh lừa cảm giác "có key" |
+| `tenantId` | **700** / 1000 | Toàn tenant |
+| `acme#<bucket theo orderId>`, 8 bucket | 190 | Từng order (và trong một bucket) |
+| `orderId` | 92 | Từng order |
 
-## 🧭 Key decisions
+```ts
+const BUCKETS = 8;
+const HOT_TENANTS = new Set(['acme']);
 
-1. **Xác định phạm vi ordering cần thiết trước, chọn key sau** — key = định danh của entity nhỏ nhất cần giữ
-   thứ tự cùng nhau.
-2. **Đánh giá cardinality và độ lệch phân bổ thực tế** của giá trị key trước khi chọn — không giả định "chắc sẽ
-   đều" mà không kiểm tra dữ liệu thực tế/dự kiến.
-3. **Không đổi key hoặc partition count trên topic đang chạy có ordering-per-key quan trọng** mà không có kế
-   hoạch migrate rõ ràng.
-4. **Dùng composite key khi entity tự nhiên có skew cao** (tenant/account lớn) để vừa giữ ordering tương đối vừa
-   tránh hotspot tuyệt đối.
+function keyFor(e: { tenantId: string; orderId: string }): string {
+  if (!HOT_TENANTS.has(e.tenantId)) return e.tenantId;
+  // bucket suy ra từ orderId, KHÔNG từ eventId hay random
+  return `${e.tenantId}#${partitionFor(e.orderId, BUCKETS)}`;
+}
+```
 
-## ⚖️ Design trade-offs
+Hai điều phải để ý:
 
-- ✅ Key cardinality cao (order_id) → phân bổ đều, hotspot risk thấp.
-  ❌ Đổi lại: không có ordering nào giữa các entity khác nhau — chỉ dùng được nếu nghiệp vụ thực sự không cần.
-- ✅ Key cardinality thấp (tenant_id) → ordering ở phạm vi rộng, dễ suy luận nghiệp vụ.
-  ❌ Đổi lại: rủi ro hotspot cao, gần như chắc chắn xảy ra trong hệ thống multi-tenant thực tế có khách hàng
-  lớn.
-- ✅ Composite key → cân bằng giữa ordering và phân tán tải.
-  ❌ Đổi lại: phức tạp hơn khi implement (cần logic tạo bucket), và ordering chỉ còn đúng ở mức bucket, không
-  còn đúng ở mức toàn entity gốc — phải xác nhận nghiệp vụ chấp nhận mức nới lỏng này.
+- **Bucket phải tính từ entity con** cần thứ tự (`orderId`). Nếu tính từ `eventId` hoặc random, hai event của một order rơi vào hai bucket và mất thứ tự.
+- 8 bucket không có nghĩa là 8 partition: hash có thể gộp nhiều bucket vào một partition. Đo lại phân bố sau khi đổi.
 
-## 🚨 Failure modes
+Cách khác: tách tenant rất lớn sang topic riêng, hoặc giữ key cũ và xử lý song song theo `orderId` trong consumer.
 
-| Sự kiện | Nguyên nhân | Hệ quả |
+## 6. Không có key
+
+Dùng `key = null` khi các message độc lập: log, metric, telemetry.
+
+- Từ Kafka 2.4, producer dùng **sticky**: dồn record vào một partition để batch đầy đặn hơn rồi mới đổi.
+- Từ 3.3 (KIP-794), mặc định đổi partition sau khi ghi khoảng `batch.size` byte, và **ưu tiên broker đang nhanh** (`partitioner.adaptive.partitioning.enable=true`). Phân bố đều theo thời gian, không đều từng message.
+- Sticky chỉ tối ưu batching, **không** liên quan đến thứ tự theo entity.
+- `partitioner.ignore.keys=true` cho phép vẫn gửi key (làm metadata) nhưng không dùng nó để chọn partition. Khi đó mất thứ tự theo key.
+
+Topic compact thì **không dùng được** null key.
+
+## 7. Đổi cấu trúc key
+
+Business đổi thì key có thể lỗi thời: ban đầu key `customerId`, sau có "team account" và cần thứ tự theo `organizationId`.
+
+Đổi cách tạo key trên topic đang chạy có hậu quả giống tăng partition: event cũ và mới của cùng entity nằm khác partition. Làm như một thay đổi breaking: topic mới, đọc cạn topic cũ rồi chuyển. Không sửa được thứ tự của dữ liệu đã ghi.
+
+## 8. Bảng chiến lược
+
+| Chiến lược | Được | Mất |
 |---|---|---|
-| Consumer xử lý sai thứ tự vòng đời 1 order | Producer đôi lúc gửi không kèm key (fallback null) cho cùng order | Một số event của order đó rơi vào partition khác, phá vỡ ordering ngầm định |
-| 1 partition luôn có lag cao dù cluster dư tài nguyên | Key = tenant_id, 1 tenant chiếm tỷ trọng traffic lớn | Hot partition, ảnh hưởng SLA của toàn bộ tenant khác chia sẻ downstream xử lý tuần tự |
-| Sau khi đổi cấu trúc key (business model thay đổi), dữ liệu cũ/mới "lệch pha" | Đổi ý nghĩa key mà không migrate topic | Logic consumer dựa vào ordering theo entity mới bị sai với dữ liệu ghi trước thời điểm đổi |
-| Duplicate xử lý logic tưởng "cùng 1 dòng" nhưng khác partition | Dùng key không nhất quán (đôi khi string, đôi khi số, khác định dạng) cho cùng entity | Hash ra giá trị khác nhau cho "cùng" entity về mặt nghiệp vụ, phá ordering âm thầm mà không có lỗi rõ ràng |
+| ID nhiều giá trị (`orderId`) | Đều, thứ tự đúng phạm vi | Không có thứ tự giữa các entity (thường ổn) |
+| ID ít giá trị (`tenantId`, `region`) | Thứ tự theo nhóm lớn | Hot partition |
+| Composite (tenant + bucket) | Phân tán tải | Thứ tự chỉ còn trong bucket, code phức tạp hơn |
+| Null key | Batch tốt, tải đều | Không thứ tự theo entity |
+| Key ngẫu nhiên | Tải đều | Như null key, nhưng đánh lừa người đọc code |
 
-## ❌ Anti-patterns
+## 9. Lỗi thường gặp
 
-### ❌ Dùng timestamp/random làm key mà vẫn muốn ordering theo entity
-**Biểu hiện:** dùng `UUID.randomUUID()` hoặc timestamp làm key "cho có key", trong khi logic downstream vẫn kỳ
-vọng các event của cùng 1 entity được xử lý tuần tự.
-**Tại sao người ta hay làm vậy:** cảm giác "có key thì chắc là ổn hơn không key", nhưng không xét bản chất key
-này không liên quan gì tới entity cần ordering.
-**Tại sao nó là vấn đề:** key ngẫu nhiên/không liên quan đảm bảo phân bổ đều nhưng **phá hoàn toàn** khả năng
-ordering theo entity — về bản chất tương đương null key nhưng dễ đánh lừa người đọc code rằng "đã xử lý
-ordering đúng".
-**Thay vào đó nên làm:** ✅ Dùng đúng định danh nghiệp vụ của entity cần ordering làm key; nếu thực sự không cần
-ordering, dùng null key một cách tường minh thay vì key giả.
+❌ **UUID ngẫu nhiên hoặc timestamp làm key mà vẫn mong có thứ tự.** ✅ Key là ID nghiệp vụ của entity; không cần thứ tự thì để null cho rõ.
 
-### ❌ Dùng quá ít key values gây hot partition
-**Biểu hiện:** key = 1 trường có cardinality rất thấp (ví dụ `status` chỉ có 3-4 giá trị, hoặc `region` chỉ có
-2-3 khu vực), khiến toàn bộ traffic dồn vào vài partition tương ứng số giá trị key.
-**Tại sao người ta hay làm vậy:** trường đó "có vẻ" là thuộc tính phân loại hợp lý để nhóm dữ liệu, nhưng không
-kiểm tra cardinality thực tế so với số partition.
-**Tại sao nó là vấn đề:** nếu cardinality key < số partition, một số partition **chắc chắn không bao giờ nhận
-traffic**, phần còn lại chia nhau toàn bộ tải — vừa lãng phí partition vừa tạo hotspot.
-**Thay vào đó nên làm:** ✅ Đảm bảo cardinality của key value đủ lớn so với partition count (composite key nếu
-cần), hoặc chọn key khác có cardinality tự nhiên cao hơn.
+❌ **Key ít giá trị** (`status`, `country`). Số giá trị nhỏ hơn số partition thì chắc chắn có partition rỗng. ✅ Chọn key nhiều giá trị hơn.
 
-### ❌ Không dùng key nhưng vẫn kỳ vọng per-entity ordering
-**Biểu hiện:** để key = null (dùng sticky partitioner mặc định) nhưng đội vận hành/consumer team vẫn giả định
-"message cùng 1 order sẽ tới theo đúng thứ tự".
-**Tại sao người ta hay làm vậy:** nhầm lẫn giữa "batching hiệu quả nhờ sticky partitioner" với "có đảm bảo
-ordering" — 2 khái niệm hoàn toàn khác nhau nhưng dễ gộp lại trong đầu người mới học.
-**Tại sao nó là vấn đề:** sticky partitioner **không** đảm bảo 2 message cùng entity rơi vào cùng partition —
-nó chỉ tối ưu batch size cho các message không có key, phân bổ vẫn có thể đổi partition bất kỳ lúc nào batch
-đầy/`linger.ms` hết hạn.
-**Thay vào đó nên làm:** ✅ Nếu cần ordering theo entity, **phải** set key tường minh = định danh entity đó —
-không có cách nào khác để đạt ordering trong Kafka.
+❌ **Thỉnh thoảng thiếu key** (`order.customerId ?? null`). Record thiếu key đi nơi khác, thứ tự vỡ đúng ở các trường hợp hiếm. ✅ Validate và fail ở producer.
 
-## 🧪 Mini scenarios
+```ts
+// ✅
+if (!order.id) throw new Error('thiếu order.id, không gửi');
+await producer.send({ topic: 'orders.order.lifecycle', messages: [{ key: order.id, value: JSON.stringify(order) }] });
+```
 
-**Scenario 1 — Order lifecycle đúng cách:**
-Topic `orders.order.lifecycle`, key = `order_id`. Mọi event (`OrderCreated`, `OrderPaid`, `OrderShipped`) của
-cùng 1 order luôn vào cùng partition, xử lý đúng thứ tự vòng đời. Order khác nhau xử lý song song ở các
-partition khác — hệ thống scale tốt vì `order_id` cardinality cực cao, phân bổ tự nhiên đều.
+❌ **PII trong key** (email, số điện thoại). Key lộ ra trong công cụ quản trị và log, và với topic compact thì nó là định danh để xoá. ✅ Dùng ID nội bộ.
 
-**Scenario 2 — Multi-tenant SaaS hotspot:**
-Nền tảng SaaS B2B, topic `usage.events`, key = `tenant_id`, 32 partition. Một khách hàng enterprise (10% số
-tenant nhưng 60% traffic hệ thống) luôn hash vào đúng 1 partition — partition đó có lag gấp 8 lần trung bình.
-Giải pháp: đổi key thành composite `tenant_id + (event_id.hashCode() % 4)` — tạo 4 "bucket ảo" cho mỗi tenant,
-phân tán traffic của tenant lớn ra 4 partition thay vì 1, chấp nhận nới lỏng ordering từ "toàn bộ tenant" xuống
-"từng bucket của tenant" (đủ cho nhu cầu aggregation theo giờ, không cần ordering tuyệt đối toàn tenant).
+## 10. Tình huống thực tế
 
-**Scenario 3 — Business model thay đổi phá key giả định:**
-Hệ thống ban đầu key = `customer_id` (1-1 với tài khoản). Sau khi ra mắt tính năng "team account" (nhiều
-`customer_id` thuộc 1 `organization_id`), team phân tích dữ liệu bắt đầu cần tổng hợp hành vi theo
-`organization_id` theo đúng thứ tự thời gian — nhưng dữ liệu cũ vẫn key theo `customer_id`, các customer cùng 1
-organization nằm rải rác nhiều partition khác nhau. Không thể "sửa" ordering hồi tố; team phải tạo topic mới
-key theo `organization_id` cho luồng dữ liệu từ nay trở đi, và xử lý dữ liệu lịch sử riêng bằng batch job thay
-vì stream processing trực tiếp.
+**Order.** Key `orderId`: `OrderCreated`, `OrderPaid`, `OrderShipped` luôn cùng partition, các order khác xử lý song song.
 
-## 🎤 Interview lens
+**SaaS lệch tải.** `usage.events` key `tenant_id`, 32 partition; một khách enterprise chiếm 60% traffic làm một partition lag gấp 8 lần trung bình. Aggregation theo giờ chỉ cần thứ tự theo từng tài nguyên, nên đổi key sang `tenant_id#bucket(resource_id)` với 16 bucket cho riêng tenant đó.
 
-**"Key trong Kafka dùng để làm gì?"**
-> Câu trả lời yếu thường dừng ở "key dùng để xác định partition". Câu trả lời tốt phải nối tiếp: key là **cơ
-> chế duy nhất** để đạt ordering theo entity, và phải nêu được hệ quả 2 mặt — cùng key đảm bảo ordering nhưng
-> cũng là nguồn gốc duy nhất của hotspot khi phân bổ giá trị key lệch.
+**Đổi mô hình.** Sau khi có tổ chức, cần tổng hợp theo `organizationId` đúng thứ tự. Dữ liệu cũ key theo `customerId` nằm rải rác: tạo topic mới key `organizationId` cho dữ liệu từ nay, xử lý lịch sử bằng batch job sort theo timestamp.
 
-**"Làm sao tránh hot partition khi vẫn cần ordering theo tenant?"**
-> Interviewer đang test khả năng cân bằng trade-off, không phải tìm 1 đáp án "đúng tuyệt đối". Câu trả lời tốt
-> nên đề xuất composite key (tenant + bucket) và phải tự nêu rõ cái giá phải trả: ordering chỉ còn đúng ở mức
-> bucket, không còn đúng tuyệt đối toàn tenant — và hỏi ngược "nghiệp vụ có thực sự cần ordering toàn tenant
-> không, hay chỉ cần theo từng entity con (order/transaction) của tenant đó?"
+## 11. Câu hỏi phỏng vấn
 
-## ✅ Key takeaways
+> [!question]- Key trong Kafka dùng để làm gì?
+> Chọn partition (từ đó có thứ tự theo key), và là định danh cho log compaction. Mặt trái: key lệch gây hot partition.
 
-- `partition = hash(key) % N` là cơ chế nền tảng cho cả ordering (cùng key → cùng partition) và hotspot (giá
-  trị key lệch → tải lệch) — 2 mặt của cùng 1 đồng xu.
-- Chọn key = định danh entity nhỏ nhất cần giữ ordering cùng nhau, không phải trường "có vẻ hợp lý để nhóm".
-- Sticky partitioner tối ưu batching khi không có key, **không** liên quan gì tới đảm bảo ordering.
-- Đổi key hoặc partition count trên topic đang chạy ordering-per-key là thay đổi breaking, cần kế hoạch migrate.
-- Composite key là công cụ thực dụng để cân bằng ordering-vs-hotspot khi entity tự nhiên có skew cao (tenant,
-  account lớn).
+> [!question]- Tránh hot partition mà vẫn cần thứ tự theo tenant?
+> Hỏi lại trước: có thật cần thứ tự toàn tenant không, hay chỉ theo order? Nếu theo order, key là `orderId`. Nếu chia bucket, thứ tự chỉ còn trong bucket. Nếu buộc thứ tự toàn tenant, tenant đó bị trần một partition.
 
-## 🔗 Xem tiếp / Liên kết liên quan
+> [!question]- Cùng orderId mà hai service ghi ra hai partition khác nhau, vì sao?
+> Khác partitioner (murmur2 và CRC32 của librdkafka), khác serialize key, hoặc số partition đã đổi giữa hai lần ghi.
 
-- Trước đó: [`02-partition-strategy.md`](02-partition-strategy.md) — partition count và hot partition.
-- Tiếp theo: [`04-schema-design-avro-protobuf-json.md`](04-schema-design-avro-protobuf-json.md) — schema
-  contract cho payload đi kèm key.
-- [`06-ordering-vs-scalability-tradeoffs.md`](06-ordering-vs-scalability-tradeoffs.md) — trade-off cốt lõi
-  liên quan key/ordering.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu `partitioner`, `sticky partitioner`, `hot partition`.
+> [!question]- Không có key thì producer chia message thế nào?
+> Sticky: gom theo batch vào một partition rồi đổi, từ 3.3 còn né broker chậm. Không phải round-robin từng message.
+
+## Tham khảo
+
+- [Apache Kafka: Producer configs](https://kafka.apache.org/44/configuration/producer-configs/)
+- [confluent-kafka-javascript: MIGRATION.md](https://github.com/confluentinc/confluent-kafka-javascript/blob/master/MIGRATION.md)
+- [librdkafka: CONFIGURATION.md](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md)
+
+---
+
+- ← Trước: [Partition strategy](02-partition-strategy.md)
+- → Sau: [Schema design](04-schema-design-avro-protobuf-json.md)

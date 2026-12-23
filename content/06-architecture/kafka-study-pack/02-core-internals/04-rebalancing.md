@@ -1,230 +1,341 @@
-# Rebalancing — Cơ chế và Cái giá thực sự
+---
+title: "Rebalancing: classic, giao thức mới (KIP-848) và share groups"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Rebalancing: classic, giao thức mới (KIP-848) và share groups
 
-File [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
-đã giới thiệu rebalance ở mức nền tảng. File này đào sâu **cơ chế bên trong** — điều bắt buộc phải hiểu để debug
-đúng khi gặp rebalance storm trong production. Sau khi đọc xong, bạn sẽ:
-- Hiểu rebalance **không chỉ là "chia lại partition"** — nó có 1 chuỗi bước cụ thể, mỗi bước đều có cost thực
-  tế (dừng xử lý, revoke, re-assign, resume).
-- Phân biệt rõ **`session.timeout.ms`** (phát hiện consumer chết) và **`max.poll.interval.ms`** (phát hiện
-  consumer kẹt trong xử lý) — đây là cặp config gây nhầm lẫn nhiều nhất trong toàn bộ Kafka.
-- Hiểu **rebalance storm** hình thành ra sao ở mức cơ chế — không chỉ là "nhiều rebalance liên tiếp", mà là một
-  vòng lặp tự củng cố.
-- Biết cách đọc **symptom** thực tế (throughput tụt, lag tăng, churn) và quy về đúng nguyên nhân gốc.
+> [!summary] Tóm tắt 30 giây
+> - Rebalance là việc **chia lại partition** giữa các consumer của một group.
+> - Có hai giao thức. **Classic** (mặc định phía client) tính assignment ở client. **Consumer** (KIP-848, GA từ 4.0) tính ở broker và chỉ động tới phần cần đổi.
+> - Bật giao thức mới bằng `group.protocol=consumer`.
+> - `session.timeout` phát hiện consumer **chết**. `max.poll.interval.ms` phát hiện consumer **kẹt khi xử lý**.
+> - **Share group** (GA từ 4.2) là mô hình khác: nhiều consumer cùng đọc một partition và ack từng record.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: rebalance là gì, và cái giá của nó](#-mental-model-rebalance-là-gì-và-cái-giá-của-nó)
-- [Diagram: Rebalance lifecycle](#️-diagram-rebalance-lifecycle)
-- [`session.timeout.ms` vs `max.poll.interval.ms` — lại một lần nữa](#-sessiontimeoutms-vs-maxpollintervalms--lại-một-lần-nữa)
-- [Rebalance storm hình thành như thế nào](#-rebalance-storm-hình-thành-như-thế-nào)
-- [Eager vs cooperative rebalance — vì sao đáng nhắc](#-eager-vs-cooperative-rebalance--vì-sao-đáng-nhắc)
-- [Bảng: Symptom → Likely cause → Fix direction](#-bảng-symptom--likely-cause--fix-direction)
-- [⚙️ Key configs](#️-key-configs)
-- [🚨 Failure modes](#-failure-modes)
-- [🔍 Debugging hints](#-debugging-hints)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [💡 Why this matters in practice](#-why-this-matters-in-practice)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Khi nào có rebalance](#1-khi-nào-có-rebalance)
+- [2. Giao thức classic: eager và cooperative](#2-giao-thức-classic-eager-và-cooperative)
+- [3. Giao thức consumer (KIP-848)](#3-giao-thức-consumer-kip-848)
+- [4. Phát hiện consumer hỏng](#4-phát-hiện-consumer-hỏng)
+- [5. Static membership](#5-static-membership)
+- [6. Rebalance storm](#6-rebalance-storm)
+- [7. Share groups](#7-share-groups)
+- [8. Cấu hình](#8-cấu-hình)
+- [9. Tự kiểm chứng](#9-tự-kiểm-chứng)
+- [10. Ví dụ TypeScript và NestJS](#10-ví-dụ-typescript-và-nestjs)
+- [11. Triệu chứng và cách xử lý](#11-triệu-chứng-và-cách-xử-lý)
+- [12. Lỗi thường gặp](#12-lỗi-thường-gặp)
+- [13. Mini scenario](#13-mini-scenario)
+- [14. Câu hỏi phỏng vấn](#14-câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: rebalance là gì, và cái giá của nó
+## 1. Khi nào có rebalance
 
-Rebalance là quá trình **group coordinator** (1 broker được chỉ định quản lý 1 consumer group cụ thể) tính toán
-lại và phân phối lại **toàn bộ** assignment (partition ↔ consumer) trong group, kích hoạt khi thành viên group
-thay đổi (join/leave/timeout) hoặc số partition của topic thay đổi.
+- Consumer **vào** group (deploy, scale out).
+- Consumer **rời** group (đóng chủ động, hết session, quá `max.poll.interval.ms`).
+- Số partition của topic đang subscribe **thay đổi**, hoặc có topic mới khớp regex. Việc này ảnh hưởng **mọi group** đang đọc topic, kể cả của team khác.
+- Consumer đổi danh sách subscribe.
 
-📌 Điểm quan trọng nhất cần khắc sâu: rebalance (kiểu **eager**, mặc định trước Kafka 2.4) không phải "cập nhật
-nhẹ nhàng" — nó đi qua các bước sau, **mỗi bước đều tốn thời gian thực tế**:
+**Group coordinator** là broker quản lý một group, chính là leader của partition `__consumer_offsets` mà `group.id` hash vào.
 
-1. **Revoke** — mọi consumer trong group **dừng xử lý** và trả lại **toàn bộ** partition đang giữ (kể cả những
-   partition không hề bị ảnh hưởng bởi thay đổi ban đầu).
-2. **Re-join** — mọi consumer gửi lại yêu cầu tham gia group tới coordinator.
-3. **Assign** — coordinator (thường ủy quyền cho 1 consumer làm "leader" tính toán assignment) tính lại toàn bộ
-   phân phối partition ↔ consumer.
-4. **Resume** — mỗi consumer nhận assignment mới, khởi tạo lại state cần thiết (offset, connection...), rồi mới
-   tiếp tục xử lý.
+Cái giá của rebalance: thời gian ngừng xử lý, cache và state theo partition phải dựng lại, và record chưa kịp commit bị xử lý lại.
 
-💡 Hệ quả: trong toàn bộ khoảng thời gian từ bước 1 tới hết bước 4, **không có consumer nào trong group đang xử
-lý dữ liệu** — đây chính là "pause" thực tế mà rebalance gây ra, không phải chỉ ảnh hưởng tới consumer bị
-join/leave.
+## 2. Giao thức classic: eager và cooperative
 
-## 🗺️ Diagram: Rebalance lifecycle
+Trong classic, coordinator chỉ điều phối: một consumer được chọn làm **group leader** và tự tính assignment.
+
+```mermaid
+sequenceDiagram
+    participant C1 as Consumer 1 leader
+    participant C2 as Consumer 2 mới
+    participant GC as Coordinator
+    C2->>GC: JoinGroup
+    GC-->>C1: rebalance đang diễn ra
+    C1->>GC: JoinGroup
+    GC-->>C1: danh sách thành viên
+    C1->>C1: tính assignment
+    C1->>GC: SyncGroup kèm assignment
+    C2->>GC: SyncGroup
+    GC-->>C1: phần của C1
+    GC-->>C2: phần của C2
+```
+
+| | Eager | Cooperative (incremental) |
+|---|---|---|
+| Assignor | `RangeAssignor`, `RoundRobinAssignor`, `StickyAssignor` | `CooperativeStickyAssignor` |
+| Trước khi join lại | Trả **toàn bộ** partition | Giữ nguyên, tiếp tục xử lý |
+| Ngừng xử lý | Cả group | Chỉ các partition đổi chủ |
+| Số vòng | 1 | 2: vòng 1 biết cần thu hồi gì, vòng 2 giao chúng |
+
+> [!warning] Mặc định của Java client vẫn là eager
+> `partition.assignment.strategy` mặc định là `[RangeAssignor, CooperativeStickyAssignor]`: group dùng assignor **đầu tiên** mà mọi thành viên hỗ trợ, tức là Range. Danh sách này để nâng cấp lên cooperative bằng một lần rolling restart (bỏ Range ra). librdkafka mặc định `range,roundrobin` và không cho trộn cooperative với eager.
+
+## 3. Giao thức consumer (KIP-848)
+
+Broker tính assignment và điều khiển từng consumer qua **một loại heartbeat** (`ConsumerGroupHeartbeat`). Không còn JoinGroup/SyncGroup, không còn group leader phía client, không còn rào chắn cả group.
 
 ```mermaid
 sequenceDiagram
     participant C1 as Consumer 1
-    participant C2 as Consumer 2
-    participant Coord as Group Coordinator
-
-    Note over C1,C2: Đang xử lý bình thường
-    C2--xC2: crash / timeout
-    Coord->>C1: yêu cầu revoke toàn bộ partition
-    C1->>C1: dừng xử lý, trả lại partition
-    C1->>Coord: re-join group
-    Coord->>C1: assignment mới (bao gồm cả partition của C2)
-    C1->>C1: resume xử lý với assignment mới
+    participant GC as Coordinator
+    participant C2 as Consumer 2 mới
+    C2->>GC: Heartbeat: xin vào group
+    GC->>GC: tính assignment đích
+    GC-->>C1: Heartbeat response: trả partition 2 và 3
+    C1->>C1: commit rồi thu hồi 2 và 3, vẫn chạy 0 và 1
+    C1->>GC: Heartbeat: đã trả 2 và 3
+    GC-->>C2: Heartbeat response: nhận 2 và 3
 ```
 
-- Ngay cả khi chỉ **1 consumer** (C2) gặp sự cố, **toàn bộ group** (bao gồm C1 không hề gặp vấn đề gì) vẫn phải
-  trải qua revoke → re-join → assign → resume với kiểu rebalance eager.
-- 📌 Đây là lý do "rebalance ảnh hưởng cả group, không chỉ consumer gây ra nó" — một hiểu lầm phổ biến là nghĩ
-  rebalance chỉ tác động tới consumer bị thay đổi.
-
-## ⏱️ `session.timeout.ms` vs `max.poll.interval.ms` — lại một lần nữa
-
-Đã nhắc ở foundation, nhưng đây là điểm **quan trọng đến mức đáng nhắc lại ở tầng cơ chế**, vì phần lớn rebalance
-storm trong thực tế bắt nguồn từ việc nhầm lẫn 2 config này:
-
-| | `session.timeout.ms` | `max.poll.interval.ms` |
+| | Classic | Consumer (KIP-848) |
 |---|---|---|
-| Cơ chế phát hiện | Heartbeat, gửi trên **thread nền riêng**, độc lập với vòng lặp xử lý chính | Thời gian giữa 2 lần gọi `poll()` liên tiếp trên **thread chính** |
-| Phát hiện được gì | Consumer **thực sự chết** (process crash, mất kết nối hoàn toàn) | Consumer **vẫn sống** (vẫn heartbeat) nhưng **kẹt trong xử lý**, không quay lại gọi `poll()` |
-| Sửa sai bằng cách nào nếu cấu hình nhầm | Tăng giá trị này **không giúp gì** nếu vấn đề là xử lý chậm | Tăng giá trị này (hoặc giảm `max.poll.records`) mới thực sự giải quyết vấn đề "xử lý lâu bị coi là chết" |
+| Ai tính assignment | Group leader (client) | Coordinator (broker) |
+| Assignor | `partition.assignment.strategy` | `group.remote.assignor`: `uniform` (mặc định) hoặc `range` |
+| Heartbeat và session timeout | Client cấu hình | Broker cấu hình: 5 s và 45 s |
+| Đơn vị đồng bộ | Cả group theo generation | Từng member theo member epoch |
+| Consumer chậm | Có thể giữ chân cả group | Chỉ ảnh hưởng partition liên quan |
 
-⚠️ Sai lầm kinh điển: thấy rebalance xảy ra liên tục do xử lý chậm, đội vận hành tăng `session.timeout.ms` lên
-rất cao — nhưng nguyên nhân thực sự là consumer **vẫn heartbeat bình thường** (nên `session.timeout.ms` không
-liên quan), chỉ là nó không quay lại gọi `poll()` kịp trong `max.poll.interval.ms`. Kết quả: rebalance vẫn tiếp
-diễn, chỉ là đội vận hành đã tăng nhầm config.
+Khi dùng giao thức mới, `session.timeout.ms`, `heartbeat.interval.ms`, `partition.assignment.strategy` và `enforceRebalance()` **không còn dùng được**. Muốn đổi theo group:
 
-## 🌪️ Rebalance storm hình thành như thế nào
+```bash
+kafka-configs.sh --bootstrap-server localhost:9092 --alter --group billing \
+  --add-config consumer.session.timeout.ms=60000
+```
 
-Rebalance storm là hiện tượng rebalance **xảy ra liên tục, không ổn định được**, thường hình thành theo vòng lặp
-tự củng cố:
+**Chuyển đổi không downtime:** rolling restart consumer với `group.protocol=consumer`. Group tự chuyển khi member đầu tiên dùng giao thức mới vào, và quay lại classic khi member mới cuối cùng rời đi. Điều kiện: assignor classic đang dùng không nhúng metadata riêng.
 
-1. 1 consumer xử lý chậm (do downstream nghẽn, GC pause dài, hoặc tải tăng đột biến) → vượt
-   `max.poll.interval.ms` → bị coi là "kẹt" → rebalance kích hoạt.
-2. Rebalance khiến **toàn bộ group** dừng xử lý trong lúc revoke/re-assign/resume → dữ liệu tồn đọng (lag) tăng
-   thêm trong chính khoảng thời gian rebalance.
-3. Sau khi resume, các consumer (bao gồm cả consumer vốn bình thường) giờ phải xử lý **lượng dữ liệu tồn đọng
-   lớn hơn** (do cộng dồn lag từ bước 2) → dễ vượt `max.poll.interval.ms` **lần nữa** → rebalance kích hoạt tiếp.
-4. Vòng lặp này tự lặp lại, mỗi lần lag tích lũy thêm — nếu không can thiệp, group **không bao giờ ổn định trở
-   lại**.
+Lộ trình theo tài liệu chính thức (KIP-1274): 5.0 đổi mặc định của `KafkaConsumer` sang `consumer`, 6.0 bỏ classic ở client. Kiểm chứng ở bài này dùng broker 3.8, nơi giao thức mới còn là early access, nên **KIP-848 chưa được chạy**.
 
-📌 Đây là lý do vì sao "tăng lag" và "rebalance liên tục" thường xuất hiện **cùng nhau** trong 1 sự cố — chúng
-không phải 2 vấn đề riêng biệt, mà là 1 vòng lặp nhân quả.
+## 4. Phát hiện consumer hỏng
 
-## 🔄 Eager vs cooperative rebalance — vì sao đáng nhắc
-
-Kafka 2.4+ giới thiệu **cooperative rebalancing** (`CooperativeStickyAssignor`) để giảm bớt cái giá của rebalance
-eager:
-
-| | Eager rebalance (mặc định cũ) | Cooperative rebalance (mới hơn) |
+| | Session timeout | `max.poll.interval.ms` |
 |---|---|---|
-| Revoke | **Toàn bộ** consumer trả lại **toàn bộ** partition, kể cả partition không bị ảnh hưởng | Chỉ những partition **thực sự cần đổi chủ** mới bị revoke |
-| Số vòng rebalance | 1 vòng duy nhất (nhưng "tốn" hơn mỗi vòng) | Có thể cần 2 vòng, nhưng mỗi vòng "rẻ" hơn nhiều |
-| Downtime | Toàn bộ group dừng xử lý trong suốt quá trình | Phần lớn consumer **tiếp tục xử lý** các partition không đổi chủ |
+| Tín hiệu | Heartbeat từ thread nền | Khoảng cách giữa hai `poll()` |
+| Bắt được | Process chết, mất mạng, GC pause rất dài | Process sống nhưng kẹt xử lý |
+| Mặc định | 45 s | 5 phút |
+| Ai hành động | Coordinator loại member | **Consumer tự rời group** |
+| Cách chỉnh | Classic: `session.timeout.ms`. Mới: `group.consumer.session.timeout.ms` | `max.poll.interval.ms`, `max.poll.records` |
 
-💡 Đáng nhắc ở đây vì nó thay đổi trực tiếp mức độ nghiêm trọng của "cái giá rebalance" đã mô tả ở trên — nhưng
-**không loại bỏ** rebalance, chỉ giảm phạm vi ảnh hưởng của mỗi lần rebalance. Nguyên nhân gốc (consumer xử lý
-chậm, member không ổn định) vẫn cần được xử lý riêng.
+Xử lý chậm mà đi tăng session timeout là **sửa nhầm chỗ**: heartbeat vẫn đều, vấn đề nằm ở `poll()`.
 
-## 📊 Bảng: Symptom → Likely cause → Fix direction
+Consumer bị loại rồi mới commit sẽ nhận `CommitFailedException` (classic) hoặc lỗi member epoch cũ: phần việc đó đã thuộc consumer khác.
 
-| Symptom | Likely cause | Fix direction |
+## 5. Static membership
+
+Đặt `group.instance.id` cố định cho mỗi instance (ví dụ tên pod của StatefulSet). Khi instance đóng rồi quay lại **trước khi hết session timeout**, nó lấy lại đúng partition cũ, không ai khác bị rebalance.
+
+Đổi lại: khi instance chết hẳn, partition của nó **đứng yên** cho tới khi hết session timeout. Hai instance trùng `group.instance.id` sẽ đá nhau.
+
+## 6. Rebalance storm
+
+```mermaid
+flowchart LR
+    A["Xử lý chậm"] --> B["Quá max.poll.interval.ms"]
+    B --> C["Consumer rời group, rebalance"]
+    C --> D["Ngừng xử lý, lag tăng"]
+    D --> E["Partition dồn sang consumer còn lại"]
+    E --> A
+```
+
+Đây là vòng lặp tự nuôi: thêm consumer không giúp nếu downstream mới là nút thắt, thậm chí mỗi lần thêm lại gây thêm một rebalance. Phá vòng bằng cách giảm việc mỗi lần `poll()`, đặt timeout cho lời gọi ra ngoài, `pause()` partition khi downstream nghẽn, và chuyển sang cooperative hoặc giao thức mới.
+
+## 7. Share groups
+
+Consumer group gắn chặt "một partition, một consumer". **Share group** (KIP-932, early access ở 4.0, preview ở 4.1, **production-ready từ 4.2**) bỏ ràng buộc đó, cho kiểu hàng đợi công việc.
+
+| | Consumer group | Share group |
 |---|---|---|
-| Throughput tụt đột ngột, phục hồi sau vài giây, lặp lại theo chu kỳ | Rebalance xảy ra định kỳ do 1 thành viên không ổn định (ví dụ pod bị OOM-kill lặp lại) | Kiểm tra log/lifecycle của consumer instance đó — thường là vấn đề hạ tầng (resource limit), không phải Kafka |
-| Lag tăng đều, kèm theo rebalance xuất hiện trong log group coordinator | Xử lý chậm vượt `max.poll.interval.ms` → rebalance storm | Giảm `max.poll.records`, tăng `max.poll.interval.ms` cho phù hợp tốc độ xử lý thực tế, hoặc tối ưu logic xử lý |
-| Rebalance xảy ra đúng lúc deploy/restart instance | Rolling deploy không dùng static membership, mỗi restart bị coi là leave + join | Bật static membership (`group.instance.id`) nếu restart nằm trong khoảng ngắn |
-| Duplicate xử lý xuất hiện đúng sau mỗi lần rebalance | Partition bị revoke giữa lúc đang xử lý dở, offset chưa kịp commit | Xem lại chiến lược commit — cần đảm bảo commit trước khi partition có thể bị revoke bất cứ lúc nào (dùng `onPartitionsRevoked` callback nếu framework hỗ trợ) |
-| Rebalance xảy ra khi **không có consumer nào** join/leave | Số partition của topic vừa thay đổi | Xác nhận với team chủ quản topic — đây là hệ quả **cross-team**, ảnh hưởng mọi group đang đọc topic đó |
+| Một partition được đọc bởi | Đúng 1 member | Nhiều member cùng lúc |
+| Số consumer hữu ích | Tối đa số partition | Có thể nhiều hơn số partition |
+| Đơn vị tiến độ | Committed offset | Trạng thái từng record |
+| Thứ tự | Theo partition | **Không đảm bảo** |
+| Record lỗi | Tự xử lý (retry topic, DLQ) | Đếm số lần giao, tự loại, DLQ từ 4.4 |
+| Replay | `seek`, reset offset | Đặt lại start offset của share group, không seek theo consumer |
+| Client | Mọi ngôn ngữ | Java `KafkaShareConsumer`. Chưa thấy hỗ trợ trong client Node.js |
 
-## ⚙️ Key configs
+```mermaid
+stateDiagram-v2
+    [*] --> Available
+    Available --> Acquired: được giao, khoá 30 giây
+    Acquired --> Acknowledged: accept
+    Acquired --> Available: release hoặc hết khoá
+    Acquired --> Archived: reject hoặc hết số lần giao
+    Acknowledged --> [*]
+    Archived --> [*]
+```
 
-| Config | Ảnh hưởng | Trade-off | Failure mode khi cấu hình sai |
-|---|---|---|---|
-| `session.timeout.ms` | Thời gian coordinator chờ heartbeat trước khi coi consumer đã chết | Phát hiện nhanh vs false positive khi có nhiễu mạng ngắn | Quá thấp → rebalance do nhiễu mạng tạm thời, không phải consumer thực sự chết |
-| `heartbeat.interval.ms` | Tần suất gửi heartbeat (thường = 1/3 `session.timeout.ms`) | Chi phí network nhỏ vs độ nhạy phát hiện | Quá gần `session.timeout.ms` → dễ miss 1 nhịp heartbeat do nhiễu, bị coi là chết oan |
-| `max.poll.interval.ms` | Thời gian tối đa giữa 2 lần `poll()` trước khi bị coi là "kẹt" | Chịu được xử lý lâu vs phát hiện chậm khi consumer thực sự treo | Quá cao → consumer treo thật cũng mất rất lâu mới được phát hiện và thay thế |
-| `max.poll.records` | Số record xử lý mỗi vòng lặp (ảnh hưởng gián tiếp thời gian giữa 2 lần `poll()`) | Ít round-trip hơn vs rủi ro vượt `max.poll.interval.ms` | Quá cao so với tốc độ xử lý → rebalance storm |
-| `group.instance.id` (static membership) | Giữ định danh member qua các lần restart | Tránh rebalance không cần thiết vs cần quản lý định danh thủ công khi scale in/out thật sự | Đặt trùng `group.instance.id` cho 2 instance khác nhau → xung đột member trong group |
+| Thao tác của consumer | Nghĩa |
+|---|---|
+| `ACCEPT` | Xử lý xong |
+| `RELEASE` | Trả lại để giao lần nữa |
+| `REJECT` | Record hỏng, không giao lại |
+| `RENEW` | Xin giữ khoá lâu hơn (từ 4.2) |
 
-## 🚨 Failure modes
-
-| Sự kiện | Điều gì thực sự xảy ra | Hệ quả |
+| Group config | Mặc định | Nghĩa |
 |---|---|---|
-| 1 consumer OOM-kill lặp lại (ví dụ do memory limit đặt quá thấp trong container) | Mỗi lần restart là 1 lần leave + join → rebalance liên tục | Throughput cả group dao động mạnh, dù đa số instance vẫn khỏe |
-| Xử lý mỗi lô vượt `max.poll.interval.ms` do downstream API chậm dần theo tải | Coordinator coi consumer "kẹt", rebalance, gán lại partition cho instance khác | Instance mới cũng gặp downstream chậm tương tự → rebalance storm tự củng cố |
-| Đổi số partition topic trong giờ cao điểm mà không báo trước các team khác | Mọi consumer group đọc topic đó đều bị rebalance đồng thời | Ảnh hưởng diện rộng, khó truy vết nếu không biết có thay đổi partition count |
-| Revoke xảy ra giữa lúc consumer đang xử lý dở 1 lô, chưa commit | Consumer khác nhận lại partition đó, đọc lại từ offset cũ | Duplicate xử lý — mức độ nghiêm trọng tùy độ dài lô chưa commit |
+| `share.record.lock.duration.ms` | `30000` | Thời gian khoá một record đã giao |
+| `share.delivery.count.limit` | `5` | Số lần giao tối đa |
+| `share.partition.max.record.locks` | `2000` | Trần record đang khoá trên một partition |
+| `share.auto.offset.reset` | `latest` | Điểm bắt đầu của share group mới |
+| `share.isolation.level` | `read_uncommitted` | |
+| `errors.deadletterqueue.topic.name` | trống | Topic DLQ (cần `share.version=2`, từ 4.4, tên mặc định phải bắt đầu bằng `dlq.`) |
 
-## 🔍 Debugging hints
+```bash
+kafka-share-groups.sh --bootstrap-server localhost:9092 --describe --group thumbnails
+```
 
-- Rebalance xuất hiện trong log group coordinator (`GroupCoordinator` logs trên broker, hoặc client log
-  "Rebalance triggered") → xác định **loại trigger**: member timeout, member join mới, hay partition count
-  thay đổi (log thường ghi rõ lý do).
-- Nghi ngờ rebalance storm → vẽ biểu đồ lag theo thời gian cùng số lần rebalance trong cùng khung giờ — nếu 2
-  đường này tăng cùng lúc và lặp lại theo chu kỳ, gần như chắc chắn là vòng lặp tự củng cố đã mô tả ở trên.
-- Nghi ngờ nhầm `session.timeout.ms`/`max.poll.interval.ms` → kiểm tra log ứng dụng xem consumer có **vẫn đang
-  heartbeat** (nghĩa là process không chết) trong lúc bị coi là "phải rebalance" hay không — nếu có, vấn đề chắc
-  chắn là `max.poll.interval.ms`, không phải `session.timeout.ms`.
-- Duplicate xuất hiện đúng sau rebalance → kiểm tra thời điểm commit offset cuối cùng trước khi revoke xảy ra so
-  với vị trí xử lý thực tế.
+Cluster dưới 3 broker phải hạ `share.coordinator.state.topic.replication.factor` và `share.coordinator.state.topic.min.isr` xuống 1. Share groups **chưa được chạy** ở đây vì broker kiểm chứng là 3.8.
 
-## 🧪 Mini scenarios
+Share group vẫn là **at-least-once**: hết khoá khi đang xử lý thì record được giao cho consumer khác. Chọn nó khi các việc độc lập với nhau (gửi email, tạo thumbnail). Cần thứ tự theo đơn hàng hay tài khoản thì dùng consumer group.
 
-**Scenario 1 — Slow consumer:**
-Consumer group xử lý event bằng cách gọi 1 dịch vụ enrichment bên ngoài. Dịch vụ này bắt đầu chậm dần do tải
-tăng, khiến thời gian xử lý mỗi lô tăng từ 2 giây lên 40 giây — vượt `max.poll.interval.ms=30s` đã cấu hình.
-Coordinator coi consumer "kẹt", rebalance, gán lại partition cho instance khác — nhưng instance khác cũng gọi
-cùng dịch vụ enrichment đang chậm, nên cũng sớm bị coi là "kẹt". Rebalance lặp lại liên tục cho tới khi team
-tăng `max.poll.interval.ms` **và** giảm `max.poll.records` để mỗi lô xử lý nhanh hơn.
+## 8. Cấu hình
 
-**Scenario 2 — Rolling deploy nhiều instance:**
-Team deploy phiên bản mới cho consumer group gồm 10 instance, restart tuần tự từng instance một, mỗi lần restart
-mất khoảng 15 giây (< `session.timeout.ms=45s` mặc định). Không dùng static membership → mỗi lần restart bị coi
-là leave + join, kích hoạt rebalance toàn group — 10 lần rebalance liên tiếp trong 1 đợt deploy, dù hạ tầng hoàn
-toàn khỏe mạnh. ❌ Fix: bật static membership (`group.instance.id` cố định cho từng instance) để coordinator
-nhận ra đây là cùng 1 member đang restart, không kích hoạt rebalance nếu restart kịp trong `session.timeout.ms`.
+| Config | Mặc định | Đặt sai thì |
+|---|---|---|
+| `group.protocol` | `classic` | Để classic + Range: mỗi deploy dừng cả group |
+| `partition.assignment.strategy` | Range, CooperativeSticky | Trộn assignor không tương thích: không join được |
+| `session.timeout.ms` (classic) | `45000` | Thấp: mạng chớp cũng rebalance |
+| `heartbeat.interval.ms` (classic) | `3000` | Gần bằng session timeout: lỡ một nhịp là bị loại. Giữ tối đa 1/3 |
+| `max.poll.interval.ms` | `300000` | Thấp: storm. Cao: consumer treo lâu mới bị thay |
+| `max.poll.records` | `500` | Cao: lô xử lý vượt hạn |
+| `group.instance.id` | trống | Trùng nhau: fence lẫn nhau |
+| `group.initial.rebalance.delay.ms` (broker, classic) | `3000` | 0: group khởi động rebalance nhiều lần |
 
-**Scenario 3 — Partition count thay đổi ảnh hưởng nhóm không liên quan:**
-Team A tăng số partition của topic `order-events` từ 6 lên 12 để tăng throughput cho group xử lý chính của họ.
-Không ai thông báo cho Team B — team này cũng có 1 consumer group (`analytics-group`) đang đọc cùng topic để
-tổng hợp dashboard. Ngay khi Team A thay đổi partition count, `analytics-group` cũng bị rebalance ngay lập tức,
-gây gián đoạn dashboard vài giây mà Team B hoàn toàn không biết lý do cho tới khi tra log coordinator.
+## 9. Tự kiểm chứng
 
-## 🎤 Interview lens
+Đã chạy trên `cp-kafka:7.8.7`, giao thức classic.
 
-**"Rebalance ảnh hưởng hệ thống thế nào, cụ thể?"**
-> Trả lời tốt: "Không chỉ là 'chia lại partition' — với rebalance kiểu eager, toàn bộ consumer trong group phải
-> dừng xử lý, trả lại toàn bộ partition (kể cả phần không đổi chủ), rồi mới nhận assignment mới và resume. Cái
-> giá thực tế là một khoảng dừng xử lý toàn group, và nếu nguyên nhân gốc (ví dụ consumer xử lý chậm) không
-> được giải quyết, có thể dẫn tới rebalance storm — vòng lặp rebalance liên tục tự củng cố qua lag tích lũy."
+**Cooperative: thêm consumer thứ hai.**
 
-**"Làm sao phân biệt được nên tăng `session.timeout.ms` hay `max.poll.interval.ms`?"**
-> Trả lời tốt: "Câu hỏi cốt lõi là: consumer có còn heartbeat (chạy trên thread nền riêng) tại thời điểm bị coi
-> là có vấn đề hay không? Nếu vẫn heartbeat nhưng không quay lại gọi `poll()` kịp — đó là vấn đề xử lý chậm,
-> cần điều chỉnh `max.poll.interval.ms`/`max.poll.records`. Nếu process thực sự treo/crash, không heartbeat được
-> nữa — đó mới là phạm vi của `session.timeout.ms`."
+```bash
+kafka-console-consumer --bootstrap-server localhost:9092 --topic demo.rb --group demo.g \
+  --consumer-property partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+kafka-consumer-groups --bootstrap-server localhost:9092 --describe --group demo.g --members --verbose
+# một member: (0,1,2,3)  -> hai member: (0,1) và (2,3)
+```
 
-## 💡 Why this matters in practice
+Log broker cho thấy **hai vòng** (đã rút gọn):
 
-Rebalance storm là một trong những sự cố **khó chẩn đoán nhất** trong vận hành Kafka vì triệu chứng bề mặt
-(throughput tụt, lag tăng) trông giống hệt "consumer quá tải cần scale thêm" — trong khi nguyên nhân gốc thực ra
-là **rebalance đang tự phá vỡ chính khả năng phục hồi của group**. Đội vận hành thiếu hiểu biết về cơ chế này
-thường phản ứng sai hướng: scale thêm consumer (không giúp gì nếu vấn đề là revoke/re-assign liên tục), hoặc
-tăng timeout một cách mù quáng (có thể che giấu vấn đề thực sự lâu hơn thay vì giải quyết).
+```text
+Stabilized group demo.g generation 2 with 2 members
+Preparing to rebalance ... (reason: Leader re-joining group during Stable; client reason: need to revoke partitions and re-join)
+Stabilized group demo.g generation 3 with 2 members
+```
 
-## ✅ Key takeaways
+**Static membership: tắt rồi bật lại một member** (`--consumer-property group.instance.id=pod-b`). Trong lúc vắng, group vẫn `Stable`, 2 member. Khi quay lại:
 
-- Rebalance (eager) là chuỗi 4 bước: revoke toàn bộ → re-join → assign lại toàn bộ → resume — toàn bộ group
-  dừng xử lý trong suốt quá trình đó, không chỉ consumer bị thay đổi.
-- `session.timeout.ms` phát hiện consumer **chết**; `max.poll.interval.ms` phát hiện consumer **kẹt trong xử
-  lý** — nhầm 2 config này là nguyên nhân phổ biến nhất của việc "sửa sai hướng".
-- Rebalance storm là vòng lặp tự củng cố: xử lý chậm → rebalance → lag tích lũy thêm trong lúc dừng xử lý → xử
-  lý càng chậm hơn → rebalance tiếp.
-- Cooperative rebalancing giảm phạm vi ảnh hưởng mỗi lần rebalance, nhưng không loại bỏ rebalance hay giải quyết
-  nguyên nhân gốc.
-- Thay đổi partition count ảnh hưởng **mọi consumer group** đang đọc topic đó, không chỉ group yêu cầu thay
-  đổi.
+```text
+Static member with groupInstanceId=pod-b and unknown member id joins group in Stable state.
+Replacing previously mapped member pod-b-... with this groupInstanceId.
+```
 
-## 🔗 Xem tiếp / Liên kết liên quan
+Không có dòng `Preparing to rebalance` nào.
 
-- Tiếp theo: [`05-storage-segments-indexes.md`](05-storage-segments-indexes.md) — cấu trúc lưu trữ vật lý bên
-  dưới toàn bộ write/read path.
-- [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
-  — nền tảng khái niệm rebalance.
-- [`02-read-path.md`](02-read-path.md) — vai trò `poll()` vừa fetch dữ liệu vừa gửi tín hiệu "còn sống".
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `static membership`, `rebalance`.
+## 10. Ví dụ TypeScript và NestJS
+
+`@confluentinc/kafka-javascript` (chưa chạy). `group.protocol` là thuộc tính librdkafka nên nằm **ngoài** khối `kafkaJS`:
+
+```ts
+import { KafkaJS } from '@confluentinc/kafka-javascript';
+
+const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: ['localhost:9092'] } });
+const consumer = kafka.consumer({
+  kafkaJS: { groupId: 'billing' },
+  'group.protocol': 'consumer',
+  'group.instance.id': process.env.POD_NAME,
+  'max.poll.interval.ms': 300_000,
+});
+
+await consumer.connect();
+await consumer.subscribe({ topics: ['order-events'] });
+await consumer.run({
+  eachMessage: async ({ message }) => {
+    await handle(message.value?.toString() ?? '');
+  },
+});
+
+process.on('SIGTERM', async () => {
+  await consumer.disconnect(); // rời group ngay, không bắt group chờ session timeout
+  process.exit(0);
+});
+
+declare function handle(payload: string): Promise<void>;
+```
+
+NestJS (`Transport.KAFKA`, nền kafkajs, **chỉ có giao thức classic**, chưa chạy):
+
+```ts
+const app = await NestFactory.createMicroservice<MicroserviceOptions>(AppModule, {
+  transport: Transport.KAFKA,
+  options: {
+    client: { brokers: ['localhost:9092'] },
+    consumer: { groupId: 'billing', sessionTimeout: 45_000, heartbeatInterval: 3_000 },
+  },
+});
+app.enableShutdownHooks();
+```
+
+Nest thêm hậu tố vào group id (`billing-server`). Với kafkajs, handler chạy lâu phải tự gọi heartbeat:
+
+```ts
+@EventPattern('report.requested')
+async build(@Payload() job: ReportJob, @Ctx() ctx: KafkaContext) {
+  const heartbeat = ctx.getHeartbeat();
+  for (const part of job.parts) {
+    await this.render(part);
+    await heartbeat();
+  }
+}
+```
+
+## 11. Triệu chứng và cách xử lý
+
+| Triệu chứng | Nguyên nhân hay gặp | Hướng xử lý |
+|---|---|---|
+| Throughput tụt theo chu kỳ | Một pod bị OOM-kill lặp lại | Sửa resource limit, xem lịch sử restart |
+| Lag tăng cùng số lần rebalance | Xử lý vượt `max.poll.interval.ms` | Giảm `max.poll.records`, timeout downstream |
+| Rebalance đúng lúc deploy | Mỗi restart là leave + join | Static membership, cooperative hoặc giao thức mới |
+| Duplicate ngay sau rebalance | Partition bị thu hồi khi chưa commit | Commit trong `onPartitionsRevoked`, xử lý idempotent |
+| Rebalance dù không ai vào ra | Partition count đổi | Thống nhất quy trình đổi partition |
+
+Tìm lý do trong log coordinator (`reason:`) và metric client `rebalance-rate-per-hour`, `last-rebalance-seconds-ago`.
+
+## 12. Lỗi thường gặp
+
+❌ Tăng `session.timeout.ms` để chữa xử lý chậm. ✅ Giảm lô hoặc tăng `max.poll.interval.ms`.
+
+❌ Dựng state theo partition rồi không dọn khi bị revoke. ✅ Dọn và commit trong callback revoke.
+
+❌ Chạy vòng retry dài (ngủ vài phút) ngay trong handler. ✅ Dùng retry topic hoặc `pause`/`resume`. Xem [Retry, DLQ, idempotency](../03-design-and-architecture/07-retry-dlq-idempotency.md).
+
+❌ Dùng share group cho sự kiện cần thứ tự. ✅ Consumer group với key phù hợp.
+
+## 13. Mini scenario
+
+**Downstream chậm.** Thời gian xử lý một lô tăng từ 2 giây lên 40 giây trong khi `max.poll.interval.ms=30000`. Consumer rời group, partition sang instance khác cũng gọi cùng dịch vụ chậm, rồi nó cũng rời. Sửa cả hai: giảm `max.poll.records`, tăng hạn, và đặt circuit breaker cho dịch vụ.
+
+**Deploy 10 instance.** Mỗi instance restart mất 15 giây, classic + Range: 20 lần rebalance toàn group. Sau khi bật static membership (session 45 giây): không rebalance, mỗi nhóm partition chỉ đứng khoảng 15 giây.
+
+**Team khác tăng partition** từ 6 lên 12. Group analytics rebalance ngay, thứ tự theo key bị đứt tại thời điểm đó. Đổi partition count cần thông báo cho mọi consumer.
+
+## 14. Câu hỏi phỏng vấn
+
+> [!question]- Cooperative và KIP-848 khác nhau thế nào?
+> Cooperative vẫn là giao thức classic: client tính assignment, cả group vẫn đi qua các vòng JoinGroup/SyncGroup, chỉ là không trả hết partition. KIP-848 chuyển việc tính sang broker, từng member tự hội tụ qua heartbeat, không có rào chắn toàn group.
+
+> [!question]- Làm sao biết nên chỉnh session timeout hay max.poll.interval.ms?
+> Hỏi process còn heartbeat không. Còn mà vẫn bị loại thì là `max.poll.interval.ms`. Chết hoặc đứng hình hoàn toàn mới là session timeout.
+
+> [!question]- Share group có thay được RabbitMQ?
+> Nó cho ack từng record, số consumer vượt số partition và giới hạn số lần giao. Không có routing kiểu exchange, priority hay delayed message có sẵn, và không đảm bảo thứ tự. Xem [so sánh](../03-design-and-architecture/09-kafka-vs-rabbitmq-vs-sqs-pulsar.md).
+
+## Tham khảo
+
+- [Consumer rebalance protocol](https://kafka.apache.org/44/operations/consumer-rebalance-protocol/)
+- [Group configs](https://kafka.apache.org/44/configuration/group-configs/)
+- [Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- [KIP-1191: DLQ cho share groups](https://cwiki.apache.org/confluence/display/KAFKA/KIP-1191%3A+Dead-letter+queues+for+share+groups)
+
+---
+
+Bài trước: [Replication, ISR, leader election](03-replication-isr-leader-election.md) · Bài sau: [Storage](05-storage-segments-indexes.md)

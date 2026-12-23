@@ -1,63 +1,64 @@
+---
+title: "Kafka 01: Nền tảng"
+status: done
+---
+
 # 01 — Foundation
 
-## 🎯 Thư mục này dùng để làm gì
+> [!summary] Tóm tắt 30 giây
+> Topic, partition, offset, producer, consumer, consumer group, delivery semantics và retention: nền để hiểu internals và thiết kế.
 
-Đây là nơi xây **nền tảng khái niệm bắt buộc** trước khi học internals (`02-core-internals`) hay thiết kế hệ
-thống (`03-design-and-architecture`). Nếu `00-overview` cho bạn "bức tranh tổng thể", thì `01-foundation` là nơi
-từng mảnh ghép của bức tranh đó — topic, partition, offset, broker, replication, producer, consumer, consumer
-group, config vận hành, rebalance, ordering, delivery semantics, retention, compaction — được giải thích **đủ
-sâu và đủ chính xác** để bạn không còn mơ hồ khi dùng chúng trong thực tế hay khi bị hỏi trong phỏng vấn.
+Khái niệm bắt buộc trước khi học [internals](../02-core-internals/README.md) hay [thiết kế](../03-design-and-architecture/README.md). Phần lớn sự cố Kafka bắt nguồn từ hiểu sai ở đây: tưởng thứ tự đúng toàn topic, tưởng replication là backup, tưởng exactly-once là mặc định, tưởng commit nghĩa là đã xử lý xong.
 
-⚠️ Đây không phải phần "học nhanh cho biết" — phần lớn các bug/production incident liên quan tới Kafka đến từ
-việc hiểu sai chính những khái niệm nền tảng ở đây (ví dụ: tưởng Kafka đảm bảo ordering toàn topic, tưởng
-replication là backup, tưởng exactly-once là mặc định, tưởng `enable.auto.commit=true` là an toàn).
+Các bài đối chiếu tài liệu Apache Kafka **4.4**. Lệnh được thử trên broker nền Kafka 3.8 (Confluent Platform 7.8), tính năng mới hơn được ghi rõ "từ bản N".
 
-💡 Phần producer/consumer/consumer group (file 04-09) được thiết kế theo hướng **config reasoning** — mỗi
-config quan trọng đều phải trả lời: nó giải quyết vấn đề gì, tạo trade-off gì, cấu hình sai thì hỏng kiểu gì.
-Đây không phải bảng liệt kê tham số, mà là tài liệu để hiểu **vì sao** hệ thống hành xử như vậy.
+## Thứ tự đọc
 
-## 📚 Thứ tự đọc đề xuất
-
-| # | File | Trả lời câu hỏi gì |
+| # | Bài | Trả lời câu hỏi |
 |---|---|---|
-| 1 | [`01-events-and-event-streaming.md`](01-events-and-event-streaming.md) | "Event" khác "message"/"command" thông thường ở đâu? |
-| 2 | [`02-topics-partitions-offsets.md`](02-topics-partitions-offsets.md) | Đơn vị dữ liệu cốt lõi của Kafka hoạt động ra sao? |
-| 3 | [`03-brokers-clusters-replication.md`](03-brokers-clusters-replication.md) | Kafka phân tán dữ liệu và chịu lỗi ra sao (ở mức khái niệm)? |
-| 4 | [`04-producers.md`](04-producers.md) | Producer ghi dữ liệu vào Kafka như thế nào, chọn partition ra sao? |
-| 5 | [`05-consumers.md`](05-consumers.md) | Consumer đọc dữ liệu như thế nào — vì sao đọc/xử lý/commit là 3 bước tách biệt? |
-| 6 | [`06-consumer-groups.md`](06-consumer-groups.md) | Consumer group scale việc đọc dữ liệu ra sao, giới hạn ở đâu? |
-| 7 | [`07-producer-configs-and-delivery-behavior.md`](07-producer-configs-and-delivery-behavior.md) | Config nào ở producer quyết định duplicate/loss/ordering/throughput? |
-| 8 | [`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md) | Config nào ở consumer quyết định duplicate/loss, và offset được quản lý ra sao? |
-| 9 | [`09-rebalancing-and-group-behavior-basics.md`](09-rebalancing-and-group-behavior-basics.md) | Vì sao rebalance xảy ra, và nó ảnh hưởng hệ thống thế nào? |
-| 10 | [`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md) | Kafka đảm bảo (và không đảm bảo) gì về thứ tự/delivery? |
-| 11 | [`11-retention-compaction.md`](11-retention-compaction.md) | Dữ liệu tồn tại bao lâu, khi nào bị xoá/nén? |
+| 1 | [Event và Event Streaming](01-events-and-event-streaming.md) | Event khác command ở đâu? |
+| 2 | [Topic, Partition, Offset](02-topics-partitions-offsets.md) | Dữ liệu được tổ chức thế nào? |
+| 3 | [Broker, Cluster, Replication](03-brokers-clusters-replication.md) | Chịu lỗi bằng cách nào? |
+| 4 | [Producer](04-producers.md) | Ghi và chọn partition ra sao? |
+| 5 | [Consumer](05-consumers.md) | Vì sao đọc, xử lý, commit là ba việc? |
+| 6 | [Consumer group](06-consumer-groups.md) | Scale việc đọc thế nào, giới hạn ở đâu? |
+| 7 | [Cấu hình producer](07-producer-configs-and-delivery-behavior.md) | Config nào quyết định mất, trùng, thứ tự? |
+| 8 | [Cấu hình consumer và offset](08-consumer-configs-and-offset-management.md) | Commit và đọc từ đâu? |
+| 9 | [Rebalancing cơ bản](09-rebalancing-and-group-behavior-basics.md) | Vì sao group bị chia lại? |
+| 10 | [Thứ tự và delivery semantics](10-ordering-delivery-semantics.md) | Đảm bảo được gì? |
+| 11 | [Retention và Compaction](11-retention-compaction.md) | Dữ liệu sống bao lâu? |
 
-Đọc đúng thứ tự này vì mỗi file dựa trên khái niệm của file trước — ví dụ bạn cần hiểu partition (file 2) trước
-khi hiểu replication (file 3); cần hiểu producer/consumer cơ bản (file 4-6) trước khi đào sâu config (file 7-8);
-cần hiểu consumer group (file 6) trước khi hiểu rebalance (file 9); và cần cả producer lẫn consumer config (file
-7-8) trước khi tổng hợp lại thành ordering/delivery semantics (file 10).
+```mermaid
+flowchart LR
+    A["1-2: event, partition"] --> B["3: replication"]
+    A --> C["4-6: producer, consumer, group"]
+    C --> D["7-9: cấu hình, rebalance"]
+    B --> E["10-11: semantics, lưu trữ"]
+    D --> E
+```
 
-## 🧱 File nào là "xương sống" của cả thư mục
+## Nếu ít thời gian
 
-**[`02-topics-partitions-offsets.md`](02-topics-partitions-offsets.md)** — vì gần như mọi khái niệm khác trong
-Kafka (ordering, scaling, consumer group, replication, retention...) đều được định nghĩa **dựa trên** khái niệm
-partition. Nếu chỉ có thời gian đọc 1 file trong thư mục này, hãy đọc file này trước.
+1. [Topic, Partition, Offset](02-topics-partitions-offsets.md): mọi khái niệm khác dựa trên partition.
+2. [Cấu hình producer](07-producer-configs-and-delivery-behavior.md) và [consumer](08-consumer-configs-and-offset-management.md): nơi lý thuyết thành sự cố thật.
+3. [Thứ tự và delivery semantics](10-ordering-delivery-semantics.md): tổng hợp lại.
 
-Đứng thứ hai là bộ ba **[`07-producer-configs-and-delivery-behavior.md`](07-producer-configs-and-delivery-behavior.md)**
-và **[`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md)** — đây là
-nơi lý thuyết gặp thực chiến: phần lớn câu hỏi phỏng vấn và phần lớn sự cố production đều xoay quanh các config
-này (`acks`, `enable.idempotence`, `enable.auto.commit`, `auto.offset.reset`...).
+## Bộ cấu hình cần nhớ cho dữ liệu quan trọng
 
-Đứng thứ ba là **[`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md)** — nơi tổng hợp lại
-toàn bộ phần producer/consumer/config thành 3 khái niệm cốt lõi: ordering, delivery semantics, và mối liên hệ
-duplicate/loss/reprocessing.
+```properties
+# Topic
+replication.factor=3
+min.insync.replicas=2
+# Producer
+acks=all
+enable.idempotence=true
+# Consumer
+enable.auto.commit=false      # commit sau khi xử lý xong, xử lý idempotent
+auto.offset.reset=earliest
+```
 
-## 🧭 Điều hướng
+## Điều hướng
 
-- ⬅️ Trước: [`../00-overview/README.md`](../00-overview/README.md)
-- ➡️ Sau: [`../02-core-internals/README.md`](../02-core-internals/README.md) (sẽ mở rộng ở lượt sau)
-- 🔗 Tra cứu thuật ngữ: [`../99-glossary.md`](../99-glossary.md)
-
-## 📌 Trạng thái nội dung
-
-✅ Hoàn chỉnh — xem `../GENERATION-PLAN.md` (Lượt 2 + Lượt 2.1 refactor, đã tick).
+- Trước: [00 — Overview](../00-overview/README.md)
+- Sau: [02 — Core internals](../02-core-internals/README.md)
+- Thuật ngữ: [Glossary](../99-glossary.md)

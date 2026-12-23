@@ -1,247 +1,312 @@
-# Read Path — Log đến Consumer
+---
+title: "Read path: fetch, xử lý, commit"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Read path: fetch, xử lý, commit
 
-Sau khi đọc file này, bạn sẽ:
-- Truy vết được **toàn bộ hành trình** dữ liệu từ log trên đĩa broker tới khi consumer code thực sự xử lý được
-  nó — và thấy rõ tại sao **fetch, process, commit là 3 bước độc lập** (không phải chi tiết cài đặt, mà là bản
-  chất kiến trúc pull-based).
-- Hiểu vì sao Kafka chọn **pull model** thay vì push, và hệ quả trực tiếp của lựa chọn này lên **lag**.
-- Hiểu chính xác `fetch.min.bytes`, `fetch.max.bytes`, `max.poll.records` ảnh hưởng ra sao tới latency/
-  throughput/số round-trip.
-- Hiểu `isolation.level=read_committed` thay đổi **những gì consumer nhìn thấy** ở mức cơ chế, không chỉ ở mức
-  khái niệm.
-- Phân biệt được **actual loss** và **perceived loss** — 2 khái niệm dễ nhầm khi debug sự cố "mất dữ liệu".
+> [!summary] Tóm tắt 30 giây
+> - Consumer **kéo** (pull) dữ liệu. Broker không đẩy.
+> - **Fetch**, **xử lý** và **commit offset** là ba việc tách rời. Kafka không biết bạn xử lý xong hay chưa.
+> - Committed offset là offset **sẽ đọc tiếp**, không phải offset vừa xử lý.
+> - `read_committed` chỉ đọc tới **LSO** (last stable offset) và bỏ record của transaction bị abort.
+> - Duplicate hay mất dữ liệu phụ thuộc vào **thứ tự giữa xử lý và commit** khi có crash.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: fetch ≠ process ≠ commit](#-mental-model-fetch--process--commit)
-- [Diagram 1: Poll / Fetch / Process / Commit](#️-diagram-1-poll--fetch--process--commit)
-- [Vì sao Kafka dùng pull model](#-vì-sao-kafka-dùng-pull-model)
-- [Broker đọc từ log + index như thế nào](#-broker-đọc-từ-log--index-như-thế-nào)
-- [Read path và consumer lag](#-read-path-và-consumer-lag)
-- [`isolation.level=read_committed` ảnh hưởng gì tới visibility](#-isolationlevelread_committed-ảnh-hưởng-gì-tới-visibility)
-- [Diagram 2: Crash timing gây duplicate/loss perception](#️-diagram-2-crash-timing-gây-duplicateloss-perception)
-- [⚙️ Key configs](#️-key-configs)
-- [🚨 Failure modes](#-failure-modes)
-- [🔍 Debugging hints](#-debugging-hints)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Ba việc tách rời](#1-ba-việc-tách-rời)
+- [2. Pull model và long polling](#2-pull-model-và-long-polling)
+- [3. Fetch request bên trong broker](#3-fetch-request-bên-trong-broker)
+- [4. Các mốc offset và lag](#4-các-mốc-offset-và-lag)
+- [5. Isolation level](#5-isolation-level)
+- [6. Crash ở đâu thì hậu quả gì](#6-crash-ở-đâu-thì-hậu-quả-gì)
+- [7. Đọc từ follower](#7-đọc-từ-follower)
+- [8. Cấu hình](#8-cấu-hình)
+- [9. Tự kiểm chứng](#9-tự-kiểm-chứng)
+- [10. Ví dụ TypeScript](#10-ví-dụ-typescript)
+- [11. Failure mode và cách debug](#11-failure-mode-và-cách-debug)
+- [12. Lỗi thường gặp](#12-lỗi-thường-gặp)
+- [13. Mini scenario](#13-mini-scenario)
+- [14. Câu hỏi phỏng vấn](#14-câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: fetch ≠ process ≠ commit
-
-Đây là mental model quan trọng nhất của read path, đã được giới thiệu ở
-[`../01-foundation/05-consumers.md`](../01-foundation/05-consumers.md) — file này đào sâu thêm ở mức **cơ chế
-bên trong**:
-
-1. **Fetch**: consumer client gửi FetchRequest tới broker, nhận về **1 batch record** — đây là thao tác thuần
-   túy đọc dữ liệu, **không liên quan gì tới việc code ứng dụng đã xử lý xong hay chưa**.
-2. **Process**: code ứng dụng chạy logic nghiệp vụ trên record đã fetch — bước này **Kafka hoàn toàn không biết
-   gì về nó**, nó diễn ra hoàn toàn ở phía client.
-3. **Commit**: consumer client gửi OffsetCommitRequest tới broker (group coordinator), ghi lại "tôi đã xử lý
-   xong tới offset X" — đây là thao tác **độc lập hoàn toàn** với fetch, có thể xảy ra bất cứ lúc nào sau khi
-   process (hoặc thậm chí trước, tùy chiến lược — xem Diagram 2).
-
-📌 3 bước này **tách rời nhau tại tầng cơ chế**, không phải tại tầng API "để đơn giản hóa cách giải thích" — vì
-vậy mọi câu hỏi về duplicate/loss ở consumer luôn quy về câu hỏi: **"process và commit đã đồng bộ với nhau tới
-đâu tại thời điểm sự cố xảy ra?"**
-
-## 🗺️ Diagram 1: Poll / Fetch / Process / Commit
+## 1. Ba việc tách rời
 
 ```mermaid
 sequenceDiagram
-    participant App as Consumer code
-    participant Client as Consumer client
-    participant Broker
-
-    App->>Client: poll()
-    Client->>Broker: FetchRequest
-    Broker-->>Client: batch record (fetch)
-    Client-->>App: trả record cho code xử lý
-    App->>App: process (business logic)
-    App->>Client: commitSync() / auto-commit
-    Client->>Broker: OffsetCommitRequest
+    participant App as Code xử lý
+    participant C as Consumer client
+    participant B as Broker leader
+    participant GC as Group coordinator
+    C->>B: Fetch từ position
+    B-->>C: các record batch
+    App->>C: poll()
+    C-->>App: tối đa max.poll.records
+    App->>App: xử lý
+    App->>C: commit
+    C->>GC: OffsetCommit
+    GC->>GC: ghi vào __consumer_offsets
 ```
 
-- `poll()` là lời gọi **duy nhất** kích hoạt cả việc fetch dữ liệu mới **và** gửi heartbeat ngầm cho group
-  coordinator — đây là lý do `poll()` không chỉ là "lấy dữ liệu", nó còn là tín hiệu "tôi vẫn sống" cho consumer
-  group (liên hệ trực tiếp tới rebalance, xem
-  [`04-rebalancing.md`](04-rebalancing.md)).
-- Giữa "Broker trả batch" và "App commit" là khoảng thời gian **process** — đây chính là vùng mà mọi rủi ro
-  duplicate/loss tập trung vào (xem Diagram 2).
-- Nếu dùng `enable.auto.commit=true`, bước "App commit" **không do code chủ động gọi**, mà do client tự động
-  chạy theo chu kỳ — độc lập với việc process đã xong hay chưa (đã cảnh báo ở
-  [`../01-foundation/08-consumer-configs-and-offset-management.md`](../01-foundation/08-consumer-configs-and-offset-management.md)).
-
-## 🔄 Vì sao Kafka dùng pull model
-
-| Khía cạnh | Push model (broker chủ động đẩy) | Pull model (Kafka) |
+| Việc | Ai làm | Kafka biết gì |
 |---|---|---|
-| Ai kiểm soát tốc độ | Broker — dễ làm consumer quá tải nếu không có cơ chế backpressure riêng | **Consumer** — tự quyết định gọi `poll()` khi nào, với batch size bao nhiêu |
-| Consumer chậm thì sao | Broker phải tự biết "chậm lại" (thêm cơ chế phức tạp) | Consumer đơn giản là **không gọi `poll()`** nữa — broker không cần biết gì thêm |
-| Consumer mới join | Cần cơ chế đăng ký nhận push | Chỉ cần biết offset muốn đọc từ đâu, tự fetch |
-| Batch size linh hoạt | Broker quyết định, khó tối ưu theo từng consumer | Consumer tự điều chỉnh (`fetch.min.bytes`, `max.poll.records`) theo khả năng xử lý của chính nó |
+| Fetch | Consumer client, thường fetch trước ở nền | Broker biết consumer đã hỏi từ offset nào |
+| Xử lý | Code của bạn | **Không biết gì** |
+| Commit | Code hoặc auto-commit | Coordinator lưu con số bạn gửi |
 
-💡 Pull model là lựa chọn kiến trúc **có chủ đích**: nó chuyển toàn bộ trách nhiệm kiểm soát tốc độ sang phía
-consumer — đơn giản hóa broker đáng kể, đổi lại **hệ quả trực tiếp là lag**: nếu consumer không gọi `poll()` đủ
-nhanh/đủ thường xuyên, không có cơ chế nào ở phía broker "ép" dữ liệu chảy nhanh hơn — dữ liệu chỉ đơn giản là
-tồn đọng, thể hiện qua lag tăng.
+`poll()` không chỉ lấy dữ liệu. Khoảng cách giữa hai lần `poll()` là cách client phát hiện consumer bị kẹt (`max.poll.interval.ms`). Heartbeat chạy ở **thread riêng**, không nằm trong `poll()`. Xem [Rebalancing](04-rebalancing.md).
 
-## 💾 Broker đọc từ log + index như thế nào
+## 2. Pull model và long polling
 
-Khi nhận FetchRequest (offset X), broker **không quét toàn bộ log từ đầu** để tìm offset X — nó dùng
-**offset index** (file `.index` đi kèm mỗi segment, chi tiết ở
-[`05-storage-segments-indexes.md`](05-storage-segments-indexes.md)) để nhảy thẳng gần đúng vị trí byte trong
-file log, rồi đọc tuần tự một đoạn ngắn từ đó. Kết quả là:
+| | Push | Pull (Kafka) |
+|---|---|---|
+| Ai quyết định tốc độ | Broker | Consumer |
+| Consumer chậm | Broker cần cơ chế backpressure | Consumer hỏi thưa hơn, dữ liệu nằm chờ, **lag tăng** |
+| Đọc lại dữ liệu cũ | Khó | `seek()` tới offset bất kỳ còn được giữ |
+| Nhược điểm | Dễ làm consumer quá tải | Hỏi liên tục khi topic trống |
 
-- Đọc theo offset **gần như là hằng số thời gian** (không tăng tuyến tính theo kích thước log), nhờ index.
-- Dữ liệu trả về broker tận dụng **sequential read** trên đĩa (page cache thường phục vụ phần lớn dữ liệu "nóng"
-  — dữ liệu vừa ghi gần đây), giúp throughput đọc cao mà không cần cache riêng phức tạp ở tầng ứng dụng.
+Kafka xử lý nhược điểm bằng **long polling**: broker giữ request cho tới khi đủ `fetch.min.bytes` hoặc hết `fetch.max.wait.ms`.
 
-## 📉 Read path và consumer lag
+## 3. Fetch request bên trong broker
 
-**Lag** (đã định nghĩa ở `../99-glossary.md`) = **log end offset (LEO)** trừ **committed offset**. Nhìn qua lăng
-kính read path, lag tăng khi **tốc độ fetch+process+commit chậm hơn tốc độ ghi mới vào partition** — có thể do:
+1. Consumer gửi: "partition X, từ offset N, tối đa M byte".
+2. Broker tìm segment chứa N, tra **offset index** (sparse) để có vị trí byte gần nhất phía trước, rồi quét một đoạn ngắn. Xem [Storage](05-storage-segments-indexes.md).
+3. Dữ liệu vừa ghi thường còn trong **page cache**, không phải đọc đĩa.
+4. Không dùng TLS thì broker gửi thẳng từ page cache ra socket bằng `sendfile` (zero-copy). Có TLS thì phải copy lên user space để mã hoá.
+5. Broker trả **nguyên batch** (vẫn nén). Consumer tự giải nén và bỏ các record có offset nhỏ hơn N.
 
-- Consumer xử lý (bước process) chậm — bottleneck **không nằm ở Kafka**, mà ở logic nghiệp vụ hoặc hệ thống
-  downstream (gọi API chậm, ghi DB chậm).
-- Consumer không gọi `poll()` đủ thường xuyên (bị block ở nơi khác trong code, hoặc `max.poll.interval.ms` sắp
-  hết hạn) — hệ quả xa hơn là rebalance (xem `04-rebalancing.md`).
-- Partition bị **hot** (lượng ghi lớn bất thường vào 1 partition) trong khi số consumer không đổi.
+Chi phí định vị một offset gần như không phụ thuộc kích thước log.
 
-📌 Vì pull model đặt toàn bộ trách nhiệm kiểm soát tốc độ vào consumer, **lag là tín hiệu sức khỏe consumer**,
-không phải tín hiệu sức khỏe broker — khi thấy lag tăng, luôn bắt đầu điều tra từ phía consumer (process time,
-`poll()` interval), không phải từ phía broker.
+## 4. Các mốc offset và lag
 
-## 🔒 `isolation.level=read_committed` ảnh hưởng gì tới visibility
+```text
+offset:   0 ....... 40 ........ 70 ........ 90 ....... 100
+                     ^           ^           ^           ^
+              committed      position        HW         LEO
+              (đã lưu)     (sẽ fetch)   (đọc được tới)  (leader đã ghi)
+```
 
-Khi producer dùng **transactions** (chi tiết ở
-[`06-exactly-once-idempotence-transactions.md`](06-exactly-once-idempotence-transactions.md)), record được ghi
-vào log **trước khi** transaction commit hoặc abort — nghĩa là về mặt vật lý, record đã nằm trên đĩa dù
-transaction sau đó có thể bị abort.
+| Mốc | Nghĩa | Nằm ở |
+|---|---|---|
+| **LEO** | Offset kế tiếp leader sẽ ghi | Broker |
+| **HW** | Dưới mốc này mọi replica ISR đã có | Broker |
+| **LSO** | Dưới mốc này không còn transaction nào đang mở | Broker |
+| **position** | Offset consumer sẽ fetch tiếp | Bộ nhớ consumer |
+| **committed** | Nơi bắt đầu lại sau restart hoặc rebalance | `__consumer_offsets` |
 
-- `isolation.level=read_uncommitted` (mặc định): consumer **thấy mọi record**, kể cả record thuộc transaction
-  sẽ bị abort sau đó (consumer sẽ đọc phải "dữ liệu ma" nếu không lọc).
-- `isolation.level=read_committed`: broker (thực chất là cơ chế filter tại consumer client, dựa trên transaction
-  marker mà broker cung cấp) **chỉ trả về** record thuộc transaction đã commit thành công — record thuộc
-  transaction bị abort bị **ẩn đi hoàn toàn**, consumer coi như chưa từng có record đó.
-- ⚠️ Hệ quả thực tế: với `read_committed`, offset consumer đọc được **có thể có khoảng trống** (record bị abort
-  chiếm offset nhưng không bao giờ được trả về) — đây là hành vi đúng, không phải bug hay mất dữ liệu.
+**Consumer lag** = mốc đọc được (HW, hoặc LSO với `read_committed`) trừ committed offset. Lag là tín hiệu "consumer không theo kịp", nên bắt đầu điều tra từ phía xử lý: thời gian xử lý, downstream, GC, phân bố partition. Vẫn phải loại trừ broker (đĩa, mạng, quota).
 
-## 🗺️ Diagram 2: Crash timing gây duplicate/loss perception
+Không có committed offset (group mới, hoặc offset đã hết hạn sau `offsets.retention.minutes`, mặc định 7 ngày kể từ khi group rỗng) thì `auto.offset.reset` quyết định:
+
+| Giá trị | Hành vi |
+|---|---|
+| `latest` (mặc định) | Chỉ đọc record mới. Partition vừa thêm có thể bị sót record ghi trước khi consumer nhận partition |
+| `earliest` | Đọc từ offset cũ nhất còn giữ |
+| `by_duration:PT1H` | Đọc từ 1 giờ trước (từ Kafka 4.0) |
+| `none` | Báo lỗi |
+
+## 5. Isolation level
+
+Record của transaction được ghi vào log **trước khi** transaction kết thúc. Kết thúc bằng một **control record** (marker COMMIT hoặc ABORT) chiếm một offset.
+
+| `isolation.level` | Consumer thấy | Đọc tới |
+|---|---|---|
+| `read_uncommitted` (mặc định Java) | Mọi record, kể cả của transaction sẽ abort | HW |
+| `read_committed` | Record không transaction và record đã commit | LSO |
+
+Cách lọc: broker chỉ trả dữ liệu dưới LSO, kèm **danh sách transaction đã abort** trong đoạn đó. Consumer client dùng danh sách này để bỏ record.
+
+Hai hệ quả:
+
+- Offset nhận được **không liên tục** (marker và record bị abort chiếm chỗ). Đừng viết code giả định `offset + 1`.
+- Một transaction bị treo (mở lâu) **giữ LSO đứng yên**: mọi consumer `read_committed` của partition đó dừng lại, kể cả với record không thuộc transaction.
+
+> [!warning] Mặc định khác nhau giữa các client
+> librdkafka, do đó cả `@confluentinc/kafka-javascript`, mặc định `isolation.level=read_committed`. Java client và các CLI mặc định `read_uncommitted`. KafkaJS cũng mặc định chỉ đọc committed.
+
+## 6. Crash ở đâu thì hậu quả gì
 
 ```mermaid
 flowchart TD
-    F["Fetch record<br/>(offset 100-105)"] --> A["Điểm A:<br/>crash trước xử lý"]
-    F --> B["Xử lý xong<br/>(chưa commit)"]
-    B --> C["Điểm B:<br/>crash trước commit"]
-    B --> D["Commit offset 105"]
-    D --> E["Điểm C:<br/>crash sau commit"]
+    F["Fetch offset 100 đến 105"] --> A{"Commit trước hay sau xử lý"}
+    A -- "xử lý rồi commit" --> B["Crash giữa hai bước: đọc lại từ 100, duplicate"]
+    A -- "commit rồi xử lý" --> C["Crash giữa hai bước: đọc từ 106, mất 100 đến 105"]
 ```
 
-| Điểm crash | Consumer restart sẽ đọc lại từ đâu | Hệ quả |
+| Thời điểm crash (xử lý trước, commit sau) | Sau restart | Hậu quả |
 |---|---|---|
-| **A** (trước xử lý) | Từ offset 100 (chưa commit gì) | Không mất, không trùng — record đơn giản là chưa từng được xử lý |
-| **B** (đã xử lý, chưa commit) | Từ offset 100 (commit cũ vẫn còn hiệu lực) | **Duplicate** — record 100-105 bị xử lý lại lần 2, dù lần 1 đã thành công về mặt business logic |
-| **C** (đã commit) | Từ offset 106 | An toàn — record 100-105 không bị xử lý lại |
+| Trước khi xử lý | Đọc từ 100 | Không sao |
+| Xử lý một phần hoặc xong, chưa commit | Đọc từ 100 | Xử lý lại (at-least-once) |
+| Đã commit 106 | Đọc từ 106 | Không sao |
 
-- 📌 Không có cách nào ở read path để consumer "biết chắc" nó đang ở điểm nào khi restart — nó chỉ biết
-  **committed offset cuối cùng**, và luôn fetch lại từ đó. Đây là lý do **at-least-once** (chấp nhận duplicate ở
-  điểm B) là hành vi mặc định an toàn hơn so với cố gắng tránh duplicate bằng cách commit sớm (dễ gây **loss**
-  nếu crash xảy ra giữa lúc xử lý dở dang sau khi đã commit).
-- ⚠️ "Perceived loss" khác "actual loss": nếu downstream (ví dụ ghi DB) **đã ghi xong** nhưng consumer chưa kịp
-  commit rồi crash (điểm B), khi restart nó xử lý lại từ đầu — dữ liệu **không hề mất** ở tầng Kafka (đó là
-  duplicate, không phải loss), nhưng nếu downstream không idempotent, kết quả cuối cùng (2 lần ghi) có thể trông
-  giống như dữ liệu bị sai/mất tính nhất quán — đây là "perceived" vấn đề khác (duplicate xử lý), dễ bị nhầm
-  thành "Kafka làm mất dữ liệu".
+Consumer không thể biết mình chết ở điểm nào: nó chỉ có committed offset. Vì vậy chọn **at-least-once** và làm cho xử lý **idempotent** là mặc định hợp lý.
 
-## ⚙️ Key configs
+> [!note] Mất thật và tưởng là mất
+> "Mất thật": record không bao giờ được xử lý (commit sớm, hết retention trước khi đọc, unclean election). "Tưởng là mất": record đã xử lý hai lần và ghi đè kết quả, hoặc consumer `latest` mới bật nên không thấy dữ liệu cũ. Log vẫn còn record, kiểm tra bằng console consumer trước khi kết luận.
 
-| Config | Ảnh hưởng ở read path | Trade-off | Failure mode khi cấu hình sai |
+### Auto-commit
+
+`enable.auto.commit=true` (mặc định), mỗi `auto.commit.interval.ms` = 5 giây. Với Java client, commit diễn ra **bên trong `poll()` và `close()`**, cho các offset của lần `poll()` trước. Nếu bạn xử lý xong hết rồi mới `poll()` tiếp trên cùng thread thì đó là at-least-once. Nếu đẩy record sang thread khác hoặc không chờ Promise, offset có thể được commit trước khi xử lý xong: **mất dữ liệu**.
+
+Với client librdkafka, auto-commit chạy định kỳ ở nền trên các offset đã "store". Hãy `await` toàn bộ công việc trong handler.
+
+## 7. Đọc từ follower
+
+Mặc định consumer đọc từ leader, nhưng không bắt buộc. Từ Kafka 2.4 (KIP-392), consumer có thể đọc từ replica **cùng rack** để giảm phí truyền giữa các zone:
+
+```properties
+# broker
+broker.rack=az-a
+replica.selector.class=org.apache.kafka.common.replica.RackAwareReplicaSelector
+# consumer
+client.rack=az-a
+```
+
+Đổi lại, follower biết HW trễ hơn leader một chút nên latency cuối-đến-cuối có thể tăng nhẹ.
+
+## 8. Cấu hình
+
+| Config | Mặc định | Ảnh hưởng | Đặt sai thì |
 |---|---|---|---|
-| `fetch.min.bytes` | Broker chờ đủ dữ liệu tối thiểu mới trả FetchResponse | Giảm số round-trip (throughput) vs tăng latency chờ | Đặt quá cao trong topic traffic thấp → consumer chờ lâu vô ích mỗi lần fetch |
-| `fetch.max.bytes` | Giới hạn kích thước tối đa 1 lần fetch | Kiểm soát bộ nhớ/latency mỗi round-trip vs số round-trip cần thiết | Đặt quá nhỏ so với batch trung bình → cần nhiều round-trip hơn mức cần thiết, giảm throughput |
-| `max.poll.records` | Giới hạn số record trả về mỗi lần `poll()` (xử lý ở tầng client, sau khi đã fetch) | Kiểm soát thời gian xử lý mỗi vòng lặp vs số vòng lặp `poll()` cần thiết | Đặt quá lớn → thời gian xử lý 1 lô vượt `max.poll.interval.ms` → rebalance |
-| `isolation.level` | Có lọc bỏ record thuộc transaction chưa commit hay không | An toàn EOS vs có thể thấy "khoảng trống" offset | Dùng `read_uncommitted` khi cần EOS → đọc phải dữ liệu thuộc transaction sẽ bị abort |
+| `fetch.min.bytes` | `1` | Broker chờ đủ dữ liệu mới trả | Cao trên topic vắng: mỗi fetch chờ hết `fetch.max.wait.ms` |
+| `fetch.max.wait.ms` | `500` | Trần thời gian chờ ở broker | |
+| `max.partition.fetch.bytes` | 1 MiB | Trần mỗi partition | Batch đầu lớn hơn vẫn được trả để consumer không kẹt |
+| `fetch.max.bytes` | 50 MiB | Trần mỗi request | Quá nhỏ: nhiều round-trip |
+| `max.poll.records` | `500` | Số record mỗi `poll()`, không đổi lượng fetch | Quá lớn: vượt `max.poll.interval.ms` |
+| `max.poll.interval.ms` | 5 phút | Hạn giữa hai `poll()` | Vượt thì rời group |
+| `enable.auto.commit` | `true` | Commit nền | Mất dữ liệu nếu xử lý bất đồng bộ |
+| `isolation.level` | `read_uncommitted` (Java) | Có thấy dữ liệu chưa commit | Đọc dữ liệu của transaction bị abort |
 
-## 🚨 Failure modes
+## 9. Tự kiểm chứng
 
-| Sự kiện | Điều gì thực sự xảy ra | Hệ quả |
+Đã chạy trên `cp-kafka:7.8.7`. Tạo một transaction mở dở bằng cách `kill` producer đang chạy, rồi đếm record:
+
+```bash
+kafka-console-consumer --bootstrap-server localhost:9092 --topic demo.tx --from-beginning --timeout-ms 6000 | wc -l
+# 37   (read_uncommitted)
+kafka-console-consumer --bootstrap-server localhost:9092 --topic demo.tx --from-beginning --timeout-ms 6000 \
+  --isolation-level read_committed | wc -l
+# 33   (4 record của transaction đang mở bị giữ lại)
+```
+
+Xem lag của một group:
+
+```bash
+kafka-consumer-groups --bootstrap-server localhost:9092 --describe --group demo.g1
+# TOPIC  PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
+```
+
+## 10. Ví dụ TypeScript
+
+Mô phỏng thứ tự commit và xử lý. Chạy được bằng `node sim.ts`:
+
+```ts
+// mô phỏng: crash giữa xử lý và commit
+type Strategy = 'process-then-commit' | 'commit-then-process';
+
+function run(strategy: Strategy, crashAtOffset: number): number[] {
+  const log = [0, 1, 2, 3, 4];
+  let committed = 0;
+  const processed: number[] = [];
+  let crashed = false;
+
+  const consume = (): void => {
+    for (let offset = committed; offset < log.length; offset++) {
+      if (strategy === 'commit-then-process') committed = offset + 1;
+      else processed.push(offset);
+
+      if (offset === crashAtOffset && !crashed) {
+        crashed = true;
+        return; // process chết giữa hai bước
+      }
+
+      if (strategy === 'commit-then-process') processed.push(offset);
+      else committed = offset + 1;
+    }
+  };
+
+  consume();
+  consume(); // restart
+  return processed;
+}
+
+console.log(run('process-then-commit', 2)); // [0, 1, 2, 2, 3, 4]  duplicate
+console.log(run('commit-then-process', 2)); // [0, 1, 3, 4]        mất offset 2
+```
+
+Commit thủ công với `@confluentinc/kafka-javascript` (chưa chạy):
+
+```ts
+import { KafkaJS } from '@confluentinc/kafka-javascript';
+
+const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: ['localhost:9092'] } });
+const consumer = kafka.consumer({
+  kafkaJS: { groupId: 'billing', autoCommit: false, fromBeginning: true },
+});
+
+declare function handleIdempotently(eventId: string, payload: string): Promise<void>;
+
+await consumer.connect();
+await consumer.subscribe({ topics: ['order-events'] });
+await consumer.run({
+  eachMessage: async ({ topic, partition, message }) => {
+    const eventId = message.headers?.eventId?.toString() ?? `${topic}-${partition}-${message.offset}`;
+    await handleIdempotently(eventId, message.value?.toString() ?? '');
+    // commit offset KẾ TIẾP
+    await consumer.commitOffsets([{ topic, partition, offset: (BigInt(message.offset) + 1n).toString() }]);
+  },
+});
+```
+
+Commit sau **mỗi** record đơn giản nhưng tốn một request mỗi record. Hệ tải cao nên commit theo lô.
+
+## 11. Failure mode và cách debug
+
+| Triệu chứng | Nguyên nhân hay gặp | Kiểm tra |
 |---|---|---|
-| Crash giữa process và commit (`enable.auto.commit=true`, auto-commit đã trót commit trước khi xử lý xong) | Offset đã commit dù xử lý dở dang | **Loss về mặt business logic** — record coi như đã xử lý dù chưa thực sự hoàn tất |
-| Crash sau xử lý xong, trước commit thủ công | Consumer restart đọc lại từ offset cũ | **Duplicate** — an toàn hơn loss, nhưng cần downstream idempotent |
-| `max.poll.records` quá lớn, xử lý mỗi record chậm | Tổng thời gian xử lý 1 lô vượt `max.poll.interval.ms` | Coordinator coi consumer "chết", kích hoạt rebalance dù consumer vẫn đang chạy (đau đầu kinh điển) |
-| Dùng `read_uncommitted` cho luồng cần EOS | Consumer thấy cả record thuộc transaction bị abort | Xử lý phải dữ liệu "ma", phá vỡ giả định exactly-once |
+| Lag tăng đều | Xử lý hoặc downstream chậm | Đo thời gian xử lý mỗi record |
+| Một partition lag, các partition khác không | Hot key | [Key design](../03-design-and-architecture/03-key-design.md) |
+| Lag đứng yên, consumer không nhận gì dù LEO tăng | `read_committed` và có transaction treo | `kafka-transactions find-hanging`, `describe-producers` |
+| Xử lý lại một đoạn sau mỗi deploy | Commit chưa kịp trước khi partition bị revoke | Commit trong callback revoke, xử lý idempotent |
+| `OffsetOutOfRange` | Retention đã xoá offset đang cần | Tăng retention, hoặc chấp nhận và chọn `auto.offset.reset` |
+| Consumer lag xa làm chậm cả broker | Đọc dữ liệu cũ từ đĩa, đẩy dữ liệu nóng ra khỏi page cache | Tách job replay, đặt quota |
 
-## 🔍 Debugging hints
+## 12. Lỗi thường gặp
 
-- Lag tăng liên tục nhưng broker/network không có dấu hiệu bất thường → nghi ngờ **process time** phía consumer
-  tăng (gọi API chậm, GC pause, downstream nghẽn) — kiểm tra thời gian giữa 2 lần `poll()` liên tiếp trong log
-  ứng dụng.
-- Thấy record bị xử lý lặp lại đúng 1 lô sau mỗi lần consumer restart → kiểm tra chiến lược commit (đang dùng
-  auto-commit hay manual commit sau xử lý?) — dấu hiệu điển hình của crash ở "Điểm B" trong Diagram 2.
-- Thấy "khoảng trống" trong offset đã xử lý (offset không liên tục) dù không có lỗi gì → kiểm tra
-  `isolation.level=read_committed` có đang lọc bỏ record thuộc transaction bị abort không — đây là hành vi bình
-  thường, không phải lỗi.
-- Rebalance xảy ra dù consumer "trông vẫn chạy bình thường" trong log → so `max.poll.records` × thời gian xử lý
-  trung bình mỗi record với `max.poll.interval.ms`.
+❌ Commit offset của record vừa xử lý (`message.offset`). Restart sẽ đọc lại record đó.
 
-## 🧪 Mini scenarios
+✅ Commit `offset + 1`.
 
-**Scenario 1 — Slow processing:**
-Consumer group xử lý event `OrderCreated` bằng cách gọi 1 API bên ngoài (trung bình 300ms/record).
-`max.poll.records=500` → mỗi lô mất tới 150 giây để xử lý xong, vượt xa `max.poll.interval.ms` mặc định (300
-giây thì vẫn ổn, nhưng nếu API chậm hơn nữa hoặc `max.poll.records` cao hơn sẽ vượt ngưỡng) → rebalance xảy ra
-giữa chừng, một phần lô đang xử lý bị xử lý lại bởi consumer khác sau khi partition được assign lại. ❌ Fix:
-giảm `max.poll.records` hoặc tăng `max.poll.interval.ms` cho phù hợp với tốc độ xử lý thực tế.
+❌ `eachMessage` không `await` công việc (fire-and-forget), giữ auto-commit.
 
-**Scenario 2 — Lag tăng do hot partition:**
-Topic có 6 partition nhưng key phân bổ lệch khiến 1 partition nhận 70% traffic. Consumer group có 6 instance,
-mỗi instance xử lý 1 partition — nhưng instance xử lý partition "hot" luôn lag cao hơn hẳn 5 instance còn lại dù
-tổng throughput cả group vẫn ổn. ❌ Vấn đề gốc: phân bổ dữ liệu (partitioning strategy ở producer), không phải
-lỗi ở read path — cần xem lại key design (`../03-design-and-architecture/03-key-design.md`, sẽ mở rộng ở lượt
-sau).
+✅ `await` hết, hoặc tự quản lý offset đã hoàn tất liên tục rồi mới commit.
 
-**Scenario 3 — Commit strategy khác nhau:**
-Team A dùng `enable.auto.commit=true` (mặc định, mỗi 5 giây) cho pipeline ghi log — chấp nhận rủi ro duplicate/
-loss nhỏ vì dữ liệu không quan trọng tuyệt đối. Team B dùng manual `commitSync()` **sau khi** ghi thành công vào
-database cho pipeline thanh toán — chấp nhận throughput thấp hơn (do `commitSync()` là blocking call) để đổi
-lấy đảm bảo "chỉ commit khi chắc chắn đã xử lý xong".
+❌ Lag tăng thì thêm consumer vượt quá số partition.
 
-## 🎤 Interview lens
+✅ Consumer group chỉ dùng tối đa số consumer bằng số partition. Muốn hơn thì tăng partition, xử lý song song theo key, hoặc dùng [share group](04-rebalancing.md).
 
-**"Tại sao Kafka dùng pull thay vì push?"**
-> Trả lời tốt: "Vì pull model chuyển quyền kiểm soát tốc độ tiêu thụ sang phía consumer — consumer tự quyết
-> định khi nào gọi `poll()` và với batch size bao nhiêu, phù hợp với khả năng xử lý thực tế của chính nó. Đổi
-> lại, nếu consumer chậm, hệ quả trực tiếp là **lag tăng** — Kafka không có cơ chế ép dữ liệu chảy nhanh hơn,
-> đây là đánh đổi có chủ đích để giữ broker đơn giản."
+## 13. Mini scenario
 
-**"Offset commit rồi có nghĩa là dữ liệu đã được xử lý an toàn chưa?"**
-> Trả lời tốt: "Không nhất thiết — offset commit chỉ là con trỏ 'tôi đã đọc tới đây', hoàn toàn tách rời khỏi
-> việc business logic có thực sự hoàn tất hay chưa. Nếu dùng auto-commit, offset có thể được commit **trước khi**
-> xử lý xong, dẫn tới rủi ro loss về mặt logic nếu crash xảy ra ngay sau đó. Cách an toàn hơn là commit thủ công
-> sau khi xác nhận xử lý thành công, chấp nhận đổi lại khả năng duplicate khi crash xảy ra giữa xử lý và commit."
+**Xử lý chậm.** Consumer gọi API ngoài trung bình 300 ms mỗi record, `max.poll.records=500`: một lô mất 150 giây, còn dưới hạn 5 phút. Khi API chậm lên 700 ms, lô mất 350 giây, vượt hạn: consumer rời group giữa chừng và lô được xử lý lại. Sửa: giảm `max.poll.records` xuống 100 (70 giây) và đặt timeout cho lời gọi API.
 
-## ✅ Key takeaways
+**Hai chiến lược commit.** Pipeline gom log dùng auto-commit: trùng vài dòng sau crash không sao. Pipeline thanh toán commit sau khi transaction database đã commit, và database có unique key theo `eventId` để lần xử lý lại không trừ tiền hai lần.
 
-- Fetch, process, commit là 3 bước **tách rời tại tầng cơ chế** — Kafka chỉ biết về fetch và commit, process là
-  hộp đen với nó.
-- Pull model đặt trách nhiệm kiểm soát tốc độ vào consumer — hệ quả trực tiếp là **lag** khi consumer không theo
-  kịp, không phải lỗi của Kafka.
-- Broker dùng offset index để đọc gần như hằng số thời gian, không phụ thuộc kích thước log.
-- `isolation.level=read_committed` ẩn hoàn toàn record thuộc transaction bị abort — có thể tạo "khoảng trống"
-  offset, đây là hành vi đúng.
-- Duplicate vs loss ở consumer phụ thuộc **thời điểm crash tương đối so với commit**, không phụ thuộc Kafka.
+## 14. Câu hỏi phỏng vấn
 
-## 🔗 Xem tiếp / Liên kết liên quan
+> [!question]- Vì sao Kafka chọn pull?
+> Consumer tự điều tiết tốc độ, gom batch theo sức của mình, và đọc lại được từ offset bất kỳ. Broker không phải theo dõi khả năng của từng consumer. Long polling tránh việc hỏi rỗng liên tục.
 
-- Tiếp theo: [`03-replication-isr-leader-election.md`](03-replication-isr-leader-election.md) — dữ liệu được
-  bảo vệ khỏi mất mát ra sao trước khi tới được read path.
-- [`04-rebalancing.md`](04-rebalancing.md) — vì sao `poll()` chậm/không đều đặn ảnh hưởng trực tiếp tới group.
-- [`../01-foundation/08-consumer-configs-and-offset-management.md`](../01-foundation/08-consumer-configs-and-offset-management.md)
-  — nền tảng config phía consumer.
-- [`06-exactly-once-idempotence-transactions.md`](06-exactly-once-idempotence-transactions.md) — cơ chế
-  transaction marker đứng sau `isolation.level`.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `lag`, `committed offset`, `current position`.
+> [!question]- Offset đã commit nghĩa là dữ liệu đã xử lý an toàn?
+> Không. Nó chỉ là con số client gửi lên. Ý nghĩa của nó phụ thuộc code commit trước hay sau khi side effect hoàn tất.
+
+> [!question]- Vì sao consumer `read_committed` bị đứng dù producer thường vẫn ghi?
+> Một transaction đang mở giữ LSO. Mọi record sau record đầu tiên của transaction đó chưa được trả, cho tới khi nó commit, abort hoặc hết `transaction.timeout.ms`.
+
+## Tham khảo
+
+- [Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- [Kafka design: consumer, message delivery semantics](https://kafka.apache.org/44/design/design/)
+- [librdkafka configuration](https://github.com/confluentinc/librdkafka/blob/master/CONFIGURATION.md)
+
+---
+
+Bài trước: [Write path](01-write-path.md) · Bài sau: [Replication, ISR, leader election](03-replication-isr-leader-election.md)

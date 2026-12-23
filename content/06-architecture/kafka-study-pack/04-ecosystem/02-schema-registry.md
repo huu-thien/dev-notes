@@ -1,257 +1,233 @@
+---
+title: "Schema Registry"
+status: done
+---
+
 # Schema Registry
 
-## 🎯 Mục tiêu học
+> [!summary] Tóm tắt 30 giây
+> - Broker chỉ thấy bytes. **Schema Registry** là dịch vụ riêng lưu schema và **từ chối schema mới không tương thích**.
+> - Message mang **schema ID**, không mang cả schema.
+> - Mặc định compatibility là `BACKWARD`: consumer mới đọc được dữ liệu cũ, nên **nâng consumer trước**.
+> - Registry kiểm tra **cấu trúc**, không kiểm tra **ý nghĩa**: đổi `amount` từ cent sang USD vẫn lọt.
 
-Sau khi đọc xong, bạn sẽ:
-- Hiểu **bài toán thật sự** Schema Registry giải quyết — không chỉ "nơi lưu schema".
-- Có mental model **schema as contract**: schema ID, compatibility check, evolution mindset.
-- Hiểu tương tác thực tế giữa producer/consumer với registry (không phải Kafka broker tự làm việc này).
-- Nắm rõ **backward/forward/full compatibility** ở góc nhìn production, không chỉ định nghĩa lý thuyết.
-- Biết **operational burden thật**: registry availability, bad schema rollout, governance process.
+## Mục lục
 
-## 📖 Mục lục
+- [1. Vấn đề cần giải quyết](#1-vấn-đề-cần-giải-quyết)
+- [2. Luồng hoạt động và wire format](#2-luồng-hoạt-động-và-wire-format)
+- [3. Subject](#3-subject)
+- [4. Compatibility](#4-compatibility)
+- [5. Dùng từ TypeScript](#5-dùng-từ-typescript)
+- [6. REST API và CI](#6-rest-api-và-ci)
+- [7. Vận hành và governance](#7-vận-hành-và-governance)
+- [8. Lỗi thường gặp](#8-lỗi-thường-gặp)
+- [9. Câu hỏi phỏng vấn](#9-câu-hỏi-phỏng-vấn)
 
-- [Mental model: schema as contract](#-mental-model-schema-as-contract)
-- [Diagram: producer ↔ registry ↔ Kafka ↔ consumer](#️-diagram-producer--registry--kafka--consumer)
-- [Schema ID, compatibility check, evolution mindset](#-schema-id-compatibility-check-evolution-mindset)
-- [Bảng: compatibility mode → protects against what / không](#-bảng-compatibility-mode--protects-against-what--không)
-- [Topic strategy và schema governance](#-topic-strategy-và-schema-governance)
-- [Key mechanics](#-key-mechanics)
-- [Key decisions](#-key-decisions)
-- [Trade-offs](#️-trade-offs)
-- [Failure modes](#-failure-modes)
-- [🔍 Debugging hints](#-debugging-hints)
-- [Operational implications](#-operational-implications)
-- [❌ Anti-patterns](#-anti-patterns)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+## 1. Vấn đề cần giải quyết
 
-## 🧠 Mental model: schema as contract
+Producer và consumer deploy độc lập, dữ liệu thì nằm trong log nhiều ngày. Không có registry, một thay đổi phá vỡ cấu trúc chỉ lộ ra khi consumer parse lỗi ở production. Registry chuyển "quy ước" thành **rào chắn thực thi lúc đăng ký schema**.
 
-Kafka broker **không hiểu và không kiểm tra** cấu trúc dữ liệu bên trong message — với broker, message chỉ là
-byte array. Điều này tạo ra 1 rủi ro thật: nếu không có cơ chế nào khác, **producer có thể đổi cấu trúc dữ liệu
-bất kỳ lúc nào mà consumer không hề biết trước**, và lỗi chỉ lộ ra khi consumer parse thất bại — thường là lúc
-đã ở production.
+Registry không phải một phần của Apache Kafka. Bản phổ biến là Confluent Schema Registry (Confluent Community License); các lựa chọn khác gồm Apicurio Registry, Karapace, AWS Glue Schema Registry. Ba format được hỗ trợ: Avro, Protobuf, JSON Schema (so sánh ở [Schema design](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md)).
 
-Schema Registry giải quyết đúng bài toán này: nó là **nguồn sự thật tập trung** về schema nào được phép tồn tại
-cho 1 topic (hoặc subject), và **thực thi compatibility rule** trước khi cho phép 1 schema mới được đăng ký —
-biến "hy vọng producer/consumer đồng bộ với nhau" thành "hệ thống chủ động chặn thay đổi phá vỡ hợp đồng dữ
-liệu". Đây chính là ý nghĩa của "schema as contract": schema không chỉ mô tả dữ liệu, nó là **hợp đồng giữa các
-team** viết producer và các team viết consumer, được 1 hệ thống trung gian thực thi thay vì dựa vào quy ước
-miệng.
-
-📌 Bối cảnh Avro/Protobuf/JSON Schema và trade-off giữa 3 format đã bàn ở
-[`../03-design-and-architecture/04-schema-design-avro-protobuf-json.md`](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md);
-file này tập trung vào **cơ chế vận hành của registry**, không lặp lại so sánh format.
-
-## 🗺️ Diagram: producer ↔ registry ↔ Kafka ↔ consumer
+## 2. Luồng hoạt động và wire format
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
     participant R as Schema Registry
-    participant K as Kafka topic
+    participant K as Kafka
     participant C as Consumer
-    P->>R: Register/lookup schema
-    R-->>P: Schema ID
-    P->>K: Message = [Schema ID + payload]
-    C->>K: Fetch message
-    C->>R: Resolve Schema ID -> schema
-    R-->>C: Schema definition
-    C->>C: Deserialize using schema
+    P->>R: Đăng ký hoặc tra schema
+    R-->>P: schema ID (cache lại)
+    P->>K: magic byte + ID + payload
+    C->>K: Fetch
+    C->>R: GET schema theo ID (lần đầu)
+    R-->>C: schema (cache lại)
+    C->>C: Deserialize
 ```
 
-- Producer **không nhúng schema đầy đủ** vào mỗi message — chỉ nhúng **Schema ID** (vài byte), giúp tiết kiệm
-  message size đáng kể so với gửi schema kèm mọi message.
-- Consumer dùng Schema ID để **tra cứu schema thực tế** từ registry (có cache phía client để tránh gọi registry
-  mỗi message).
-- Registry là **bên thứ ba độc lập** với cả producer lẫn consumer — không phải Kafka broker, không phải thành
-  phần bắt buộc của Kafka core (Kafka vẫn chạy được không cần registry, nhưng mất khả năng thực thi contract).
+Định dạng mặc định là 1 magic byte `0x00`, 4 byte schema ID (big-endian), rồi payload (Protobuf có thêm danh sách message index trước payload). Confluent Platform 8.x có thêm tuỳ chọn đặt ID trong **header**; mặc định vẫn là tiền tố trong payload.
 
-## 🆔 Schema ID, compatibility check, evolution mindset
+```ts
+function encode(schemaId: number, payload: Buffer): Buffer {
+  const header = Buffer.alloc(5);
+  header.writeUInt8(0, 0);
+  header.writeInt32BE(schemaId, 1);
+  return Buffer.concat([header, payload]);
+}
 
-- Mỗi schema khi đăng ký thành công được cấp 1 **Schema ID duy nhất** — ID này gắn liền với 1 "subject" (thường
-  = tên topic + `-key`/`-value`).
-- Khi producer cố đăng ký 1 schema mới cho subject đã tồn tại, registry **kiểm tra compatibility** với schema
-  cũ (hoặc toàn bộ lịch sử schema, tuỳ compatibility mode) — nếu vi phạm, đăng ký **bị từ chối ngay tại thời
-  điểm producer cố gửi**, không phải lúc consumer đọc và thất bại.
-- 💡 Đây là khác biệt quan trọng so với việc "chỉ định nghĩa compatibility trong tài liệu": registry biến
-  compatibility từ **quy ước** thành **rào chắn kỹ thuật thực thi tại thời điểm ghi**.
-- Mindset evolution đúng: **schema chỉ nên tiến hoá theo hướng được compatibility mode cho phép** (ví dụ thêm
-  field có default, không xoá field bắt buộc) — không phải "sửa gì cũng được miễn registry không chặn", vì một
-  số kiểu thay đổi **registry không đủ khả năng phát hiện** (xem bảng dưới).
+function decode(message: Buffer): { schemaId: number; payload: Buffer } {
+  if (message.length < 5 || message.readUInt8(0) !== 0) {
+    throw new Error(`Unknown magic byte: ${message[0]}`);
+  }
+  return { schemaId: message.readInt32BE(1), payload: message.subarray(5) };
+}
 
-## 📊 Bảng: compatibility mode → protects against what / không
+const bytes = encode(42, Buffer.from('{"id":1}'));
+console.log(bytes.subarray(0, 5).toString('hex')); // 000000002a
+console.log(decode(bytes).schemaId); // 42
+try { decode(Buffer.from('{"id":1}')); }
+catch (e) { console.log((e as Error).message); } // Unknown magic byte: 123
+```
 
-| Compatibility mode | Bảo vệ được | KHÔNG bảo vệ được |
+`123` là ký tự `{`: ai đó ghi JSON trần vào topic mà consumer chờ định dạng registry. Đây là nguyên nhân số một của lỗi "Unknown magic byte".
+
+Cache nghĩa là registry chết **không** làm dừng ngay producer và consumer đang chạy. Nhưng instance mới khởi động, hoặc schema ID chưa từng gặp, sẽ lỗi.
+
+## 3. Subject
+
+Compatibility được kiểm tra **trong một subject**. Schema mới của subject nhận một **version**; mỗi schema có một **ID**.
+
+| Strategy | Subject | Dùng khi |
 |---|---|---|
-| **BACKWARD** | Consumer dùng schema **mới** đọc được dữ liệu ghi bằng schema **cũ** (schema mới thêm field có default, xoá field optional) | Producer cũ (chưa deploy) gửi dữ liệu theo schema cũ trong khi 1 consumer đã bắt buộc field mới không default — cần phối hợp rollout đúng thứ tự |
-| **FORWARD** | Consumer dùng schema **cũ** vẫn đọc được dữ liệu ghi bằng schema **mới** (an toàn khi consumer chưa kịp deploy nhưng producer đã đổi) | Không đảm bảo consumer mới đọc được dữ liệu cũ — ngược hướng với BACKWARD |
-| **FULL** | Cả 2 chiều trên cùng lúc — an toàn nhất khi thứ tự deploy producer/consumer không kiểm soát được | Chi phí ràng buộc cao nhất — nhiều kiểu thay đổi hợp lệ về mặt "ý định nghiệp vụ" sẽ bị từ chối vì không thoả cả 2 chiều |
-| **NONE** | Không gì cả — registry chỉ lưu trữ, không chặn thay đổi nào | Toàn bộ rủi ro breaking change dồn về thời điểm consumer chạy thực tế — mất hoàn toàn giá trị "contract" của registry |
-| **Mọi mode** | Phát hiện lỗi **cấu trúc** (field type đổi không tương thích, field bắt buộc bị xoá) | **Không phát hiện lỗi ý nghĩa nghiệp vụ** — ví dụ đổi đơn vị field `price` từ USD sang cent mà không đổi tên/type field vẫn "compatible" nhưng phá vỡ ý nghĩa dữ liệu hoàn toàn |
+| `TopicNameStrategy` (mặc định) | `<topic>-key`, `<topic>-value` | Một topic một loại event |
+| `RecordNameStrategy` | Tên record đầy đủ | Cùng một loại event đi qua nhiều topic |
+| `TopicRecordNameStrategy` | `<topic>-<tên record>` | Nhiều loại event trong một topic để giữ ordering |
 
-⚠️ Điểm dễ hiểu lầm nhất: **compatibility mode chỉ kiểm tra cấu trúc, không kiểm tra ngữ nghĩa**. Registry không
-thể ngăn 1 thay đổi "hợp lệ về type" nhưng sai hoàn toàn về ý nghĩa nghiệp vụ.
+## 4. Compatibility
 
-## 🏛️ Topic strategy và schema governance
+| Mode | Đảm bảo | Được phép (Avro) | Nâng trước |
+|---|---|---|---|
+| `BACKWARD` (mặc định) | Reader mới đọc data của version **liền trước** | Xoá field, thêm field **có default** | Consumer |
+| `FORWARD` | Reader cũ (liền trước) đọc data mới | Thêm field, xoá field **có default** | Producer |
+| `FULL` | Cả hai chiều | Chỉ thêm hoặc xoá field có default | Bất kỳ |
+| `*_TRANSITIVE` | Như trên, so với **mọi** version | | |
+| `NONE` | Không kiểm tra | Mọi thứ | Tự chịu |
 
-Chiến lược topic (đã bàn ở
-[`../03-design-and-architecture/01-topic-design.md`](../03-design-and-architecture/01-topic-design.md)) và
-schema governance liên hệ chặt với nhau:
+> [!warning] Không transitive thì chỉ so với version liền trước
+> Topic giữ dữ liệu lâu hoặc compacted chứa data của nhiều version cũ. Consumer đọc lại từ đầu cần `BACKWARD_TRANSITIVE`. Tài liệu Confluent khuyến nghị `BACKWARD_TRANSITIVE` cho Protobuf. Kafka Streams chỉ hỗ trợ tiến hoá kiểu backward.
 
-- Nếu topic nhồi nhiều event type không liên quan (anti-pattern "topic quá generic"), subject schema cho topic
-  đó cũng buộc phải dùng **union type phức tạp** hoặc compatibility mode lỏng lẻo hơn cần thiết — governance
-  schema trở nên khó kiểm soát theo đúng tỷ lệ với việc topic design kém.
-- Ngược lại, topic được thiết kế theo ranh giới domain/event type rõ ràng giúp **mỗi subject có 1 schema đơn
-  giản, tiến hoá độc lập**, dễ áp dụng compatibility mode chặt (FULL hoặc BACKWARD) mà không gây xung đột giữa
-  các loại event khác nhau trong cùng topic.
-- 📌 Governance process tối thiểu cần có: schema thay đổi phải qua **review** (không chỉ dựa vào registry tự
-  động chặn structural break), vì registry không bắt được lỗi ngữ nghĩa; nên có **1 owner rõ ràng cho mỗi
-  subject** — tránh tình trạng nhiều team cùng sửa 1 schema mà không ai chịu trách nhiệm cuối cùng.
+Mô hình rút gọn để thấy quy tắc (record phẳng, không xét type promotion, alias, union):
 
-## 🧭 Key mechanics
+```ts
+type Field = { name: string; type: string; default?: unknown };
+type Schema = Field[];
 
-- Message chỉ mang **Schema ID**, không mang schema đầy đủ — registry là nơi tra cứu ID → schema thực tế.
-- Compatibility check diễn ra **tại thời điểm producer đăng ký schema mới**, không phải tại thời điểm consumer
-  đọc dữ liệu.
-- Compatibility mode là cấu hình theo **subject** (thường ánh xạ 1-1 với topic + key/value), không phải cấu
-  hình toàn cục bắt buộc giống nhau cho mọi topic.
+function canRead(reader: Schema, writer: Schema): string[] {
+  const problems: string[] = [];
+  for (const r of reader) {
+    const w = writer.find((f) => f.name === r.name);
+    if (!w && !('default' in r)) problems.push(`thiếu "${r.name}" và không có default`);
+    if (w && w.type !== r.type) problems.push(`"${r.name}": ${w.type} -> ${r.type}`);
+  }
+  return problems;
+}
 
-## 🧭 Key decisions
+const backward = (next: Schema, prev: Schema) => canRead(next, prev); // reader mới, data cũ
+const forward = (next: Schema, prev: Schema) => canRead(prev, next); // reader cũ, data mới
 
-1. **Chọn compatibility mode theo mức độ kiểm soát được thứ tự rollout** producer/consumer: nếu không kiểm
-   soát được ai deploy trước, chọn FULL; nếu luôn deploy consumer trước, BACKWARD đã đủ an toàn.
-2. **Không để compatibility mode = NONE trong production** trừ khi có lý do rất đặc thù (ví dụ giai đoạn
-   prototype nội bộ, chưa có consumer thật) — vì mất hoàn toàn giá trị contract.
-3. **Gắn schema governance với topic ownership**: mỗi subject nên có 1 team chịu trách nhiệm rõ ràng, thay đổi
-   schema phải qua review của chính team đó dù registry có chặn được structural break hay không.
-4. **Không coi registry compatibility check là đủ để an toàn** — vẫn cần review ngữ nghĩa cho các thay đổi có
-   vẻ "hợp lệ về type" nhưng đổi ý nghĩa dữ liệu.
+const v1: Schema = [{ name: 'id', type: 'string' }, { name: 'amount', type: 'long' }];
+const addWithDefault: Schema = [...v1, { name: 'tier', type: 'string', default: 'none' }];
+const addRequired: Schema = [...v1, { name: 'tier', type: 'string' }];
+const removeAmount: Schema = [v1[0]!];
 
-## ⚖️ Trade-offs
+for (const [label, next] of Object.entries({ addWithDefault, addRequired, removeAmount })) {
+  console.log(label, { BACKWARD: backward(next, v1).length === 0, FORWARD: forward(next, v1).length === 0 });
+}
+// addWithDefault { BACKWARD: true, FORWARD: true }
+// addRequired { BACKWARD: false, FORWARD: true }
+// removeAmount { BACKWARD: true, FORWARD: false }
+```
 
-- ✅ Registry giúp phát hiện breaking change **sớm, tại thời điểm ghi**, giảm rủi ro so với phát hiện lúc
-  consumer parse thất bại ở production.
-  ❌ Đổi lại: thêm 1 thành phần hạ tầng phải vận hành (availability, backup, scaling) — registry chết ảnh hưởng
-  cả producer lẫn consumer nếu client không cache tốt.
-- ✅ Compatibility mode chặt (FULL) → an toàn tối đa cho rollout không kiểm soát thứ tự.
-  ❌ Đổi lại: nhiều thay đổi "hợp lý về nghiệp vụ" (ví dụ đổi tên field kèm ý nghĩa mới hoàn toàn) sẽ bị từ chối
-  hoặc buộc phải làm theo cách vòng (thêm field mới, giữ field cũ song song) — tăng entropy schema theo thời
-  gian nếu không dọn dẹp định kỳ.
-- ✅ Schema ID nhỏ gọn trong message → tiết kiệm message size so với nhúng schema đầy đủ.
-  ❌ Đổi lại: consumer **phụ thuộc registry available** để giải mã (trừ khi cache đủ tốt) — tạo thêm 1 điểm phụ
-  thuộc runtime.
+Những gì compatibility **không** bảo vệ:
 
-## 🚨 Failure modes
+- **Ngữ nghĩa**: đổi đơn vị, đổi ý nghĩa của `status` mà giữ tên và kiểu (hoặc đổi sang kiểu được phép promote, ví dụ Avro `int` sang `double`).
+- **Chiều ngược lại của mode**: `BACKWARD` không hứa consumer cũ đọc được data mới. Ai deploy producer trước là có thể làm vỡ consumer.
+- **Enum**: thêm symbol làm reader cũ lỗi nếu enum không khai báo `default`.
+- **Ghi vòng qua registry**: producer không dùng serializer của registry vẫn ghi được bytes bất kỳ. Broker-side schema validation là tính năng của Confluent Server, và chỉ kiểm tra ID chứ không parse payload.
 
-| Sự kiện | Nguyên nhân | Hệ quả |
-|---|---|---|
-| Producer không gửi được message mới | Schema mới vi phạm compatibility mode hiện tại của subject | Producer báo lỗi ngay tại thời điểm gửi — cần sửa schema hoặc điều chỉnh compatibility mode có chủ đích (không nên hạ mode chỉ để "cho qua") |
-| Consumer crash hàng loạt dù schema "compatible" | Thay đổi hợp lệ về structure nhưng sai về ngữ nghĩa (đổi đơn vị, đổi ý nghĩa field mà không đổi type) | Registry không chặn được — lỗi logic nghiệp vụ âm thầm lan tới toàn bộ consumer |
-| Consumer không đọc được message dù registry còn nguyên | Registry tạm thời **không available** và client không có cache đủ cho Schema ID mới xuất hiện | Consumer treo hoặc lỗi cho tới khi registry phục hồi |
-| Nhiều team override compatibility check bằng cách hạ mode | Áp lực deadline, muốn deploy nhanh 1 thay đổi bị từ chối | Compatibility mode bị nới lỏng vĩnh viễn, mất dần giá trị bảo vệ ban đầu của registry cho toàn bộ subject |
+Cần thay đổi phá vỡ thật sự: tạo topic mới (`order.events.v2`), ghi song song hoặc chuyển đổi, chuyển consumer, rồi bỏ topic cũ.
 
-## 🔍 Debugging hints
+## 5. Dùng từ TypeScript
 
-- Producer báo lỗi đăng ký schema → xem chính xác **compatibility mode** đang áp dụng cho subject và schema
-  version trước đó, đừng đoán — dùng API registry để lấy lịch sử schema của subject.
-- Consumer lỗi deserialize dù registry báo "compatible" → nghi ngờ **lỗi ngữ nghĩa** (đổi ý nghĩa field không
-  đổi type) trước, vì registry không bắt được loại lỗi này.
-- Consumer treo bất thường → kiểm tra **registry availability** và cấu hình cache/timeout phía client trước khi
-  nghi ngờ dữ liệu.
-- Nhiều team báo "schema của tôi bị conflict" → dấu hiệu thiếu ownership rõ ràng cho subject, cần rà lại
-  governance process chứ không chỉ sửa kỹ thuật.
+Thư viện chính thức: `@confluentinc/schemaregistry` cùng `@confluentinc/kafka-javascript`. Đoạn sau theo README của thư viện, **chưa chạy** (không có registry trong môi trường kiểm chứng).
 
-## 🧱 Operational implications
+```ts
+import { KafkaJS } from '@confluentinc/kafka-javascript';
+import {
+  SchemaRegistryClient, SerdeType, AvroSerializer, AvroDeserializer,
+} from '@confluentinc/schemaregistry';
 
-- **Registry availability**: registry cần replication/HA tương xứng mức độ quan trọng — nếu mọi consumer phụ
-  thuộc registry để deserialize và không cache tốt, registry downtime lan thành downtime toàn hệ thống tiêu
-  thụ dữ liệu.
-- **Bad schema rollout**: cần rollback plan rõ ràng — vì Schema ID cũ **vẫn tồn tại vĩnh viễn** trong lịch sử,
-  không thể "xoá" 1 schema đã từng dùng để ghi dữ liệu thật mà không ảnh hưởng khả năng đọc lại dữ liệu cũ.
-- **Governance process**: cần quy trình review schema thay đổi tách biệt khỏi compatibility check tự động —
-  vì registry không đủ để bắt lỗi ngữ nghĩa, con người vẫn phải review ý nghĩa thay đổi.
+const registry = new SchemaRegistryClient({ baseURLs: ['http://localhost:8081'] });
+const serializer = new AvroSerializer(registry, SerdeType.VALUE, { useLatestVersion: true });
+const deserializer = new AvroDeserializer(registry, SerdeType.VALUE, {});
 
-## ❌ Anti-patterns
+export async function publish(producer: KafkaJS.Producer, order: { id: string; amount: number }) {
+  const value = await serializer.serialize('orders', order);
+  await producer.send({ topic: 'orders', messages: [{ key: order.id, value }] });
+}
 
-### ❌ Không có schema governance
-**Biểu hiện:** để compatibility mode NONE hoặc mỗi team tự ý đăng ký schema mới không qua review, không ai chịu
-trách nhiệm chủ subject.
-**Tại sao người ta hay làm vậy:** giai đoạn đầu ít consumer, "để sau tính" tưởng chừng vô hại.
-**Tại sao nó là vấn đề:** khi số lượng consumer tăng, breaking change không được kiểm soát sẽ phá vỡ nhiều
-consumer cùng lúc mà không ai lường trước — chi phí sửa lúc này lớn hơn nhiều so với thiết lập governance sớm.
-**Thay vào đó nên làm:** ✅ Thiết lập compatibility mode phù hợp và process review ngay từ khi có consumer thứ
-2, không đợi tới khi "đủ lớn mới cần governance".
+export const read = (value: Buffer) => deserializer.deserialize('orders', value);
+```
 
-### ❌ Breaking change không có rollout plan
-**Biểu hiện:** deploy producer với schema mới trước, giả định consumer sẽ "tự update sau".
-**Tại sao người ta hay làm vậy:** producer team không kiểm soát được lịch deploy của các consumer team khác,
-hoặc đánh giá thấp mức độ ảnh hưởng.
-**Tại sao nó là vấn đề:** với compatibility mode không đủ chặt cho thứ tự rollout thực tế, consumer cũ có thể
-crash/parse sai ngay khi producer mới bắt đầu gửi dữ liệu — ảnh hưởng lan rộng không kiểm soát được thời điểm.
-**Thay vào đó nên làm:** ✅ Xác định rõ thứ tự rollout bắt buộc theo compatibility mode đang dùng (BACKWARD →
-deploy consumer trước; FORWARD → deploy producer trước), truyền thông rõ với các team tiêu thụ trước khi thay
-đổi.
+`useLatestVersion: true` nghĩa là ứng dụng **không tự đăng ký** schema, mà dùng version đã được pipeline CI đăng ký. Đó là cách nên làm ở production: tắt tự đăng ký để một bản build thử không đổi hợp đồng dữ liệu.
 
-### ❌ Nghĩ registry tự giải quyết hết compatibility mess
-**Biểu hiện:** tin rằng "registry báo compatible = an toàn tuyệt đối", bỏ qua review ngữ nghĩa.
-**Tại sao người ta hay làm vậy:** registry cho cảm giác "đã có công cụ tự động kiểm tra", dễ sinh chủ quan.
-**Tại sao nó là vấn đề:** registry chỉ kiểm tra cấu trúc, không kiểm tra ý nghĩa — nhiều lỗi nghiêm trọng nhất
-(đổi đơn vị, đổi ý nghĩa field) vẫn lọt qua hoàn toàn.
-**Thay vào đó nên làm:** ✅ Coi compatibility check là **lớp bảo vệ đầu tiên**, không phải lớp bảo vệ duy nhất —
-vẫn cần review ngữ nghĩa cho thay đổi có ảnh hưởng nghiệp vụ.
+## 6. REST API và CI
 
-## 🧪 Mini scenarios
+```bash
+curl http://localhost:8081/subjects
+curl http://localhost:8081/subjects/orders-value/versions/latest
 
-**Scenario 1 — Consumer cũ / producer mới:**
-Producer thêm field `loyaltyTier` (có default `"none"`) vào schema `OrderPlaced`, dùng compatibility mode
-BACKWARD. Consumer cũ chưa update vẫn đọc bình thường vì field mới có default — không có gián đoạn, đúng như kỳ
-vọng của BACKWARD compatibility.
+# Kiểm tra trước khi merge
+curl -X POST -H 'Content-Type: application/vnd.schemaregistry.v1+json' \
+  http://localhost:8081/compatibility/subjects/orders-value/versions/latest \
+  -d @candidate.json   # {"schema": "<schema đã escape>", "schemaType": "AVRO"}
 
-**Scenario 2 — Bad schema deployment:**
-1 kỹ sư vội deploy thay đổi field `amount` từ kiểu `int` (đơn vị cent) sang `double` (đơn vị USD) nhưng **giữ
-nguyên tên field** `amount`. Registry chấp nhận vì kiểu số vẫn "tương thích kỹ thuật" ở một số compatibility
-mode, nhưng toàn bộ consumer tính toán dựa trên giả định `amount` là cent bị sai lệch giá trị x100 — đây là ví
-dụ điển hình lỗi ngữ nghĩa registry không bắt được, chỉ phát hiện được qua review hoặc production incident.
+# Đặt mode cho một subject
+curl -X PUT -H 'Content-Type: application/vnd.schemaregistry.v1+json' \
+  http://localhost:8081/config/orders-value -d '{"compatibility":"FULL_TRANSITIVE"}'
+```
 
-**Scenario 3 — Nhiều team cùng dùng chung event contract:**
-3 team (Order, Shipping, Billing) cùng tiêu thụ topic `order.events` với subject schema chung. Team Order muốn
-đổi field `status` từ enum sang string tự do để linh hoạt hơn — thay đổi này về mặt kỹ thuật có thể "compatible"
-tuỳ mode, nhưng phá vỡ giả định của Team Billing đang switch-case cứng trên tập giá trị enum cố định. Vấn đề chỉ
-được phát hiện nhờ **process review governance có sự tham gia của Billing team**, không phải nhờ registry tự
-động.
+Đặt bước compatibility check vào CI của repo chứa schema, đăng ký schema khi merge.
 
-## 🎤 Interview lens
+Từ Confluent Platform 8.4 có thêm Logical Types (khai báo schema bằng kiểu SQL), compatibility policy `LOGICAL`, data quality rule nhúng trong schema và liên kết topic với subject tường minh. Chưa chạy thử; một số phần thuộc gói trả phí, hãy kiểm tra license.
 
-**"Schema Registry giải quyết bài toán gì mà bản thân Kafka không giải quyết được?"**
-> Câu trả lời yếu: "Nó lưu schema." Câu trả lời tốt: Kafka broker không hiểu cấu trúc message; registry biến
-> schema thành **hợp đồng được thực thi tại thời điểm ghi** (compatibility check khi đăng ký), thay vì để lỗi
-> cấu trúc lộ ra khi consumer parse thất bại ở production.
+## 7. Vận hành và governance
 
-**"Compatibility mode BACKWARD nghĩa là gì, và nó không bảo vệ được điều gì?"**
-> Câu trả lời tốt cần nêu đúng 2 vế: (1) consumer mới đọc được dữ liệu cũ; (2) **không** đảm bảo producer cũ
-> (chưa deploy) tương thích với consumer đã yêu cầu field mới không default — và quan trọng hơn, **không bắt
-> được lỗi ngữ nghĩa** dù cấu trúc hợp lệ.
+- Dữ liệu schema nằm trong topic `_schemas`: **1 partition, compacted**, replication factor 3. Không đổi sang `delete`: mất schema là mất khả năng đọc dữ liệu.
+- Chạy ít nhất 2 instance. Một instance làm leader nhận ghi, instance nào cũng phục vụ đọc.
+- Xoá có hai mức: soft delete (ẩn khỏi danh sách, ID vẫn tra được) và hard delete (xoá hẳn). Đừng hard delete schema mà dữ liệu trên topic còn dùng.
+- Mỗi subject có **một đội sở hữu**. Thay đổi schema qua code review, có người bên consumer nếu đổi ý nghĩa.
+- Bật xác thực và phân quyền cho API ghi.
 
-## ✅ Key takeaways
+## 8. Lỗi thường gặp
 
-- Schema Registry biến schema thành **contract được thực thi**, không chỉ là tài liệu tham khảo — compatibility
-  check diễn ra tại thời điểm producer đăng ký schema mới.
-- Message chỉ mang Schema ID; registry là nơi tra cứu — tạo thêm 1 điểm phụ thuộc runtime cần cache/HA phù hợp.
-- Compatibility mode chỉ bảo vệ được lỗi **cấu trúc**, không bảo vệ được lỗi **ngữ nghĩa** — governance process
-  bằng con người vẫn bắt buộc.
-- Chọn compatibility mode dựa trên khả năng kiểm soát thứ tự rollout producer/consumer thực tế của tổ chức, không
-  chọn mặc định theo thói quen.
-- Registry availability là single point of failure tiềm ẩn cho toàn bộ hệ tiêu thụ dữ liệu nếu client không cache
-  tốt.
+❌ Hạ compatibility xuống `NONE` để "cho qua" khi bị từ chối, rồi quên đặt lại.
+✅ Sửa schema (thêm field mới có default, giữ field cũ) hoặc tạo topic version mới.
 
-## 🔗 Xem tiếp / Liên kết liên quan
+❌ Deploy producer trước khi mode là `BACKWARD`.
+✅ `BACKWARD`: consumer trước. `FORWARD`: producer trước.
 
-- Tiếp theo: [`03-kafka-streams.md`](03-kafka-streams.md) — stream processing cũng phụ thuộc schema nhất quán.
-- [`../03-design-and-architecture/04-schema-design-avro-protobuf-json.md`](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md)
-  — so sánh Avro/Protobuf/JSON Schema chi tiết.
-- [`01-kafka-connect.md`](01-kafka-connect.md) — connector cũng tương tác với registry khi serialize/deserialize.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.
+❌ Đổi tên field và coi như đổi tên.
+✅ Với Avro đó là xoá một field và thêm một field khác. Dùng `aliases` hoặc quy trình thêm, chuyển, bỏ. Với Protobuf tên đổi được nhưng **không tái sử dụng field number**, dùng `reserved`.
+
+❌ Tin "registry báo compatible nghĩa là an toàn".
+✅ Đó là lớp đầu. Thay đổi ngữ nghĩa cần review và contract test.
+
+❌ Để mọi môi trường tự đăng ký schema.
+✅ Chỉ CI đăng ký ở môi trường dùng chung.
+
+## 9. Câu hỏi phỏng vấn
+
+> [!question]- Schema Registry giải quyết điều gì Kafka không làm được?
+> Broker không hiểu cấu trúc message. Registry giữ lịch sử schema và chặn thay đổi không tương thích ngay lúc đăng ký, trước khi dữ liệu hỏng vào topic.
+
+> [!question]- BACKWARD và FORWARD khác nhau thế nào, nâng bên nào trước?
+> BACKWARD: schema mới đọc được data cũ, nâng consumer trước. FORWARD: schema cũ đọc được data mới, nâng producer trước. FULL: thứ tự nào cũng được.
+
+> [!question]- Registry sập thì chuyện gì xảy ra?
+> Client đã cache schema vẫn chạy. Client mới khởi động hoặc gặp ID mới sẽ lỗi, và không đăng ký được schema mới.
+
+> [!question]- Vì sao không nhúng schema vào từng message?
+> Tốn băng thông và lưu trữ, nhất là message nhỏ. ID 4 byte cộng cache rẻ hơn nhiều.
+
+## Tham khảo
+
+- [Schema Registry](https://docs.confluent.io/platform/current/schema-registry/index.html)
+- [Schema evolution and compatibility](https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html)
+- [Wire format](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html)
+- [confluent-kafka-javascript](https://github.com/confluentinc/confluent-kafka-javascript)
+
+---
+
+← [Kafka Connect](01-kafka-connect.md) · [Kafka Streams](03-kafka-streams.md) →

@@ -1,191 +1,165 @@
-# Cheatsheet — Tra cứu nhanh Kafka
+---
+title: "Cheatsheet Kafka"
+status: done
+---
 
-## 🎯 Mục tiêu học
-Đây là bảng tra cứu nhanh, **không phải lesson**. Dùng khi cần nhớ lại một khái niệm cốt lõi trong 10 giây,
-trước khi vào cuộc họp design, trước interview, hoặc khi đang debug và cần refresh mental model. Muốn hiểu sâu
-"vì sao" → theo link về file gốc.
+# Cheatsheet Kafka
 
-## 📖 Mục lục
-- [Core objects](#-core-objects)
-- [Producer](#-producer)
-- [Consumer & consumer group](#-consumer--consumer-group)
-- [Ordering & delivery semantics](#-ordering--delivery-semantics)
-- [Retention vs compaction](#-retention-vs-compaction)
-- [Replication / ISR](#-replication--isr)
-- [Lag & backpressure](#-lag--backpressure)
-- [Schema & compatibility](#-schema--compatibility)
-- [Retry / DLQ / idempotency](#-retry--dlq--idempotency)
-- [Ecosystem tools](#-ecosystem-tools)
-- [Key operational signals](#-key-operational-signals)
-- [When Kafka is good / overkill](#-when-kafka-is-good--overkill)
+> [!summary] Tóm tắt 30 giây
+> Trang tra cứu, không phải bài học. Số liệu là mặc định của **Apache Kafka 4.4**. Muốn hiểu vì sao thì theo link.
 
-## 🧱 Core objects
+## Mục lục
 
-| Khái niệm | Một câu | Nếu chỉ nhớ 1 điều |
+- [1. Khái niệm lõi](#1-khái-niệm-lõi)
+- [2. Producer](#2-producer)
+- [3. Consumer](#3-consumer)
+- [4. Delivery và ordering](#4-delivery-và-ordering)
+- [5. Replication và retention](#5-replication-và-retention)
+- [6. Lệnh CLI](#6-lệnh-cli)
+- [7. Tín hiệu vận hành](#7-tín-hiệu-vận-hành)
+- [8. Ecosystem và schema](#8-ecosystem-và-schema)
+
+## 1. Khái niệm lõi
+
+| Khái niệm | Một câu | Nhớ kỹ |
 |---|---|---|
-| Topic | Đơn vị logic chứa message, chia thành partition | Topic không đảm bảo order — **partition** mới đảm bảo |
-| Partition | Đơn vị vật lý, append-only log, là unit của parallelism và ordering | Ordering chỉ tồn tại **trong 1 partition** |
-| Offset | Vị trí message trong 1 partition | Offset không unique toàn topic, chỉ unique trong partition |
-| Consumer group | Tập consumer chia nhau partition để scale đọc | 1 partition chỉ được đọc bởi 1 consumer/group tại 1 thời điểm |
-| Broker | Node lưu trữ + phục vụ read/write cho partition nó là leader | Leader mới nhận write, follower chỉ replicate |
+| Topic | Tên logic của một luồng, chia thành partition | Topic không đảm bảo thứ tự |
+| Partition | Append-only log, đơn vị song song và thứ tự | Tăng được, không giảm được |
+| Offset | Vị trí trong một partition | Chỉ duy nhất trong partition |
+| Consumer group | Consumer chia nhau partition | Mỗi partition một consumer trong group |
+| Share group | Nhiều consumer cùng lấy record, ack từng cái | Kafka 4.2+, không giữ thứ tự xử lý |
+| Leader, follower | Leader nhận ghi, follower chép | Consumer có thể đọc follower gần nếu cấu hình |
+| Controller | Quản lý metadata bằng KRaft | ZooKeeper đã bị xoá từ 4.0 |
 
-📎 Sâu hơn: [`01-foundation/02-topics-partitions-offsets.md`](../01-foundation/02-topics-partitions-offsets.md),
-[`01-foundation/06-consumer-groups.md`](../01-foundation/06-consumer-groups.md)
+```mermaid
+flowchart LR
+    P["Producer"] -->|"hash(key)"| T["Topic: 3 partition"]
+    T --> A["Group A: 3 consumer"]
+    T --> B["Group B: 1 consumer"]
+```
 
-## 📤 Producer
+[Topics, partitions, offsets](../01-foundation/02-topics-partitions-offsets.md) · [Consumer groups](../01-foundation/06-consumer-groups.md)
 
-| Config | Mặc định | Khi nào đổi | Trả giá gì |
-|---|---|---|---|
-| `acks` | `all` (từ Kafka mới) | Hạ xuống `1`/`0` để giảm latency | Tăng rủi ro mất message nếu leader crash trước khi replicate |
-| `enable.idempotence` | `true` (Kafka mới) | Hiếm khi tắt | Tắt → mất bảo vệ duplicate do retry |
-| `linger.ms` | `0` | Tăng để gom batch, tăng throughput | Tăng latency mỗi message |
-| `batch.size` | 16KB | Tăng nếu throughput cao, message nhỏ | Tăng memory buffer phía producer |
-| `compression.type` | `none` | Bật `lz4`/`zstd` nếu network/disk là bottleneck | Tốn CPU nén ở producer, giải nén ở consumer |
-| `max.in.flight.requests.per.connection` | 5 | Giữ `≤5` khi bật idempotence để giữ order | `>5` + idempotence có thể phá thứ tự khi retry |
+## 2. Producer
 
-**Most dangerous misunderstanding:** `acks=all` không có nghĩa là "an toàn tuyệt đối" — nó chỉ đảm bảo ghi tới
-tất cả replica trong ISR. Nếu `min.insync.replicas=1` và ISR co lại còn 1, `acks=all` vẫn có thể mất dữ liệu khi
-node đó chết.
-
-📎 Sâu hơn: [`01-foundation/07-producer-configs-and-delivery-behavior.md`](../01-foundation/07-producer-configs-and-delivery-behavior.md),
-[`02-core-internals/01-write-path.md`](../02-core-internals/01-write-path.md)
-
-## 📥 Consumer & consumer group
-
-| Config | Mặc định | Khi nào đổi | Trả giá gì |
-|---|---|---|---|
-| `session.timeout.ms` | 45s (bản mới) | Giảm để phát hiện chết nhanh hơn | Giảm quá thấp → false positive, rebalance storm |
-| `max.poll.interval.ms` | 5 phút | Tăng nếu xử lý mỗi batch lâu | Tăng quá cao → chậm phát hiện consumer treo thật |
-| `max.poll.records` | 500 | Giảm nếu xử lý nặng/chậm | Giảm quá thấp → overhead poll tăng, throughput giảm |
-| `enable.auto.commit` | `true` | Tắt để tự kiểm soát commit (thường nên tắt trong production nghiêm túc) | Phải tự quản lý commit đúng chỗ, sai dễ gây duplicate/mất update |
-| `isolation.level` | `read_uncommitted` | Đổi `read_committed` khi có producer dùng transaction | Có thể tăng latency đọc (chờ transaction commit) |
-
-**Most dangerous misunderstanding:** Thêm consumer vào group **không tăng parallelism vượt quá số partition**.
-Consumer thứ N+1 khi đã có N partition sẽ ngồi không (idle).
-
-📎 Sâu hơn: [`01-foundation/08-consumer-configs-and-offset-management.md`](../01-foundation/08-consumer-configs-and-offset-management.md),
-[`01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
-
-## 🔀 Ordering & delivery semantics
-
-| Semantics | Đảm bảo gì | Cái giá phải trả |
+| Config | Mặc định | Ghi chú |
 |---|---|---|
-| At-most-once | Không duplicate, có thể mất | Commit trước khi xử lý xong → mất khi crash giữa chừng |
-| At-least-once | Không mất, có thể duplicate | Phải tự xử lý idempotency ở consumer/application |
-| Exactly-once (EOS) | Không mất, không duplicate — **chỉ trong phạm vi Kafka-to-Kafka** | Không bảo vệ side effect ra ngoài Kafka (DB, API call, email) |
+| `acks` | `all` | `1` hoặc `0` nhanh hơn, có thể mất |
+| `enable.idempotence` | `true` | Cần `acks=all`, in-flight ≤ 5 |
+| `linger.ms` | `5` (trước 4.0 là `0`) | Tăng để batch lớn hơn |
+| `batch.size` | `16384` | Theo từng partition |
+| `compression.type` | `none` | `lz4`, `zstd` thường đáng thử |
+| `delivery.timeout.ms` | `120000` | Trần tổng cho một lần gửi kể cả retry |
+| `buffer.memory`, `max.block.ms` | 32 MB, 60 s | Buffer đầy thì `send` chặn |
+| `max.request.size` | `1048576` | So với giới hạn của broker và topic |
 
-**Nếu bạn chỉ nhớ 1 điều về ordering:** Kafka đảm bảo order **trong 1 partition**, không có "global ordering"
-tự nhiên toàn topic. Muốn global order → phải chấp nhận 1 partition (mất parallelism).
+Mặc định trên là của Java client. KafkaJS và librdkafka khác ở nhiều giá trị, đặc biệt idempotence.
 
-📎 Sâu hơn: [`01-foundation/10-ordering-delivery-semantics.md`](../01-foundation/10-ordering-delivery-semantics.md),
-[`03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md`](../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md)
+## 3. Consumer
 
-## 🗄️ Retention vs compaction
-
-| | Retention (time/size-based) | Compaction |
+| Config | Mặc định | Ghi chú |
 |---|---|---|
-| Giữ lại gì | Message trong N ngày/N bytes gần nhất | Bản ghi **mới nhất theo mỗi key** |
-| Xoá gì | Message cũ hơn ngưỡng, bất kể key | Bản ghi cũ hơn của **cùng key** (bản mới đã ghi đè) |
-| Dùng khi nào | Event log, audit trail, stream xử lý theo thời gian | Changelog, "current state" theo key (VD: KTable, CDC snapshot) |
-| Nguy hiểm nếu hiểu sai | — | Tưởng compaction giữ lịch sử đầy đủ → mất event đã bị nén |
+| `group.protocol` | `classic` | `consumer` là giao thức mới (KIP-848, GA từ 4.0) |
+| `enable.auto.commit` | `true` | Tắt khi cần kiểm soát thời điểm commit |
+| `auto.offset.reset` | `latest` | `earliest`, `none`, hoặc `by_duration:<d>` (4.0+) |
+| `max.poll.records` | `500` | Giảm khi mỗi record xử lý lâu |
+| `max.poll.interval.ms` | `300000` | Vượt thì bị loại khỏi group |
+| `session.timeout.ms` | `45000` | Với `group.protocol=consumer` do broker quyết định |
+| `heartbeat.interval.ms` | `3000` | Như trên |
+| `partition.assignment.strategy` | Range, CooperativeSticky | Chỉ cho `classic` |
+| `isolation.level` | `read_uncommitted` | `read_committed` khi đọc dữ liệu transaction |
 
-**Most dangerous misunderstanding:** Retention và compaction **không loại trừ nhau** và **không phải cùng một
-cơ chế** — một topic có thể bật cả hai (`compact,delete`). Tưởng compaction = "retention dài hơn" là sai.
+## 4. Delivery và ordering
 
-📎 Sâu hơn: [`01-foundation/11-retention-compaction.md`](../01-foundation/11-retention-compaction.md)
-
-## 🔁 Replication / ISR
-
-| Khái niệm | Ý nghĩa | Nguy hiểm nếu hiểu sai |
+| Semantics | Cách đạt | Rủi ro |
 |---|---|---|
-| Leader | Broker duy nhất nhận read/write cho 1 partition | Không load-balance read qua follower (mặc định) |
-| Follower | Replicate dữ liệu từ leader | Follower lag → có thể bị loại khỏi ISR |
-| ISR (In-Sync Replicas) | Tập hợp replica **đang theo kịp** leader | ISR là tập **động**, không cố định = replication factor |
-| `min.insync.replicas` | Số replica tối thiểu trong ISR để ghi thành công khi `acks=all` | Đặt `=1` → mất gần hết ý nghĩa của `acks=all` |
-| Unclean leader election | Cho phép replica **ngoài ISR** làm leader khi cần | Có thể mất dữ liệu đã ghi vào leader cũ nhưng chưa replicate |
+| At-most-once | Commit trước khi xử lý | Mất |
+| At-least-once | Xử lý xong rồi commit | Trùng |
+| Exactly-once | Idempotent producer, transaction, `read_committed` | Chỉ trong Kafka |
 
-**Most dangerous misunderstanding:** Replication factor cao **không phải backup**. Nó chống mất dữ liệu khi
-1-2 broker chết, nhưng không chống lỗi logic, xoá nhầm, hay corrupt dữ liệu ở tầng ứng dụng.
+- Thứ tự chỉ có **trong một partition**. Cùng key vào cùng partition khi số partition và partitioner không đổi.
+- Side effect ra ngoài cần [idempotent consumer](../07-patterns-and-anti-patterns/01-good-patterns.md#2-idempotent-consumer).
 
-📎 Sâu hơn: [`02-core-internals/03-replication-isr-leader-election.md`](../02-core-internals/03-replication-isr-leader-election.md)
+## 5. Replication và retention
 
-## 📊 Lag & backpressure
-
-| Chỉ số | Ý nghĩa | Bẫy thường gặp |
-|---|---|---|
-| Lag (records) | Số message chưa consume | Không nói gì về **thời gian** — 1000 record lag có thể là 1s hoặc 1 giờ tuỳ throughput |
-| Lag (time) | Thời gian từ lúc produce đến lúc consume | Chỉ số thực dụng hơn cho SLA, nhưng cần đo được timestamp |
-| Backpressure | Downstream chậm dội ngược lên consumer → producer | Lag tăng không đồng nghĩa consumer "yếu" — có thể downstream nghẽn |
-
-**Nếu bạn chỉ nhớ 1 điều về lag:** Lag là **symptom**, không phải root cause. Phải tra cause family (consumer
-chậm / hot partition / rebalance / burst traffic / downstream chậm) trước khi hành động.
-
-📎 Sâu hơn: [`05-operations/04-backpressure-lag-and-throughput.md`](../05-operations/04-backpressure-lag-and-throughput.md),
-[`06-troubleshooting/01-high-consumer-lag.md`](../06-troubleshooting/01-high-consumer-lag.md)
-
-## 📐 Schema & compatibility
-
-| Compatibility mode | Cho phép gì | Ai được đổi trước |
-|---|---|---|
-| Backward | Consumer mới đọc được data cũ | Consumer nâng cấp trước |
-| Forward | Consumer cũ đọc được data mới (bỏ qua field lạ) | Producer nâng cấp trước |
-| Full | Cả 2 chiều | An toàn nhất, hẹp nhất về loại thay đổi được phép |
-
-**Most dangerous misunderstanding:** Schema Registry chặn được **incompatible schema theo rule đã cấu hình**,
-nhưng không chặn được lỗi **business semantics** (VD: đổi ý nghĩa của field mà không đổi type/tên).
-
-📎 Sâu hơn: [`03-design-and-architecture/04-schema-design-avro-protobuf-json.md`](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md),
-[`04-ecosystem/02-schema-registry.md`](../04-ecosystem/02-schema-registry.md)
-
-## 🔁 Retry / DLQ / idempotency
-
-| Thành phần | Vai trò | Bẫy thường gặp |
-|---|---|---|
-| Retry topic | Tách message lỗi tạm thời để retry sau, không block main topic | Retry vô hạn không backoff → nghẽn hệ thống downstream |
-| DLQ | Nơi chứa message lỗi không xử lý được sau N lần retry | DLQ không có replay plan = nghĩa địa message, không ai xử lý |
-| Idempotent consumer | Xử lý message trùng mà không gây side effect trùng | Chỉ có idempotent **producer** không đủ — phải có idempotency ở tầng application/side effect |
-
-📎 Sâu hơn: [`03-design-and-architecture/07-retry-dlq-idempotency.md`](../03-design-and-architecture/07-retry-dlq-idempotency.md),
-[`07-patterns-and-anti-patterns/01-good-patterns.md`](../07-patterns-and-anti-patterns/01-good-patterns.md)
-
-## 🧩 Ecosystem tools
-
-| Tool | Giải quyết gì | Không nên dùng khi nào |
-|---|---|---|
-| Kafka Connect | Tích hợp nguồn/đích chuẩn hoá (DB, S3, Elasticsearch...) không cần code | Cần transform logic phức tạp/business-specific → tự code |
-| Schema Registry | Kiểm soát compatibility schema tại thời điểm ghi | Không cần nếu hệ thống nhỏ, 1 team, schema JSON tự do có kiểm soát riêng |
-| Kafka Streams | Xử lý stream có state (join, aggregation, windowing) ngay trong app | Logic đơn giản (filter/map) → dùng consumer thường cho nhẹ |
-| ksqlDB | Xử lý stream bằng SQL, tốc độ phát triển nhanh | Cần control chi tiết/testing sâu → Kafka Streams code trực tiếp |
-| Debezium/CDC | Đồng bộ thay đổi từ DB ra Kafka không cần dual-write | Row change ở DB **không tự động là business event** — cần enrich lại |
-
-📎 Sâu hơn: [`04-ecosystem/README.md`](../04-ecosystem/README.md)
-
-## 🚦 Key operational signals
-
-| Signal | Gợi ý điều gì |
+| Cấu hình production thường dùng | Giá trị |
 |---|---|
-| Lag tăng đều trên **mọi** partition | Consumer chậm hoặc downstream chậm — không phải hot partition |
-| Lag tăng chỉ ở **1-2** partition | Hot partition / key skew — thêm consumer không giúp gì |
-| Rebalance liên tục (assignment churn) | `max.poll.interval.ms` quá thấp, poll loop xử lý lâu, hoặc autoscaling gây member churn |
-| ISR shrink thường xuyên | Follower không theo kịp — network/disk/GC pressure ở broker |
-| Duplicate xuất hiện sau restart consumer | Commit timing sai, không phải "Kafka lỗi" |
+| Replication factor | 3 (mặc định 1) |
+| `min.insync.replicas` | 2 (mặc định 1) |
+| `unclean.leader.election.enable` | `false` (mặc định) |
 
-📎 Sâu hơn: [`06-troubleshooting/README.md`](../06-troubleshooting/README.md)
+| `cleanup.policy` | Giữ gì | Dùng cho |
+|---|---|---|
+| `delete` | Theo `retention.ms` (7 ngày), `retention.bytes` | Lịch sử sự kiện |
+| `compact` | Ít nhất bản mới nhất mỗi key | Trạng thái, changelog |
+| `compact,delete` | Cả hai | Trạng thái có hạn |
 
-## ✅ When Kafka is good / ❌ overkill
+Xoá theo cả segment nên dữ liệu có thể sống lâu hơn retention. Replication **không phải backup**.
 
-| Dùng tốt khi | Overkill khi |
+## 6. Lệnh CLI
+
+Tên trong bản Apache là `bin/kafka-*.sh`. Image Confluent bỏ đuôi `.sh`. Các lệnh dưới đã chạy trên Kafka 3.8.
+
+```bash
+B="--bootstrap-server localhost:9092"
+kafka-topics $B --create --topic orders --partitions 3 --replication-factor 1
+kafka-topics $B --describe --topic orders
+kafka-topics $B --describe --under-replicated-partitions
+kafka-configs $B --alter --entity-type topics --entity-name orders --add-config retention.ms=86400000
+kafka-consumer-groups $B --describe --group billing
+kafka-consumer-groups $B --group billing --topic orders --reset-offsets --to-earliest --dry-run
+kafka-get-offsets $B --topic orders
+kafka-metadata-quorum $B describe --status
+```
+
+Thay `--dry-run` bằng `--execute` để reset thật, khi group không còn member.
+
+```bash
+kafka-console-producer $B --topic orders --property parse.key=true --property key.separator=:
+kafka-console-consumer $B --topic orders --from-beginning \
+  --property print.key=true --property print.partition=true --property print.offset=true
+```
+
+Từ Kafka 4.2, `--property` của hai lệnh này được thay bằng `--reader-property` (producer) và `--formatter-property` (consumer), `--consumer.config`/`--producer.config` được thay bằng `--command-config` (chưa chạy).
+
+## 7. Tín hiệu vận hành
+
+| Tín hiệu | Gợi ý |
 |---|---|
-| Cần throughput cao, nhiều consumer đọc lại cùng dữ liệu | Chỉ cần queue đơn giản, 1 producer - 1 consumer, thông lượng thấp |
-| Cần replay lịch sử / audit trail | Cần message biến mất ngay sau khi xử lý (semantics hàng đợi cổ điển) |
-| Event-driven giữa nhiều service, cần decoupling thật sự | Giao tiếp đồng bộ, cần response ngay (nên dùng RPC/HTTP) |
-| Stream processing liên tục (aggregation, join theo thời gian) | Chỉ cần task queue công việc rời rạc (nên xem SQS/RabbitMQ) |
+| `UnderReplicatedPartitions` > 0 kéo dài | Broker, đĩa hoặc mạng có vấn đề |
+| `UnderMinIsrPartitionCount` > 0 | `acks=all` đang bị từ chối |
+| `OfflinePartitionsCount` > 0 | Partition không có leader |
+| `ActiveControllerCount` tổng khác 1 | Controller quorum có vấn đề |
+| Lag tăng đều mọi partition | Xử lý hoặc downstream chậm, hay traffic tăng |
+| Lag tăng ở một, hai partition | Hot partition hoặc một message kẹt |
+| Rebalance lặp lại | Poll quá lâu, member vào ra liên tục |
+| Trùng sau restart | Thời điểm commit |
 
-📎 Sâu hơn: [`00-overview/02-when-to-use-kafka.md`](../00-overview/02-when-to-use-kafka.md),
-[`00-overview/03-when-not-to-use-kafka.md`](../00-overview/03-when-not-to-use-kafka.md),
-[`03-design-and-architecture/09-kafka-vs-rabbitmq-vs-sqs-pulsar.md`](../03-design-and-architecture/09-kafka-vs-rabbitmq-vs-sqs-pulsar.md)
+Lag là **triệu chứng**. 1000 record có thể là 1 giây hoặc 1 giờ, nên đo thêm độ trễ theo thời gian. [Monitoring](../05-operations/03-monitoring-and-alerting.md) · [Troubleshooting](../06-troubleshooting/README.md)
 
-## 🔗 Xem tiếp / Liên kết liên quan
-- ⬅️ Về index: [`README.md`](README.md)
-- ➡️ Ra quyết định nhanh: [`02-decision-guide.md`](02-decision-guide.md)
-- ➡️ Sai lầm phổ biến: [`03-common-mistakes.md`](03-common-mistakes.md)
+## 8. Ecosystem và schema
+
+| Công cụ | Dùng cho | Không dùng cho |
+|---|---|---|
+| [Connect](../04-ecosystem/01-kafka-connect.md) | Chép dữ liệu vào, ra | Business logic |
+| [Schema Registry](../04-ecosystem/02-schema-registry.md) | Chặn schema không tương thích | Bắt lỗi ngữ nghĩa |
+| [Streams](../04-ecosystem/03-kafka-streams.md) | Join, aggregate (JVM) | Filter đơn giản |
+| [ksqlDB](../04-ecosystem/04-ksqldb.md) | Như trên bằng SQL | Logic phức tạp |
+| [Debezium](../04-ecosystem/05-debezium-cdc.md) | CDC, outbox | Thay cho event nghiệp vụ |
+
+| Compatibility | Nâng trước |
+|---|---|
+| `BACKWARD` (mặc định) | Consumer |
+| `FORWARD` | Producer |
+| `FULL` | Bất kỳ |
+
+Kafka hợp khi: nhiều consumer độc lập, cần replay, throughput cao, luồng bất đồng bộ. Thừa khi: task queue nhỏ, cần phản hồi ngay, một producer một consumer ít tải. Xem [khi nào dùng](../00-overview/02-when-to-use-kafka.md) và [khi nào không](../00-overview/03-when-not-to-use-kafka.md).
+
+## Tham khảo
+
+- [Apache Kafka 4.4 configuration](https://kafka.apache.org/44/configuration/producer-configs/)
+- [Basic operations](https://kafka.apache.org/44/operations/basic-kafka-operations/)
+
+---
+
+← [Kịch bản kiến trúc](../07-patterns-and-anti-patterns/03-common-architecture-scenarios.md) · [Decision guide](02-decision-guide.md) →

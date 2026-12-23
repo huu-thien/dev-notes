@@ -1,44 +1,45 @@
-# 03 — Design and Architecture
+---
+title: "03. Design and Architecture"
+status: done
+---
 
-## Học được gì ở đây
-Áp dụng foundation + internals vào **quyết định thiết kế thực tế**: bao nhiêu partition, key nào, schema format
-nào, xử lý retry/DLQ ra sao, và khi nào Kafka là lựa chọn đúng/sai so với broker khác.
+# 03. Design and Architecture
 
-## Thứ tự đọc đề xuất
-1. `01-topic-design.md` — nguyên tắc đặt tên, gộp/tách topic.
-2. `02-partition-strategy.md` — chọn số lượng partition, cách nghĩ về scaling.
-3. `03-key-design.md` — key ảnh hưởng ordering và phân bổ tải ra sao.
-4. `04-schema-design-avro-protobuf-json.md` — chọn định dạng dữ liệu và schema evolution.
-5. `05-message-size-throughput-latency.md` — trade-off giữa kích thước message, batch, latency.
-6. `06-ordering-vs-scalability-tradeoffs.md` — trade-off cốt lõi khi thiết kế với Kafka.
-7. `07-retry-dlq-idempotency.md` — xử lý lỗi trong luồng xử lý message.
-8. `08-kafka-for-microservices.md` — Kafka trong kiến trúc microservices (event-driven).
-9. `09-kafka-vs-rabbitmq-vs-sqs-pulsar.md` — so sánh khách quan với broker khác.
+> [!summary] Tóm tắt 30 giây
+> Biến kiến thức cơ chế (chương 01, 02) thành **quyết định thiết kế**: topic nào, bao nhiêu partition, key gì, schema nào, xử lý lỗi ra sao, và khi nào Kafka là lựa chọn sai.
 
-## File quan trọng nhất
-`06-ordering-vs-scalability-tradeoffs.md` — hầu hết quyết định thiết kế sai đều bắt nguồn từ việc không nắm rõ
-trade-off này.
+## Thứ tự đọc
 
-## Vì sao đây là phần quan trọng nhất cho system design/interview
+| # | Bài | Câu hỏi nó trả lời |
+|---|---|---|
+| 1 | [Topic design](01-topic-design.md) | Gộp hay tách topic, đặt tên, ai sở hữu |
+| 2 | [Partition strategy](02-partition-strategy.md) | Bao nhiêu partition, tăng sau này thế nào |
+| 3 | [Key design](03-key-design.md) | Key gì để có thứ tự mà không lệch tải |
+| 4 | [Schema design](04-schema-design-avro-protobuf-json.md) | Avro, Protobuf, JSON và tương thích |
+| 5 | [Message size, throughput, latency](05-message-size-throughput-latency.md) | Batch, nén, giới hạn kích thước |
+| 6 | [Ordering và scalability](06-ordering-vs-scalability-tradeoffs.md) | Thứ tự cần ở phạm vi nào |
+| 7 | [Retry, DLQ, idempotency](07-retry-dlq-idempotency.md) | Lỗi và xử lý trùng |
+| 8 | [Kafka cho microservices](08-kafka-for-microservices.md) | Event, command, outbox, saga |
+| 9 | [Kafka vs RabbitMQ, SQS, Pulsar](09-kafka-vs-rabbitmq-vs-sqs-pulsar.md) | Chọn công cụ nào |
 
-`00-overview` đến `02-core-internals` giúp bạn hiểu **Kafka hoạt động thế nào** ở mức cơ chế. Thư mục này là nơi
-kiến thức đó được **chuyển hoá thành quyết định thiết kế thực tế** — đúng những câu hỏi hay gặp nhất trong
-phỏng vấn system design và trong review kiến trúc thực tế: nên tạo bao nhiêu topic/partition, chọn key thế nào,
-schema evolution ảnh hưởng gì, khi nào ordering phải hy sinh cho scalability, và khi nào Kafka là lựa chọn sai.
-Phần lớn lỗi thiết kế Kafka trong production không tới từ việc "không hiểu internals", mà từ việc **không nối
-được internals với quyết định thiết kế** — đây chính là khoảng trống mà thư mục này lấp đầy.
+## Ít thời gian thì đọc gì
 
-## Nếu chỉ có ít thời gian, đọc gì trước
+1. [Ordering và scalability](06-ordering-vs-scalability-tradeoffs.md): nền cho mọi quyết định partition và key.
+2. [Partition strategy](02-partition-strategy.md): hay bị hỏi nhất và khó sửa nhất.
+3. [Retry, DLQ, idempotency](07-retry-dlq-idempotency.md): nguồn sự cố dữ liệu phổ biến.
 
-Nếu chỉ đọc được 2 file, đọc theo thứ tự:
-1. [`06-ordering-vs-scalability-tradeoffs.md`](06-ordering-vs-scalability-tradeoffs.md) — file xương sống, nền
-   tảng tư duy cho mọi quyết định partition/key khác.
-2. [`02-partition-strategy.md`](02-partition-strategy.md) — quyết định thực tế bị hỏi nhiều nhất trong cả
-   phỏng vấn lẫn thiết kế thật.
+## Checklist trước khi tạo một topic
+
+- [ ] Owner và ý nghĩa event đã ghi lại
+- [ ] Phạm vi thứ tự cần giữ, và key tương ứng
+- [ ] Số partition có cơ sở (đo throughput và tốc độ consumer)
+- [ ] `replication.factor=3`, `min.insync.replicas=2`
+- [ ] `cleanup.policy` và retention
+- [ ] Schema và chế độ tương thích
+- [ ] Đường xử lý lỗi: retry, DLQ, ai theo dõi
+- [ ] Consumer idempotent
 
 ## Điều hướng
-- ⬅️ Trước: [`../02-core-internals/README.md`](../02-core-internals/README.md)
-- ➡️ Sau: [`../04-ecosystem/README.md`](../04-ecosystem/README.md)
 
-## Trạng thái nội dung
-✅ Đã hoàn thiện đầy đủ 9 file lesson (Lượt 4) — xem `../GENERATION-PLAN.md`.
+- ← Trước: [02. Core internals](../02-core-internals/README.md)
+- → Sau: [04. Ecosystem](../04-ecosystem/README.md)

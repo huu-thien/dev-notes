@@ -1,142 +1,140 @@
-# How to Use This Pack
+---
+title: "Cách dùng Kafka Study Pack"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Cách dùng Kafka Study Pack
 
-Sau khi đọc file này, bạn sẽ biết:
-- Đọc pack này theo trình tự nào tùy vào mục tiêu của mình (học từ đầu / ôn nhanh / chuẩn bị interview / debug).
-- Khi nào nên đọc kỹ, khi nào chỉ cần scan.
-- Cách dùng các tài liệu điều phối (`99-glossary.md`, `08-learning-aids/`, `06-troubleshooting/`) như công cụ tra
-  cứu thay vì đọc tuyến tính.
-- Cách ghi chú cá nhân để việc học có tích lũy, không bị "học xong quên".
+> [!summary] Tóm tắt 30 giây
+> - Pack viết theo **Apache Kafka 4.4** (tháng 10/2026): chỉ còn KRaft, không còn ZooKeeper.
+> - Ba cách dùng: **học lần đầu** (đọc theo thứ tự), **tra cứu khi làm việc**, **ôn định kỳ**.
+> - Chọn lộ trình theo mục tiêu, đừng đọc một mạch từ đầu đến cuối.
+> - Nên có một broker chạy ở máy để thử lại các lệnh trong bài.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Pack này không phải để đọc một lần](#-pack-này-không-phải-để-đọc-một-lần)
-- [4 chân dung người học và lộ trình tương ứng](#-4-chân-dung-người-học-và-lộ-trình-tương-ứng)
-- [Bảng quyết định: bắt đầu từ đâu, đọc sâu phần nào](#-bảng-quyết-định-bắt-đầu-từ-đâu-đọc-sâu-phần-nào)
-- [Cách đọc một lesson file hiệu quả](#-cách-đọc-một-lesson-file-hiệu-quả)
-- [Cách dùng các công cụ tra cứu trong pack](#-cách-dùng-các-công-cụ-tra-cứu-trong-pack)
-- [Cách ghi chú cá nhân nếu học lâu dài](#-cách-ghi-chú-cá-nhân-nếu-học-lâu-dài)
-- [Common mistakes khi dùng pack này](#-common-mistakes-khi-dùng-pack-này)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Pack này dùng để làm gì](#1-pack-này-dùng-để-làm-gì)
+- [2. Bốn lộ trình](#2-bốn-lộ-trình)
+- [3. Bản đồ các chương](#3-bản-đồ-các-chương)
+- [4. Đọc một bài cho hiệu quả](#4-đọc-một-bài-cho-hiệu-quả)
+- [5. Dựng môi trường thử](#5-dựng-môi-trường-thử)
+- [6. Phiên bản và cách đọc ghi chú phiên bản](#6-phiên-bản-và-cách-đọc-ghi-chú-phiên-bản)
+- [7. Ghi chú cá nhân](#7-ghi-chú-cá-nhân)
+- [8. Lỗi thường gặp khi học](#8-lỗi-thường-gặp-khi-học)
+- [9. Câu hỏi tự kiểm tra](#9-câu-hỏi-tự-kiểm-tra)
+- [Tham khảo](#tham-khảo)
 
-## 🧠 Pack này không phải để đọc một lần
+## 1. Pack này dùng để làm gì
 
-Đây không phải một cuốn sách đọc tuyến tính từ đầu đến cuối rồi đóng lại. Nó được thiết kế như một **hệ thống
-tham chiếu sống** (living reference), có ba chế độ dùng khác nhau:
+Đây là tài liệu **tham chiếu**, không phải sách đọc một lần. Mục tiêu là đủ sức **thiết kế, vận hành và debug** một hệ thống dùng Kafka, không phải thuộc định nghĩa để thi chứng chỉ.
 
-1. **Học lần đầu** — đi tuần tự theo số thứ tự thư mục (`00` → `08`), đọc sâu, làm mini scenario trong đầu.
-2. **Tra cứu khi làm việc** — nhảy thẳng tới `06-troubleshooting/` hoặc `08-learning-aids/01-cheatsheet.md` khi
-   đang gặp vấn đề cụ thể, không cần đọc lại từ đầu.
-3. **Ôn lại định kỳ** — dùng `08-learning-aids/02-decision-guide.md` và `03-common-mistakes.md` để refresh trí
-   nhớ mà không phải đọc lại toàn bộ lesson.
-
-⚠️ Sai lầm phổ biến nhất khi dùng loại tài liệu này: đọc một lèo từ đầu đến cuối như tiểu thuyết, không thực hành,
-rồi quên sạch sau 2 tuần. Pack này được thiết kế để bạn **quay lại nhiều lần**, mỗi lần với một mục tiêu cụ thể.
-
-## 🧭 4 chân dung người học và lộ trình tương ứng
-
-### 1. Người mới học Kafka nghiêm túc (chưa từng dùng, hoặc mới dùng bề mặt)
-Mục tiêu: xây mental model đúng ngay từ đầu, tránh các hiểu lầm sẽ ăn sâu và khó sửa sau này.
-
-- Đọc đầy đủ `00-overview/` — **không được bỏ qua**, đặc biệt `04-kafka-core-mental-model.md`.
-- Đọc đầy đủ `01-foundation/` — đây là kiến thức nền không thể nhảy cóc.
-- Đọc `02-core-internals/` ở mức "hiểu ý tưởng", chưa cần nhớ chi tiết config.
-- Lướt nhanh `03-design-and-architecture/` để biết các khái niệm tồn tại, chưa cần áp dụng ngay.
-- Tạm bỏ qua `04-ecosystem/`, `05-operations/` cho tới khi thực sự cần dùng các công cụ đó.
-
-### 2. Người đã dùng Kafka một thời gian, muốn hiểu sâu để thiết kế hệ thống
-Mục tiêu: chuyển từ "biết dùng API" sang "hiểu trade-off để ra quyết định thiết kế đúng".
-
-- Lướt nhanh `00-overview/` và `01-foundation/` để xác nhận không có lỗ hổng nền tảng (đặc biệt phần ordering,
-  delivery semantics — đây là chỗ hay bị hiểu sai kể cả khi đã dùng lâu).
-- Đọc kỹ `02-core-internals/` — đây là nơi giải thích **vì sao** các trade-off ở phần thiết kế lại tồn tại.
-- Đọc kỹ toàn bộ `03-design-and-architecture/`.
-- Đọc `04-ecosystem/` theo nhu cầu dự án thực tế đang làm.
-
-### 3. Người chuẩn bị phỏng vấn backend / distributed systems / event-driven systems
-Mục tiêu: trả lời được câu hỏi ở mức "hiểu bản chất", không phải học thuộc định nghĩa.
-
-- Đọc kỹ `00-overview/01-what-is-kafka.md` và `04-kafka-core-mental-model.md` — đây là nơi có mục **🎤 Interview
-  lens** giúp bạn trả lời có cấu trúc.
-- Đọc `02-core-internals/` kỹ hơn bình thường — câu hỏi interview về Kafka thường xoáy vào internals (replication,
-  ISR, exactly-once) chứ không chỉ API.
-- Đọc `08-learning-aids/04-interview-style-questions.md` (khi được sinh) để luyện phản xạ trả lời.
-- Dùng `07-patterns-and-anti-patterns/` để có ví dụ thực tế minh họa khi được hỏi "cho ví dụ khi nào dùng/không
-  dùng Kafka".
-
-### 4. Người đang debug/troubleshoot Kafka trong công việc thực tế
-Mục tiêu: xử lý vấn đề nhanh, đúng root cause, không đoán mò.
-
-- Vào thẳng `06-troubleshooting/`, tìm file khớp triệu chứng đang gặp.
-- Nếu root cause được giải thích trong troubleshooting file chưa đủ rõ, quay lại đọc phần tương ứng trong
-  `02-core-internals/` (mỗi troubleshooting file sẽ link tới internals liên quan).
-- Sau khi xử lý xong, đọc phần "⚠️ Phòng ngừa" để tránh lặp lại — cân nhắc bổ sung vào
-  `05-operations/03-monitoring-and-alerting.md` (nếu bạn tự mở rộng ghi chú riêng).
-
-## 📊 Bảng quyết định: bắt đầu từ đâu, đọc sâu phần nào
-
-| Mục tiêu người học | Nên bắt đầu từ đâu | Nên đọc sâu phần nào | Có thể bỏ qua (ở vòng đầu) |
-|---|---|---|---|
-| Học từ đầu, chưa biết Kafka | `00-overview/00-how-to-use-this-pack.md` | `00-overview/`, `01-foundation/` | `04-ecosystem/`, `05-operations/` |
-| Đã dùng Kafka, muốn hiểu sâu để design | `00-overview/04-kafka-core-mental-model.md` | `02-core-internals/`, `03-design-and-architecture/` | Không nên bỏ qua phần nào, chỉ đọc nhanh hơn ở `01-foundation/` |
-| Chuẩn bị interview | `00-overview/01-what-is-kafka.md` | `02-core-internals/`, `08-learning-aids/` | `04-ecosystem/` (trừ khi JD yêu cầu cụ thể) |
-| Đang debug production | `06-troubleshooting/` (file khớp triệu chứng) | Phần `02-core-internals/` liên quan tới root cause | Toàn bộ phần còn lại — quay lại sau khi xử lý xong |
-
-## 🔍 Cách đọc một lesson file hiệu quả
-
-Mỗi lesson file trong pack được viết theo cấu trúc chuẩn (xem `../STYLE-GUIDE.md`). Cách đọc hiệu quả nhất:
-
-1. **Đọc "🧠 Mental Model" trước, kỹ nhất.** Nếu phần này không "thấm", đọc lại trước khi đi tiếp — phần sau
-   phụ thuộc vào nó.
-2. **Đọc "⚖️ Trade-off" như một checklist quyết định**, không phải văn xuôi để lướt qua.
-3. **Đọc "🧪 Mini Scenario" và tự hỏi**: "Nếu tôi gặp tình huống này, tôi sẽ quyết định thế nào?" trước khi đọc
-   đáp án/kết luận trong bài.
-4. **Bỏ qua phần liệt kê cấu hình chi tiết ở vòng đọc đầu** nếu mục tiêu là hiểu khái niệm — quay lại tra cứu
-   khi thực sự cần áp dụng.
-
-## 🧰 Cách dùng các công cụ tra cứu trong pack
-
-| Công cụ | Dùng khi nào | Cách dùng |
+| Chế độ | Khi nào | Mở gì |
 |---|---|---|
-| `99-glossary.md` | Gặp thuật ngữ không chắc nghĩa | Tra cứu nhanh, không cần đọc hết — chỉ tìm đúng term |
-| `08-learning-aids/01-cheatsheet.md` | Cần nhớ nhanh khái niệm/cấu hình | Scan bảng, không đọc như lesson |
-| `08-learning-aids/02-decision-guide.md` | Đang phân vân giữa 2+ phương án thiết kế | Đi theo flow quyết định, không cần hiểu lại toàn bộ lý thuyết |
-| `06-troubleshooting/` | Đang gặp sự cố cụ thể | Tìm theo triệu chứng, không theo tên khái niệm |
-| `07-patterns-and-anti-patterns/` | Review thiết kế của chính mình | Đối chiếu xem có rơi vào anti-pattern nào không |
+| Học lần đầu | Chưa có mental model | Chương 00 → 08 theo số thứ tự |
+| Tra cứu khi làm việc | Đang gặp một vấn đề cụ thể | [Troubleshooting](../06-troubleshooting/README.md), [Cheatsheet](../08-learning-aids/01-cheatsheet.md) |
+| Ôn định kỳ | Sắp phỏng vấn, sắp thiết kế | [Decision guide](../08-learning-aids/02-decision-guide.md), [Common mistakes](../08-learning-aids/03-common-mistakes.md) |
 
-## 📝 Cách ghi chú cá nhân nếu học lâu dài
+## 2. Bốn lộ trình
 
-Pack này cố tình **không** có phần "bài tập" hay "quiz" tích hợp, vì cách học hiệu quả nhất với loại kiến thức
-này là **áp dụng vào ngữ cảnh của chính bạn**. Gợi ý cách ghi chú:
+```mermaid
+flowchart TD
+    Q{"Bạn đang cần gì?"}
+    Q -- "Học từ đầu" --> A["00 rồi 01, sau đó 02"]
+    Q -- "Thiết kế hệ thống" --> B["00 bài 04, 02, 03"]
+    Q -- "Phỏng vấn" --> C["00, 01, 02, 08"]
+    Q -- "Đang có sự cố" --> D["06, quay lại 02 để hiểu nguyên nhân"]
+```
 
-- 📌 Sau mỗi lesson, tự viết 1-2 câu: "Trong hệ thống tôi đang làm, khái niệm này áp dụng ở đâu?" — nếu không trả
-  lời được, có thể bạn chưa thực sự hiểu, chỉ mới nhớ định nghĩa.
-- 📌 Khi gặp một quyết định thiết kế thực tế, ghi lại: bối cảnh → phương án đã chọn → trade-off đã đánh đổi. Sau
-  vài tháng, tập ghi chú này giá trị hơn nhiều so với đọc lại lesson.
-- 📌 Khi tự mắc phải một anti-pattern, ghi lại và đối chiếu với `07-patterns-and-anti-patterns/02-anti-patterns.md`
-  — nếu chưa có trong đó, đây là tín hiệu tốt để bổ sung.
-
-## ❌ Common mistakes khi dùng pack này
-
-| Sai lầm | Vì sao nó xảy ra | Hậu quả | Nên làm gì thay vào đó |
+| Người học | Bắt đầu | Đọc kỹ | Để sau |
 |---|---|---|---|
-| Đọc từ đầu tới cuối một mạch, không dừng thực hành | Cảm giác "đọc hết mới coi là học xong" | Quên nhanh, không áp dụng được | Đọc theo mục tiêu cụ thể (xem bảng quyết định ở trên) |
-| Nhảy thẳng vào `03-design-and-architecture/` để "học nhanh cho có cái dùng" | Nóng vội, muốn ứng dụng ngay | Hiểu trade-off nhưng không hiểu vì sao — dễ áp dụng sai ngữ cảnh | Đảm bảo đã nắm `01-foundation/` và `02-core-internals/` |
-| Coi `06-troubleshooting/` là nơi học khái niệm mới | Tưởng troubleshooting = tutorial | Hiểu vấn đề nhưng thiếu nền tảng để tổng quát hóa | Học khái niệm ở `01-foundation/`/`02-core-internals/`, dùng troubleshooting để xử lý sự cố cụ thể |
+| Mới học Kafka | [What is Kafka](01-what-is-kafka.md) | Chương 00, 01 | 04, 05 |
+| Đã dùng, muốn thiết kế tốt hơn | [Mental model](04-kafka-core-mental-model.md) | Chương 02, 03 | Đọc lướt 01 (vẫn nên xem phần ordering và delivery) |
+| Chuẩn bị phỏng vấn | [What is Kafka](01-what-is-kafka.md) | Chương 02, 08 | 04 (trừ khi tin tuyển dụng yêu cầu) |
+| Đang debug production | [Troubleshooting](../06-troubleshooting/README.md) | Bài internals mà troubleshooting link tới | Phần còn lại |
 
-## ✅ Key takeaways
+> [!note] Người dùng Kafka từ lâu
+> Nhiều thói quen từ Kafka 2.x đã cũ: ZooKeeper đã bị gỡ ở 4.0, producer mặc định `acks=all` và idempotent từ 3.0, `linger.ms` mặc định là 5 ms từ 4.0, có rebalance protocol mới (KIP-848) và có share group để dùng như queue. Đừng bỏ qua chương 01, 02 chỉ vì "đã biết".
 
-- Pack này là **tài liệu tham chiếu sống**, không phải sách đọc một lần.
-- Có 4 lộ trình khác nhau tùy mục tiêu — chọn đúng lộ trình quan trọng hơn đọc "hết" pack.
-- `00-overview/` và `01-foundation/` là nền tảng bắt buộc cho mọi lộ trình, kể cả khi bạn đã có kinh nghiệm dùng
-  Kafka.
-- Ghi chú cá nhân gắn với ngữ cảnh thực tế của bạn quan trọng hơn việc nhớ lại nguyên văn lesson.
+## 3. Bản đồ các chương
 
-## 🔗 Xem tiếp / Liên kết liên quan
+| Chương | Trả lời câu hỏi |
+|---|---|
+| [00 Overview](README.md) | Kafka là gì, khi nào dùng, khi nào không |
+| [01 Foundation](../01-foundation/README.md) | Topic, partition, offset, producer, consumer, group, delivery |
+| [02 Core internals](../02-core-internals/README.md) | Ghi, đọc, replication, rebalance, storage, transaction |
+| [03 Design](../03-design-and-architecture/README.md) | Thiết kế topic, key, schema, retry, so sánh broker |
+| [04 Ecosystem](../04-ecosystem/README.md) | Connect, Schema Registry, Streams, ksqlDB, Debezium |
+| [05 Operations](../05-operations/README.md) | Capacity, scaling, monitoring, security, upgrade |
+| [06 Troubleshooting](../06-troubleshooting/README.md) | Lag, hot partition, mất hoặc trùng message, rebalance storm |
+| [07 Patterns](../07-patterns-and-anti-patterns/README.md) | Pattern tốt, anti-pattern, kịch bản kiến trúc |
+| [08 Learning aids](../08-learning-aids/README.md) | Cheatsheet, decision guide, câu hỏi phỏng vấn |
 
-- Tiếp theo: [`01-what-is-kafka.md`](01-what-is-kafka.md) — bắt đầu xây mental model về Kafka.
-- [`../STYLE-GUIDE.md`](../STYLE-GUIDE.md) — hiểu cấu trúc chuẩn của một lesson file trong pack.
-- [`../GENERATION-PLAN.md`](../GENERATION-PLAN.md) — biết lịch sử các lượt sinh nội dung và trạng thái rà soát
-  chất lượng cuối cùng (Final Review) của toàn bộ pack.
+Thuật ngữ tra ở [Glossary](../99-glossary.md).
+
+## 4. Đọc một bài cho hiệu quả
+
+1. **Đọc "Tóm tắt 30 giây"** trước. Nếu đã giải thích lại được từng gạch đầu dòng, lướt nhanh phần còn lại.
+2. **Đọc phần cơ chế cùng sơ đồ.** Thử tự vẽ lại sơ đồ mà không nhìn.
+3. **Với mỗi config**, trả lời bốn câu: nó quyết định hành vi gì, đánh đổi gì, đặt sai thì hỏng kiểu nào, liên quan gì tới mất, trùng hay sai thứ tự.
+4. **Với mini scenario**, tự quyết định trước khi đọc kết luận.
+5. **Mở câu hỏi phỏng vấn sau cùng** và trả lời thành tiếng trước khi bung đáp án.
+
+## 5. Dựng môi trường thử
+
+Một broker KRaft từ image chính thức của Apache (broker và controller chung một process, chỉ để học):
+
+```bash
+docker run -d --name kafka-lab -p 9092:9092 apache/kafka:4.4.0
+docker exec -it kafka-lab /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+```
+
+| Bản phân phối | Lệnh trông như |
+|---|---|
+| Apache (`apache/kafka`, tarball) | `bin/kafka-topics.sh` |
+| Confluent (`confluentinc/cp-kafka`) | `kafka-topics` |
+
+> [!warning] Phần đã chạy thật trong pack
+> Lệnh và output trong pack được kiểm chứng trên `confluentinc/cp-kafka:7.8.7` (nền Apache Kafka 3.8, một broker). Tính năng chỉ có từ 4.x (share group, ELR mặc định, DLQ cho share group) được viết theo tài liệu chính thức và **chưa chạy**. Hai lệnh `docker run` ở trên cũng chưa chạy với image 4.4.0.
+
+## 6. Phiên bản và cách đọc ghi chú phiên bản
+
+| Ghi trong bài | Nghĩa |
+|---|---|
+| "từ 4.0" | Có hoặc đổi mặc định kể từ bản đó |
+| "mặc định" | Giá trị của Apache Kafka 4.4. Distro và dịch vụ managed có thể đặt khác |
+| "deprecated" | Còn chạy nhưng sẽ bị gỡ, không dùng cho code mới |
+
+Kafka phát hành vài bản mỗi năm. Trước khi quyết định cho production, đối chiếu [Upgrade notes](https://kafka.apache.org/documentation/#upgrade) của đúng bản bạn chạy.
+
+## 7. Ghi chú cá nhân
+
+- Sau mỗi bài, viết 1-2 câu: "Trong hệ thống của tôi, khái niệm này nằm ở đâu?" Không trả lời được thường là mới nhớ định nghĩa.
+- Với mỗi quyết định thiết kế thật, ghi: bối cảnh → phương án chọn → thứ đã đánh đổi.
+- Khi tự mắc một anti-pattern, đối chiếu với [Anti-patterns](../07-patterns-and-anti-patterns/02-anti-patterns.md).
+
+## 8. Lỗi thường gặp khi học
+
+| ❌ Sai | Hậu quả | ✅ Nên làm |
+|---|---|---|
+| Đọc một mạch, không thử lệnh nào | Quên sau vài tuần | Đọc theo mục tiêu, chạy lại lệnh |
+| Nhảy thẳng vào chương design | Biết trade-off nhưng không biết vì sao, áp sai ngữ cảnh | Nắm chương 01, 02 trước |
+| Học khái niệm mới từ troubleshooting | Sửa được một ca, không tổng quát hoá được | Học ở 01, 02 rồi dùng 06 để xử lý sự cố |
+| Tin cấu hình trong bài blog cũ | Đặt lại mặc định tệ hơn mặc định mới | Kiểm tra theo phiên bản đang chạy |
+
+## 9. Câu hỏi tự kiểm tra
+
+> [!question]- Học Kafka thì phải biết ZooKeeper không?
+> Không cần cho hệ thống mới. ZooKeeper đã bị gỡ hẳn ở Kafka 4.0, metadata do KRaft controller quản lý. Chỉ cần biết khi phải nâng cấp một cluster cũ: phải chuyển sang KRaft ở dòng 3.x trước, rồi mới lên 4.x.
+
+> [!question]- Đọc xong chương nào thì đủ để viết producer và consumer cho production?
+> Tối thiểu chương 00, 01, bài replication và bài transaction của chương 02, cùng bài retry, DLQ, idempotency của chương 03. Chỉ đọc chương 01 thì dùng được API nhưng dễ mất hoặc xử lý trùng message.
+
+## Tham khảo
+
+- [Apache Kafka Documentation](https://kafka.apache.org/documentation/)
+- [Apache Kafka Quickstart](https://kafka.apache.org/quickstart/)
+- [Tải về và các bản đang được hỗ trợ](https://kafka.apache.org/community/downloads/)
+
+---
+
+← [Mục lục chương](README.md) | Bài sau: [Kafka là gì](01-what-is-kafka.md) →

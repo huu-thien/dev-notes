@@ -1,287 +1,244 @@
-# Backpressure, Lag, and Throughput
+---
+title: "Backpressure, lag và throughput"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Backpressure, lag và throughput
 
-Đây là **file xương sống** của phần operations. Sau khi đọc xong, bạn sẽ:
-- Hiểu chính xác **lag là gì và không phải là gì** — tránh gán mọi lag cho "consumer có bug".
-- Nắm được cơ chế **backpressure hình thành và lan truyền** qua chuỗi producer → broker → consumer.
-- Phân biệt được **các nhóm nguyên nhân gây lag khác nhau**: downstream chậm, xử lý chậm, skew, rebalance,
-  payload lớn — mỗi nhóm cần hướng điều tra và giải pháp khác nhau.
-- Hiểu **throughput vs latency trade-off** ở mức đủ để giải thích vì sao "nhanh hơn" đôi khi lại "chậm hơn".
+> [!summary] Tóm tắt 30 giây
+> - Lag là khoảng cách giữa "đã ghi" và "đã commit". Nó nói **có** khoảng cách, không nói **vì sao**.
+> - Kafka không để consumer chậm làm chậm producer: phần chênh lệch nằm lại trong log, **tới khi retention xoá**.
+> - Backpressure có thật ở hai chỗ: **producer** (buffer đầy, `send()` bị chặn, quota) và **trong chính consumer**
+>   (phải tự `pause()` khi hàng đợi nội bộ đầy).
+> - Thời gian xả lag = `lag / (tốc độ xử lý − tốc độ ghi)`.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: lag là gì, không phải là gì](#-mental-model-lag-là-gì-không-phải-là-gì)
-- [Diagram: backpressure propagation](#️-diagram-backpressure-propagation)
-- [Producer rate > broker capacity > consumer capacity chain](#-producer-rate--broker-capacity--consumer-capacity-chain)
-- [Throughput vs latency trade-off](#-throughput-vs-latency-trade-off)
-- [Lag theo record vs lag theo thời gian](#-lag-theo-record-vs-lag-theo-thời-gian)
-- [Batch/fetch/poll settings liên quan gì](#️-batchfetchpoll-settings-liên-quan-gì)
-- [Bảng: symptom → likely cause family](#-bảng-symptom--likely-cause-family)
-- [Key mechanics](#-key-mechanics)
-- [Key decisions](#-key-decisions)
-- [Trade-offs](#️-trade-offs)
-- [Failure modes](#-failure-modes)
-- [Debugging hints](#-debugging-hints)
-- [Operational implications](#-operational-implications)
-- [❌ Anti-patterns](#-anti-patterns)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [Lag là gì và không phải là gì](#lag-là-gì-và-không-phải-là-gì)
+- [Backpressure lan truyền thế nào](#backpressure-lan-truyền-thế-nào)
+- [Ba điểm nút thắt](#ba-điểm-nút-thắt)
+- [Toán của lag](#toán-của-lag)
+- [Throughput và latency](#throughput-và-latency)
+- [Cấu hình producer](#cấu-hình-producer)
+- [Cấu hình consumer](#cấu-hình-consumer)
+- [Backpressure trong NestJS](#backpressure-trong-nestjs)
+- [Triệu chứng và nhóm nguyên nhân](#triệu-chứng-và-nhóm-nguyên-nhân)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Bốn tình huống](#bốn-tình-huống)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: lag là gì, không phải là gì
+## Lag là gì và không phải là gì
 
-**Lag là gì**: khoảng cách giữa **log end offset** (vị trí ghi mới nhất trong partition) và **committed
-offset** (vị trí consumer group đã xử lý xong) — nó đo **độ trễ tương đối** giữa tốc độ ghi và tốc độ xử lý,
-tại 1 thời điểm cụ thể.
-
-**Lag không phải là gì**:
-- ❌ Lag **không phải** bằng chứng trực tiếp "consumer có bug" — lag tăng là hệ quả tự nhiên của **bất kỳ**
-  khoảng thời gian nào tốc độ ghi vượt tốc độ xử lý, kể cả khi consumer hoạt động hoàn toàn đúng thiết kế.
-- ❌ Lag **không phải** một con số tĩnh có ý nghĩa cố định — 10,000 record lag có thể "bình thường" (nếu đang
-  giảm dần sau burst) hoặc "nghiêm trọng" (nếu tăng liên tục không dừng), tuỳ vào **xu hướng theo thời gian**.
-- ❌ Lag theo record **không phải** thước đo trực tiếp cho độ trễ thời gian thực — phụ thuộc vào message size và
-  tốc độ xử lý trung bình.
-
-📌 Mental model đúng: lag là **tín hiệu tổng hợp của cả chuỗi** producer → broker → consumer — nó cho biết "có
-khoảng cách" nhưng **không tự nói được** khoảng cách đó tới từ đâu. Điều tra nguyên nhân luôn phải đi xa hơn con
-số lag đơn thuần.
-
-## 🗺️ Diagram: backpressure propagation
-
-```mermaid
-flowchart LR
-    P["Producer rate tăng"] --> B["Broker: batch/queue tăng"]
-    B --> C["Consumer: fetch nhiều hơn mỗi lần"]
-    C --> D["Consumer xử lý chậm hơn tốc độ fetch"]
-    D --> E["Lag tích luỹ tại broker (chưa commit offset)"]
-    E -.->|Downstream chậm dội ngược| F["Consumer giảm tốc độ poll tiếp theo"]
-    F -.-> E
-```
-
-- Backpressure trong Kafka **không chặn producer trực tiếp** như hàng đợi truyền thống (Kafka không có cơ chế
-  "full queue reject" giữa broker và consumer) — thay vào đó nó biểu hiện qua **lag tích luỹ**: consumer luôn có
-  thể fetch dữ liệu mới, nhưng nếu xử lý (downstream) chậm, vòng lặp poll tiếp theo bị trì hoãn, khiến khoảng
-  cách giữa "đã ghi" và "đã xử lý xong" ngày càng lớn.
-- 💡 Đây là khác biệt quan trọng so với hệ message queue truyền thống: Kafka **tách rời hoàn toàn** tốc độ ghi
-  khỏi tốc độ đọc nhờ mô hình log — nghĩa là backpressure không "dội ngược" làm chậm producer, mà tích luỹ thành
-  **lag** ở phía consumer.
-
-## ⛓️ Producer rate > broker capacity > consumer capacity chain
-
-Chuỗi năng lực cần phân tích riêng biệt ở **3 điểm**, vì mỗi điểm có thể là nút thắt độc lập:
-
-1. **Producer rate vs broker capacity**: nếu producer gửi nhanh hơn broker có thể ghi bền vững (disk I/O,
-   network), broker sẽ tăng latency ack (`acks=all` chờ ISR lâu hơn) hoặc producer buffer đầy
-   (`buffer.memory`) — đây là nút thắt ở **tầng broker**, ảnh hưởng tới **mọi** consumer đọc từ đó, không riêng
-   1 consumer group.
-2. **Broker capacity vs consumer fetch rate**: nếu broker khoẻ nhưng consumer fetch chậm (do `fetch.max.bytes`
-   nhỏ, hoặc mạng consumer-broker chậm), lag tích luỹ dù broker hoàn toàn không quá tải.
-3. **Consumer fetch rate vs consumer process rate**: đây là nút thắt phổ biến nhất trong thực tế — consumer
-   fetch được dữ liệu nhanh nhưng **xử lý** (business logic, gọi DB, gọi API) chậm hơn hẳn, khiến vòng lặp poll
-   tiếp theo bị trì hoãn.
-
-📌 Nguyên tắc chẩn đoán: luôn xác định **nút thắt nằm ở điểm nào trong 3 điểm trên** trước khi hành động — sai
-điểm chẩn đoán dẫn tới sai hành động (ví dụ scale broker khi nút thắt thực sự ở tầng xử lý downstream).
-
-## ⚡ Throughput vs latency trade-off
-
-Throughput cao **không đảm bảo** latency tốt, vì phần lớn kỹ thuật tăng throughput đều dựa trên **gộp nhóm
-(batching)** — mà gộp nhóm về bản chất là **đánh đổi độ trễ chờ lấy hiệu quả xử lý theo lô**:
-
-- **`linger.ms`** (producer): chờ thêm thời gian để gộp nhiều message vào 1 batch trước khi gửi — tăng
-  throughput/hiệu quả network, nhưng tăng latency của message đến sớm trong batch (nó phải "chờ" batch đầy hoặc
-  hết thời gian chờ).
-- **`fetch.min.bytes` / `fetch.max.wait.ms`** (consumer): broker chờ đủ dữ liệu (hoặc hết thời gian) trước khi
-  trả response fetch — tương tự đánh đổi latency lấy hiệu quả network phía đọc.
-- **Compression**: giảm băng thông mạng cần thiết (tăng throughput hiệu dụng) nhưng tăng CPU và độ trễ do phải
-  nén/giải nén.
-
-📌 Khi throughput tăng nhưng latency (đặc biệt p99) xấu đi, nghi ngờ theo thứ tự: (1) batching settings đang ưu
-tiên throughput quá mức cần thiết cho use case cần low-latency, (2) request queue trên broker đang dài ra dù
-throughput vẫn "xử lý được", (3) GC pause hoặc disk I/O contention theo chu kỳ ảnh hưởng đuôi phân phối latency.
-
-## ⏱️ Lag theo record vs lag theo thời gian
+- ✅ `log end offset − committed offset`, theo từng partition, tại một thời điểm.
+- ❌ Không phải bằng chứng consumer có bug: chỉ cần ghi nhanh hơn xử lý trong một lúc là có lag.
+- ❌ Không phải con số có ý nghĩa cố định: 10.000 đang giảm là bình thường, 1.000 đang tăng mãi là vấn đề.
+- ❌ Không phải độ trễ thời gian: còn tuỳ tốc độ xử lý mỗi record.
 
 | | Lag theo record | Lag theo thời gian |
 |---|---|---|
-| **Đo gì** | Số lượng record chưa được xử lý (log end offset − committed offset) | Khoảng cách thời gian giữa lúc record được ghi và lúc được xử lý xong |
-| **Dễ đo** | Rất dễ — chỉ cần 2 con số offset | Cần tính toán thêm dựa trên timestamp của record |
-| **Dễ đánh lừa khi nào** | Khi message size thay đổi nhiều giữa các thời điểm hoặc giữa các topic | Ít bị đánh lừa hơn — phản ánh đúng "người dùng/downstream phải chờ bao lâu" |
-| **Nên dùng khi** | So sánh nhanh, cảnh báo sơ bộ | Đánh giá SLA thực tế, quyết định mức độ nghiêm trọng thực sự |
+| Đo gì | Số record chưa commit | Record đang chờ đã "cũ" bao lâu |
+| Cách đo | Trừ hai offset | Đọc timestamp của record tại committed offset |
+| Dễ đánh lừa khi | Message size và tốc độ xử lý khác nhau | Producer đặt timestamp lạ (`CreateTime` cũ khi replay) |
+| Dùng cho | Cảnh báo sơ bộ | SLO thật |
 
-⚠️ Ví dụ cụ thể: 100,000 record lag với message trung bình xử lý 1ms/record ≈ 100 giây lag thời gian thực; cùng
-100,000 record lag nhưng message cần gọi API bên ngoài mất 50ms/record ≈ **5,000 giây** (~83 phút) lag thời gian
-thực — cùng 1 con số record lag nhưng ý nghĩa mức độ nghiêm trọng khác nhau hoàn toàn.
+## Backpressure lan truyền thế nào
 
-## ⚙️ Batch/fetch/poll settings liên quan gì
+```mermaid
+flowchart LR
+    P["Producer"] -->|"acks"| B["Broker log"]
+    B -->|"consumer tự fetch"| C["Consumer"]
+    C --> D["Downstream DB hoặc API"]
+    D -.->|"chậm"| C
+    C -.->|"poll chậm lại, lag tăng"| B
+    B -.->|"broker quá tải hoặc quota"| P
+```
 
-| Config | Vai trò | Liên hệ tới lag/throughput/latency |
+- Consumer **kéo** (pull), nên downstream chậm chỉ làm consumer kéo chậm lại. Producer không biết gì.
+- Giới hạn của "bộ đệm" này là **retention**. Lag vượt quá retention thì record bị xoá trước khi đọc, consumer
+  nhảy theo `auto.offset.reset` → **mất dữ liệu thật**. Với retention 7 ngày (mặc định), alert cần kêu từ rất sớm.
+- Broker chậm (disk, ISR) thì producer chịu: ack lâu hơn, batch dồn lại, đầy `buffer.memory` (32 MB) thì `send()`
+  bị chặn tối đa `max.block.ms` (60 giây) rồi ném lỗi. Sau `delivery.timeout.ms` (120 giây) record bị coi là gửi
+  thất bại.
+
+## Ba điểm nút thắt
+
+| Điểm | Dấu hiệu | Ai bị ảnh hưởng |
 |---|---|---|
-| `linger.ms` (producer) | Thời gian chờ gộp batch trước khi gửi | Tăng → throughput producer tốt hơn, nhưng tăng latency ghi |
-| `batch.size` (producer) | Kích thước tối đa 1 batch | Batch lớn hơn → hiệu quả network tốt hơn, nhưng tốn memory và có thể tăng latency nếu chờ đầy |
-| `fetch.min.bytes` (consumer) | Lượng dữ liệu tối thiểu broker chờ có đủ mới trả fetch response | Tăng → giảm số round-trip network (tăng throughput đọc), nhưng tăng latency nhận dữ liệu nếu traffic thấp |
-| `fetch.max.wait.ms` (consumer) | Thời gian tối đa broker chờ trước khi trả response dù chưa đủ `fetch.min.bytes` | Giới hạn trên cho độ trễ gây ra bởi `fetch.min.bytes` |
-| `max.poll.records` (consumer) | Số record tối đa trả về trong 1 lần `poll()` | Quá lớn → 1 vòng xử lý lâu, tăng rủi ro vượt `max.poll.interval.ms` (dẫn tới rebalance, xem dưới) |
-| `max.poll.interval.ms` (consumer) | Thời gian tối đa cho phép giữa 2 lần gọi `poll()` | Nếu xử lý 1 batch lâu hơn ngưỡng này → coordinator coi consumer "chết", kích hoạt rebalance — tạo thêm lag do gián đoạn, không phải do xử lý chậm gốc |
+| Producer → broker | `request-latency-avg`, `bufferpool-wait-ratio` tăng | Mọi producer tới broker đó |
+| Broker → consumer (fetch) | `fetch-latency-avg` tăng, `poll-idle-ratio` cao mà vẫn lag | Consumer đọc từ broker đó |
+| Fetch → xử lý | `poll-idle-ratio` gần 0, `time-between-poll` cao | Riêng group đó. **Phổ biến nhất** |
 
-## 📊 Bảng: symptom → likely cause family
+## Toán của lag
 
-| Triệu chứng | Nhóm nguyên nhân khả dĩ | Hướng điều tra |
+```ts
+/** Thời gian để xả hết lag, giây. Infinity nếu consumer không nhanh hơn producer. */
+export const drainSeconds = (lag: number, consumeRps: number, produceRps: number) =>
+  consumeRps > produceRps ? lag / (consumeRps - produceRps) : Infinity
+
+drainSeconds(100_000, 1200, 1000) // 500
+drainSeconds(100_000, 900, 1000)  // Infinity
+```
+
+Concurrency cần thiết (định luật Little): `tốc độ ghi × thời gian xử lý mỗi record`. 2.000 record/s × 80 ms =
+**160** record phải được xử lý đồng thời. Một luồng tuần tự chỉ đạt 12,5 record/s. Muốn đạt bằng consumer tuần tự
+thì cần ≥160 partition. Cách khác: ghi theo batch, hoặc xử lý song song theo key trong một partition.
+
+## Throughput và latency
+
+Phần lớn kỹ thuật tăng throughput là **gom lô**, và gom lô nghĩa là chờ. Nhưng quan hệ không một chiều: khi tải
+cao, gom lô giảm số request nên giảm hàng đợi và **giảm cả latency**.
+
+Đo thật trên một broker Kafka 3.8 trong container (200.000 record 200 byte, `acks=all`, đẩy tối đa). Con số chỉ
+để minh hoạ xu hướng, không dùng để sizing:
+
+| Cấu hình | MB/s | Latency trung bình | p99 |
+|---|---|---|---|
+| `linger.ms=0` | 26,9 | 83 ms | 162 ms |
+| `linger.ms=5` | 28,6 | 10 ms | 69 ms |
+| `linger.ms=20`, `batch.size=65536` | 36,5 | 5 ms | 27 ms |
+| như trên + `lz4` | 31,3 | 11 ms | 40 ms |
+| như trên + `zstd` | 19,7 | 10 ms | 35 ms |
+| như trên + `gzip` | 13,8 | 9 ms | 28 ms |
+
+Đọc bảng này: `linger.ms=0` không đồng nghĩa latency thấp nhất khi đang bão hoà. Compression ở đây **giảm**
+throughput vì CPU là nút thắt còn mạng là loopback. Trên mạng thật, payload JSON nén tốt, kết quả thường đảo
+ngược. Phải đo với dữ liệu của mình.
+
+Khi throughput ổn nhưng p99 xấu: (1) batching quá tay cho use case cần phản hồi nhanh, (2) request queue trên
+broker dài ra, (3) GC pause hoặc disk I/O theo chu kỳ.
+
+## Cấu hình producer
+
+| Config (mặc định 4.4) | Tăng lên thì | Sai thì |
 |---|---|---|
-| Lag tăng đều, mọi partition tương tự nhau | Consumer process rate thấp hơn produce rate bền vững (không phải burst) | Kiểm tra process time trung bình mỗi message, kiểm tra downstream (DB/API) có chậm không |
-| Lag chỉ tăng ở 1-2 partition cụ thể | Hot partition / key skew | Xem lại key design, không phải vấn đề tốc độ xử lý chung |
-| Lag tăng đột biến rồi giảm nhanh | Burst traffic tạm thời — hành vi bình thường | Xác nhận xu hướng giảm, không cần hành động nếu giảm về baseline |
-| Lag tăng kèm rebalance liên tục | Rebalance-induced lag — xử lý bị gián đoạn giữa chừng | Kiểm tra `max.poll.interval.ms` so với thời gian xử lý thực tế 1 batch |
-| Throughput ổn định nhưng latency downstream (end-to-end) tệ | Payload lớn, hoặc downstream (DB/API) chậm cho từng message | Đo riêng thời gian fetch vs thời gian xử lý mỗi message để tách nguyên nhân |
-| Lag tăng ngay sau khi deploy version mới | Regression về performance trong code xử lý, hoặc thay đổi config poll/fetch | So sánh process time trước/sau deploy |
+| `linger.ms` (5) | Batch đầy hơn | Thêm độ trễ vô ích khi tải thấp |
+| `batch.size` (16384) | Ít request hơn | Tốn memory (cấp theo partition) |
+| `compression.type` (none) | Ít network và disk | Tốn CPU, nén kém nếu batch nhỏ |
+| `acks` (all) | — | Hạ xuống 1 để "nhanh" là đổi bằng rủi ro mất dữ liệu |
+| `buffer.memory` (32 MB) | Chịu burst lâu hơn | Che vấn đề rồi vẫn đầy |
+| `max.in.flight.requests.per.connection` (5) | Pipeline nhiều hơn | > 5 không dùng được idempotence |
 
-## 🧭 Key mechanics
+## Cấu hình consumer
 
-- Lag là tín hiệu tổng hợp của cả chuỗi ghi-xử lý, không tự chỉ ra nguyên nhân — cần điều tra thêm ở đúng điểm
-  trong chuỗi producer → broker → consumer.
-- Backpressure trong Kafka không chặn producer trực tiếp — nó tích luỹ thành lag ở phía consumer, vì mô hình
-  log tách rời tốc độ ghi khỏi tốc độ đọc.
-- Batching (linger.ms, fetch.min.bytes) là cơ chế cốt lõi đánh đổi latency lấy throughput — hiểu đúng cơ chế
-  này giải thích được vì sao "nhanh hơn tổng thể" đôi khi "chậm hơn" cho từng đơn vị.
-
-## 🧭 Key decisions
-
-1. **Luôn đo lag theo cả record và thời gian**, đặc biệt khi message size hoặc process time không đồng đều.
-2. **Xác định đúng điểm nút thắt trong chuỗi** (producer↔broker, broker↔consumer fetch, consumer fetch↔process)
-   trước khi điều chỉnh bất kỳ config nào.
-3. **Cân bằng `max.poll.records` với thời gian xử lý thực tế mỗi batch**, tránh vượt `max.poll.interval.ms` gây
-   rebalance không cần thiết.
-4. **Không tự động coi mọi lag spike là sự cố** — luôn đối chiếu với traffic pattern trước khi hành động.
-
-## ⚖️ Trade-offs
-
-- ✅ Batching (linger.ms lớn, fetch.min.bytes lớn) → throughput/hiệu quả network tốt hơn.
-  ❌ Đổi lại: latency từng message tăng, đặc biệt với traffic thấp (chờ đầy batch/đủ dữ liệu mất nhiều thời
-  gian hơn tương đối).
-- ✅ `max.poll.records` lớn → ít round-trip poll hơn, hiệu quả hơn cho xử lý theo lô.
-  ❌ Đổi lại: 1 vòng xử lý lâu hơn, tăng rủi ro vượt `max.poll.interval.ms` gây rebalance giữa chừng.
-- ✅ Compression → giảm băng thông mạng cần thiết.
-  ❌ Đổi lại: tăng CPU và độ trễ do nén/giải nén, có thể không đáng nếu network không phải nút thắt.
-
-## 🚨 Failure modes
-
-| Sự kiện | Nguyên nhân | Hệ quả |
+| Config (mặc định Java) | Vai trò | Ghi chú |
 |---|---|---|
-| Lag tăng vô hạn không tự giảm | Process rate thấp hơn produce rate bền vững, không phải burst tạm thời | Nếu không can thiệp, khoảng cách dữ liệu "mới nhất" và "đã xử lý" ngày càng lớn, ảnh hưởng downstream phụ thuộc dữ liệu gần thời gian thực |
-| Rebalance liên tục làm lag tệ hơn thay vì tốt hơn | `max.poll.records` × thời gian xử lý mỗi record > `max.poll.interval.ms` | Mỗi lần rebalance dừng toàn bộ group xử lý tạm thời, cộng dồn lag thêm thay vì giảm |
-| Throughput tăng nhưng end-user latency tệ đi | Batching settings tối ưu quá mức cho throughput, không phù hợp use case cần phản hồi nhanh | Trải nghiệm downstream nhạy latency (real-time dashboard, notification) bị ảnh hưởng dù "hệ thống báo cáo khoẻ" |
-| 1 partition lag cao vô hạn trong khi các partition khác bình thường | Hot partition / key skew, scale consumer/broker không giải quyết được | Dữ liệu của 1 nhóm key cụ thể luôn trễ hơn phần còn lại, có thể vi phạm SLA cho riêng nhóm đó |
+| `fetch.min.bytes` (1) | Broker chờ đủ byte mới trả | Tăng → ít request, trễ hơn khi ít traffic |
+| `fetch.max.wait.ms` (500) | Trần thời gian chờ ở trên | |
+| `max.partition.fetch.bytes` (1 MB), `fetch.max.bytes` (50 MB) | Lượng dữ liệu mỗi fetch | Message lớn làm ít record mỗi lượt |
+| `max.poll.records` (500) | Số record mỗi `poll()` | Chỉ cắt từ buffer đã fetch, không đổi kích thước request |
+| `max.poll.interval.ms` (300.000) | Trần giữa hai `poll()` | Vượt là bị rời group → rebalance |
 
-## 🔍 Debugging hints
+Hai bảng này là của Java client. KafkaJS **không có** `max.poll.interval.ms` hay `max.poll.records`: nó dùng
+`sessionTimeout` (30 giây) và `heartbeat()`, nên handler chậm hơn session timeout sẽ bị đá khỏi group.
+confluent-kafka-javascript (librdkafka) có `max.poll.interval.ms`.
 
-- Lag tăng → bước đầu tiên luôn là **đối chiếu với throughput ghi cùng thời điểm** để loại trừ burst traffic
-  hợp lệ trước khi nghi ngờ consumer.
-- Nghi ngờ downstream chậm → đo riêng **thời gian fetch** vs **thời gian xử lý mỗi message** (tách 2 giai đoạn)
-  để xác định chính xác thời gian tiêu tốn ở đâu.
-- Rebalance xuất hiện cùng lúc lag tăng → so sánh `max.poll.interval.ms` hiện tại với thời gian xử lý thực tế của
-  1 batch (`max.poll.records` × process time trung bình).
-- Nghi ngờ skew → so sánh lag/throughput **giữa các partition** trong cùng topic, không chỉ nhìn tổng consumer
-  group.
-- Throughput cao nhưng latency tệ → kiểm tra `linger.ms`/`fetch.min.bytes` hiện tại có phù hợp với yêu cầu
-  latency của use case hay đang tối ưu quá mức cho throughput.
+## Backpressure trong NestJS
 
-## 🧱 Operational implications
+❌ Không giới hạn, mất backpressure:
 
-- Cần instrument riêng biệt **thời gian fetch** và **thời gian xử lý** trong consumer application — gộp chung
-  thành "process time" tổng khiến việc chẩn đoán vị trí nút thắt khó khăn hơn nhiều.
-- Lag không tự giảm sau burst là tín hiệu cần hành động thực sự (scale hoặc tối ưu xử lý), khác với lag spike
-  tạm thời không cần can thiệp — cần phân biệt rõ trong runbook vận hành.
-- Cấu hình `max.poll.records`/`max.poll.interval.ms` cần được review lại khi logic xử lý downstream thay đổi
-  (ví dụ thêm 1 bước gọi API mới làm tăng process time mỗi record).
+```ts
+await consumer.run({
+  eachMessage: async ({ message }) => {
+    void this.slowService.handle(message) // trả về ngay: consumer kéo tiếp vô hạn
+  },                                       // và offset được coi là xong dù chưa xử lý
+})
+```
 
-## ❌ Anti-patterns
+✅ Ghi theo batch và chỉ đánh dấu offset sau khi ghi xong (KafkaJS, chưa chạy thử):
 
-### ❌ Thấy lag là scale consumer ngay
-**Biểu hiện:** phản xạ thêm consumer instance ngay khi thấy lag tăng, không kiểm tra nguyên nhân trước.
-**Tại sao người ta hay làm vậy:** scale consumer là hành động nhanh, dễ thực hiện, cảm giác chủ động.
-**Tại sao nó là vấn đề:** nếu nguyên nhân là hot partition, downstream chậm, hoặc burst tạm thời, thêm consumer
-không giải quyết gì (thậm chí instance dư sẽ idle nếu đã bằng partition count) — lãng phí tài nguyên và bỏ lỡ
-vấn đề thật.
-**Thay vào đó nên làm:** ✅ Dùng bảng symptom → cause family ở trên để chẩn đoán trước, chỉ scale sau khi xác
-nhận đúng nguyên nhân.
+```ts
+await consumer.run({
+  eachBatchAutoResolve: false,
+  partitionsConsumedConcurrently: 3,
+  eachBatch: async ({ batch, resolveOffset, commitOffsetsIfNecessary, heartbeat, isRunning, isStale }) => {
+    for (let i = 0; i < batch.messages.length; i += 100) {
+      if (!isRunning() || isStale()) break
+      const chunk = batch.messages.slice(i, i + 100)
+      await this.orders.upsertMany(chunk.map((m) => JSON.parse(m.value!.toString())))
+      resolveOffset(chunk[chunk.length - 1].offset)
+      await heartbeat()
+      await commitOffsetsIfNecessary()
+    }
+  },
+})
+```
 
-### ❌ Chỉ nhìn record lag mà quên message size/process time
-**Biểu hiện:** đặt ngưỡng alert cố định theo số record lag, áp dụng như nhau cho mọi topic bất kể message size
-hay process time khác nhau.
-**Tại sao người ta hay làm vậy:** record lag dễ đo và dễ đặt ngưỡng hơn lag theo thời gian.
-**Tại sao nó là vấn đề:** cùng 1 ngưỡng record lag có ý nghĩa mức độ nghiêm trọng hoàn toàn khác nhau giữa các
-topic có message size/process time khác biệt lớn — dễ gây báo động giả hoặc bỏ sót vấn đề thật.
-**Thay vào đó nên làm:** ✅ Bổ sung lag theo thời gian (ước tính dựa trên timestamp), đặt ngưỡng theo đặc thù
-từng topic thay vì 1 ngưỡng chung.
+Khi downstream đang lỗi hoặc trả 429, dùng `pause()` thay vì retry dồn dập:
 
-### ❌ Coi throughput tăng là luôn tốt
-**Biểu hiện:** tối ưu mọi config (linger.ms, batch.size, fetch.min.bytes) theo hướng tối đa hoá throughput mà
-không xét tới yêu cầu latency thực tế của use case.
-**Tại sao người ta hay làm vậy:** throughput là con số dễ đo, dễ "khoe" cải thiện; latency đuôi (p99) ít được
-chú ý bằng.
-**Tại sao nó là vấn đề:** với use case cần phản hồi gần thời gian thực (notification, real-time dashboard),
-throughput cao đổi bằng latency tệ hơn là đánh đổi **sai hướng** — throughput không phải mục tiêu cuối cùng nếu
-SLA thực sự quan tâm là latency.
-**Thay vào đó nên làm:** ✅ Xác định rõ use case ưu tiên throughput hay latency trước khi tối ưu config, và luôn
-đo p99 latency song song với throughput.
+```ts
+eachMessage: async ({ topic, message, pause }) => {
+  try {
+    await this.paymentApi.charge(message)
+  } catch (error) {
+    if (error instanceof RateLimitedError) {
+      const resume = pause()          // ngừng fetch topic-partition này
+      setTimeout(resume, 30_000)
+    }
+    throw error                       // record này sẽ được đọc lại, không bị bỏ qua
+  }
+}
+```
 
-## 🧪 Mini scenarios
+**Quota** là backpressure chủ động phía broker, chặn một client chiếm hết tài nguyên:
 
-**Scenario 1 — Slow downstream DB:**
-Consumer xử lý mỗi message bằng cách ghi vào 1 DB có latency ghi trung bình 80ms/record. Ở throughput ghi
-2,000 record/s, consumer chỉ xử lý được ~12 record/s mỗi thread — lag tích luỹ nhanh dù code hoàn toàn không có
-bug. Giải pháp đúng không phải "sửa consumer code" mà là tối ưu downstream (batch insert DB) hoặc tăng số
-consumer instance song song (nếu còn dư partition).
+```bash
+kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type clients --entity-name batch-job \
+  --add-config producer_byte_rate=1048576,consumer_byte_rate=2097152
+```
 
-**Scenario 2 — Burst traffic:**
-1 sự kiện marketing khiến throughput ghi tăng gấp 15 lần trong 10 phút. Lag tăng từ ~200 lên 80,000 record ngay
-lập tức, sau đó giảm dần về mức bình thường trong 20 phút tiếp theo khi traffic hạ nhiệt. Đây là hành vi **đúng
-thiết kế** — hệ thống catch-up tự nhiên, không cần can thiệp gì ngoài xác nhận xu hướng giảm.
+Client vượt quota bị broker làm chậm (throttle), không bị lỗi.
 
-**Scenario 3 — Skewed partitions:**
-Topic có 10 partition, nhưng 1 `customerId` cụ thể (khách hàng doanh nghiệp lớn) tạo ra 35% tổng traffic, luôn
-hash vào cùng 1 partition. Lag tổng consumer group "trông ổn" (trung bình các partition khác thấp), nhưng riêng
-partition đó lag tăng liên tục. Scale consumer/broker không giúp gì — cần composite key hoặc xử lý riêng cho key
-này (xem [`../03-design-and-architecture/03-key-design.md`](../03-design-and-architecture/03-key-design.md)).
+## Triệu chứng và nhóm nguyên nhân
 
-**Scenario 4 — Rebalance-induced lag:**
-Consumer group xử lý batch 500 record/lần (`max.poll.records=500`), mỗi record mất trung bình 100ms để xử lý
-(gọi API ngoài) → 1 vòng xử lý mất 50 giây, trong khi `max.poll.interval.ms` chỉ đặt 30 giây (giá trị mặc định
-cũ). Coordinator liên tục coi consumer "chết" giữa chừng xử lý, kích hoạt rebalance, khiến batch bị xử lý lại từ
-đầu (rủi ro duplicate) và lag tăng **do chính cơ chế bảo vệ**, không phải do throughput hay downstream chậm gốc.
-Giải pháp: giảm `max.poll.records` hoặc tăng `max.poll.interval.ms` cho phù hợp thực tế process time.
+| Triệu chứng | Nhóm nguyên nhân | Kiểm tra |
+|---|---|---|
+| Lag tăng đều mọi partition | Xử lý hoặc downstream chậm bền vững | Thời gian xử lý, latency downstream |
+| Lag chỉ ở 1–2 partition | Hot key, hoặc 1 record độc, hoặc 1 instance chậm | Offset có nhích không, partition nằm trên instance nào |
+| Tăng vọt rồi giảm | Burst | Records-in, không cần hành động |
+| Lag kèm rebalance | Vượt poll interval, deploy, crash | Log group, `time-between-poll-max` |
+| Ngay sau deploy | Regression code hoặc đổi config | So thời gian xử lý trước/sau |
+| Offset không nhích, record đầu lỗi mãi | Poison message | Retry/DLQ, xem [retry và DLQ](../03-design-and-architecture/07-retry-dlq-idempotency.md) |
 
-## 🎤 Interview lens
+Runbook đầy đủ: [high consumer lag](../06-troubleshooting/01-high-consumer-lag.md).
 
-**"Consumer lag tăng, bạn chẩn đoán nguyên nhân như thế nào?"**
-> Câu trả lời yếu: "Kiểm tra consumer code có bug không." Câu trả lời tốt: đối chiếu lag với traffic pattern
-> (burst hay bền vững), kiểm tra lag phân bổ đều giữa partition hay tập trung (hot partition), tách riêng thời
-> gian fetch vs xử lý, và kiểm tra có rebalance xảy ra cùng lúc không — thể hiện tư duy loại trừ có hệ thống
-> thay vì đoán mò.
+## Lỗi thường gặp
 
-**"Vì sao throughput tăng nhưng latency lại xấu đi?"**
-> Câu trả lời tốt phải nhắc tới cơ chế batching (linger.ms, fetch.min.bytes) như nguồn gốc đánh đổi cốt lõi —
-> throughput cao thường đạt được bằng cách "chờ gộp nhóm", và việc chờ đó chính là latency tăng thêm cho từng
-> đơn vị dữ liệu.
+- ❌ Thấy lag là scale consumer. ✅ Xác định điểm nút thắt trước.
+- ❌ Một ngưỡng record lag cho mọi topic. ✅ Ngưỡng theo thời gian, theo topic.
+- ❌ Tối ưu mọi thứ cho throughput. ✅ Chốt SLO latency trước, đo p99.
+- ❌ Fire-and-forget trong handler. ✅ `await`, giới hạn concurrency, chỉ resolve offset đã xong.
+- ❌ Đo một con số "process time" gộp. ✅ Đo riêng thời gian chờ fetch, xử lý, downstream.
 
-## ✅ Key takeaways
+## Bốn tình huống
 
-- Lag là tín hiệu tổng hợp của cả chuỗi ghi-xử lý — không tự nói nguyên nhân, cần điều tra thêm ở đúng điểm
-  trong chuỗi producer → broker → consumer.
-- Backpressure trong Kafka không chặn producer trực tiếp, mà tích luỹ thành lag phía consumer.
-- Throughput và latency có thể mâu thuẫn nhau vì cơ chế batching — "nhanh hơn tổng thể" không đồng nghĩa "nhanh
-  hơn cho từng đơn vị".
-- Lag cần đo cả theo record lẫn thời gian, và luôn theo dõi ở mức partition để phát hiện skew.
-- `max.poll.records` và `max.poll.interval.ms` cần cân bằng với thời gian xử lý thực tế — lệch nhau gây rebalance
-  làm lag tệ hơn thay vì tốt hơn.
+1. **DB chậm:** 2.000 record/s, mỗi lần ghi 80 ms. Code không bug nhưng lag tăng mãi. Sửa bằng batch insert hoặc
+   tăng concurrency có kiểm soát.
+2. **Burst:** campaign làm ghi tăng 15 lần trong 10 phút, lag 200 → 80.000 rồi về bình thường sau 20 phút. Đúng
+   thiết kế.
+3. **Skew:** một khách hàng chiếm 35% traffic, một trong 10 partition lag tăng mãi dù tổng "trông ổn". Xem
+   [hot partitions](../06-troubleshooting/02-hot-partitions.md).
+4. **Rebalance tự gây lag:** 500 record mỗi poll × 700 ms = 350 giây, vượt `max.poll.interval.ms` 300 giây.
+   Consumer bị rời group, batch bị xử lý lại (duplicate), lag tăng thêm. Giảm `max.poll.records`, tăng interval,
+   hoặc làm xử lý nhanh hơn.
 
-## 🔗 Xem tiếp / Liên kết liên quan
+## Câu hỏi phỏng vấn
 
-- Tiếp theo: [`05-failures-and-recovery.md`](05-failures-and-recovery.md) — khi lag/backpressure là hệ quả của
-  sự cố thực sự, không chỉ vấn đề hiệu năng.
-- [`02-scaling.md`](02-scaling.md) — quyết định scale đúng chiều sau khi đã chẩn đoán đúng nguyên nhân lag.
-- [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
-  — nền tảng về rebalance liên quan tới rebalance-induced lag.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.
+> [!question]- Kafka có backpressure không?
+> Không theo kiểu consumer chậm làm producer chậm: log tách hai phía, chênh lệch thành lag cho tới giới hạn
+> retention. Có ở producer (buffer, `max.block.ms`, quota) và trong consumer (`pause`, giới hạn concurrency).
+
+> [!question]- Lag 1 triệu record, bao lâu thì hết?
+> `lag / (tốc độ xử lý − tốc độ ghi)`. Nếu hiệu số ≤ 0 thì không bao giờ.
+
+> [!question]- Vì sao tăng `linger.ms` đôi khi lại giảm latency?
+> Ít request hơn nên hàng đợi ở producer và broker ngắn hơn. Lúc tải thấp thì nó đúng là thêm trễ.
+
+## Tham khảo
+
+- [Kafka — Producer configs](https://kafka.apache.org/44/configuration/producer-configs/)
+- [Kafka — Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- [KafkaJS — Consuming](https://kafka.js.org/docs/consuming)
+
+---
+
+[← Monitoring](03-monitoring-and-alerting.md) · [Failures và recovery →](05-failures-and-recovery.md)

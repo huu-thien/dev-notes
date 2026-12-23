@@ -103,7 +103,7 @@ kafka-partition
 | Không có key | **Sticky**: dồn vào một partition đến khi đủ khoảng `batch.size` byte rồi đổi, không phải round-robin từng record |
 
 > [!warning] Client khác nhau có thể băm khác nhau
-> Java client dùng **murmur2**. Thư viện dựa trên `librdkafka` (Go của Confluent, Python `confluent-kafka`, `node-rdkafka`) mặc định dùng **CRC32** (`consistent_random`). Nếu nhiều service viết bằng nhiều ngôn ngữ cùng ghi một topic, đặt `partitioner=murmur2_random` cho phía `librdkafka` để cùng key vào cùng partition.
+> Java client dùng **murmur2**. `librdkafka` thuần (Go của Confluent, Python `confluent-kafka`, `node-rdkafka`) mặc định dùng **CRC32** (`consistent_random`). Riêng API kiểu KafkaJS của `@confluentinc/kafka-javascript` mặc định `murmur2_random`. Nếu nhiều service viết bằng nhiều ngôn ngữ cùng ghi một topic, đặt `partitioner=murmur2_random` cho phía `librdkafka` để cùng key vào cùng partition.
 
 ## 5. Thiết kế key
 
@@ -173,19 +173,18 @@ unclean.leader.election.enable=false   # mặc định
 Kafka chỉ đảm bảo thứ tự **trong một partition**.
 
 ```ts
-import { Kafka, Partitioners } from 'kafkajs';
+// @confluentinc/kafka-javascript, API kiểu KafkaJS (chưa chạy trong lúc viết bài)
+import { KafkaJS } from '@confluentinc/kafka-javascript';
 
-const kafka = new Kafka({ clientId: 'order-service', brokers: ['localhost:9092'] });
-const producer = kafka.producer({
-  createPartitioner: Partitioners.DefaultPartitioner, // murmur2, tương thích Java
-  idempotent: true,
+const kafka = new KafkaJS.Kafka({
+  kafkaJS: { clientId: 'order-service', brokers: ['localhost:9092'] },
 });
+const producer = kafka.producer({ kafkaJS: { idempotent: true, acks: -1 } });
 await producer.connect();
 
 // ✅ Mọi event của một đơn hàng có cùng key → cùng partition → đúng thứ tự
 await producer.send({
   topic: 'order-events',
-  acks: -1, // all
   messages: [{
     key: order.id,
     value: JSON.stringify(event),
@@ -195,7 +194,7 @@ await producer.send({
 ```
 
 > [!note]
-> KafkaJS gần như không còn được phát triển tích cực. Dự án mới nên cân nhắc `@confluentinc/kafka-javascript` và kiểm tra partitioner của nó.
+> `kafkajs` (thư viện mà NestJS `Transport.KAFKA` dùng) gần như không còn được phát triển. Code mới gọi Kafka trực tiếp nên cân nhắc `@confluentinc/kafka-javascript`.
 
 Những thứ có thể phá thứ tự:
 
@@ -287,12 +286,13 @@ Với `group.protocol=consumer`, heartbeat và session timeout do **broker** c�
 `enable.auto.commit=true` (mặc định) commit định kỳ mỗi 5 giây; nếu bạn xử lý bất đồng bộ ngoài vòng poll thì có thể commit record chưa xong.
 
 ```ts
-const consumer = kafka.consumer({ groupId: 'billing' });
+const consumer = kafka.consumer({
+  kafkaJS: { groupId: 'billing', fromBeginning: true, autoCommit: false },
+});
 await consumer.connect();
-await consumer.subscribe({ topics: ['order-events'], fromBeginning: true });
+await consumer.subscribe({ topics: ['order-events'] });
 
 await consumer.run({
-  autoCommit: false,
   eachMessage: async ({ topic, partition, message }) => {
     try {
       await handleWithRetry(message);           // retry ngắn, có backoff
@@ -449,5 +449,6 @@ Broker đơn này chỉ dùng được `--replication-factor 1` và các script 
 
 - [Apache Kafka documentation](https://kafka.apache.org/documentation/)
 - [Producer configs](https://kafka.apache.org/44/configuration/producer-configs/) · [Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
-- Tiếp theo: [Brokers, Clusters, Replication](03-brokers-clusters-replication.md)
-- Trước đó: [Events và Event Streaming](01-events-and-event-streaming.md)
+- Trước đó: [Event và Event Streaming](01-events-and-event-streaming.md)
+- Tiếp theo: [Broker, Cluster, Replication](03-brokers-clusters-replication.md)
+- Thuật ngữ: [Glossary](../99-glossary.md)

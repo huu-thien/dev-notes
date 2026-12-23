@@ -1,202 +1,178 @@
-# Good Patterns
+---
+title: "Pattern tốt khi dùng Kafka"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Pattern tốt khi dùng Kafka
 
-Sau khi đọc xong, bạn sẽ:
-- Nắm được **7 pattern kiến trúc đã được kiểm chứng** khi dùng Kafka trong production, không chỉ tên gọi mà cả
-  điều kiện dùng đúng.
-- Biết phân biệt **dấu hiệu triển khai đúng** và **dấu hiệu đang lạm dụng** cho mỗi pattern — vì mọi pattern
-  đều có thể bị dùng sai ngữ cảnh và trở thành gánh nặng thay vì lợi ích.
-- Hiểu rõ **cost/trade-off** đi kèm mỗi pattern — không có pattern nào miễn phí.
+> [!summary] Tóm tắt 30 giây
+> - **Outbox** để database và event không lệch nhau. **Idempotent consumer** vì at-least-once là thực tế thường gặp.
+> - **Key theo entity** để giữ thứ tự đúng phạm vi cần. **Retry topic và DLQ** để một message lỗi không chặn cả partition.
+> - **Schema có kỷ luật**, event đủ dữ liệu, enrichment làm một lần.
+> - Pattern nào cũng có giá. Dùng khi vấn đề của nó thật sự xuất hiện.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Outbox pattern](#-outbox-pattern)
-- [Retry topic + DLQ](#-retry-topic--dlq)
-- [Idempotent consumer](#-idempotent-consumer)
-- [Schema versioning discipline](#-schema-versioning-discipline)
-- [Per-entity keying](#-per-entity-keying)
-- [Event-carried state transfer](#-event-carried-state-transfer)
-- [Derived topics / enrichment pipeline](#-derived-topics--enrichment-pipeline)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Outbox](#1-outbox)
+- [2. Idempotent consumer](#2-idempotent-consumer)
+- [3. Retry topic và DLQ](#3-retry-topic-và-dlq)
+- [4. Key theo entity](#4-key-theo-entity)
+- [5. Quản lý phiên bản schema](#5-quản-lý-phiên-bản-schema)
+- [6. Event-carried state transfer](#6-event-carried-state-transfer)
+- [7. Derived topic](#7-derived-topic)
+- [8. Claim check](#8-claim-check)
+- [9. Bảng chọn](#9-bảng-chọn)
+- [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
 
-## 📦 Outbox pattern
+## 1. Outbox
 
-**Định nghĩa:** ghi business change và event cần publish vào **cùng 1 transaction** với database chính (bảng
-`outbox`), sau đó 1 tiến trình riêng (thường là CDC qua Debezium) đọc bảng outbox và publish sang Kafka — thay
-vì gọi Kafka producer trực tiếp trong cùng transaction nghiệp vụ.
+**Vấn đề:** ghi database rồi gọi `producer.send` là **dual write**. Crash ở giữa thì mất event. Làm ngược thứ tự thì có event cho dữ liệu chưa tồn tại.
 
-**Dùng khi nào:** cần đảm bảo "ghi DB thành công" và "publish event" **luôn đồng bộ** (không bao giờ ghi DB
-thành công mà event không được publish, hoặc ngược lại) — đặc biệt quan trọng khi event là nguồn sự thật cho
-service khác.
+**Cách làm:** ghi thay đổi nghiệp vụ và event vào bảng `outbox` trong cùng transaction, một tiến trình khác (CDC hoặc poller) đưa lên Kafka.
 
-**Giá trị nhận được:** loại bỏ dual-write problem (ghi DB và ghi Kafka là 2 hệ thống riêng biệt, không có
-transaction chung tự nhiên) mà không cần 2-phase commit phức tạp.
+```mermaid
+flowchart LR
+    S["Service"] -->|"một transaction"| DB[("orders + outbox")]
+    DB -->|"Debezium đọc WAL"| K["Kafka"]
+```
 
-**Cost/trade-off:** thêm độ trễ (event chỉ được publish sau khi CDC đọc được outbox table, không phải tức
-thời); thêm thành phần vận hành (CDC connector) — xem
-[`../04-ecosystem/05-debezium-cdc.md`](../04-ecosystem/05-debezium-cdc.md).
+- **Giá:** thêm độ trễ và thành phần vận hành. Event vẫn có thể gửi lặp.
+- **Đúng khi:** bảng outbox được dọn (hoặc delete ngay trong transaction), lag của connector được alert.
+- **Lạm dụng khi:** dùng cho event mất cũng không sao (click tracking).
 
-**Dấu hiệu triển khai đúng:** outbox table có schema rõ ràng, được dọn dẹp định kỳ (không phình vô hạn), CDC
-connector được giám sát lag như 1 thành phần production quan trọng.
+Code NestJS và cấu hình Event Router: [Debezium](../04-ecosystem/05-debezium-cdc.md#8-outbox-pattern-với-nestjs).
 
-**Dấu hiệu đang lạm dụng:** dùng outbox cho mọi loại event kể cả khi không cần đồng bộ chặt với DB transaction
-(tăng độ trễ và độ phức tạp không cần thiết cho use case đơn giản).
+## 2. Idempotent consumer
 
-## 🔁 Retry topic + DLQ
+Consumer crash sau khi xử lý nhưng trước khi commit thì message đến lại. Idempotent producer và transaction của Kafka không che được side effect ngoài Kafka.
 
-**Định nghĩa:** khi xử lý lỗi tạm thời, publish message sang 1 topic retry riêng (có thể nhiều tầng với delay
-tăng dần) thay vì block xử lý tại chỗ; nếu vẫn lỗi sau số lần retry giới hạn, đẩy sang Dead Letter Queue (DLQ)
-để xử lý thủ công/riêng biệt.
+```ts
+type Event = { eventId: string; accountId: string; amount: number };
 
-**Dùng khi nào:** cần phân biệt lỗi tạm thời (network timeout, downstream tạm gián đoạn) và lỗi vĩnh viễn
-(poison message, dữ liệu sai định dạng) — chi tiết ở
-[`../03-design-and-architecture/07-retry-dlq-idempotency.md`](../03-design-and-architecture/07-retry-dlq-idempotency.md).
+const processed = new Set<string>(); // trong thực tế: bảng processed_events, cùng transaction với balance
+const balance = new Map<string, number>();
 
-**Giá trị nhận được:** không chặn toàn bộ partition khi 1 message lỗi; có thể retry với backoff hợp lý mà không
-ảnh hưởng throughput của các message khác.
+function handle(e: Event): 'applied' | 'duplicate' {
+  if (processed.has(e.eventId)) return 'duplicate';
+  balance.set(e.accountId, (balance.get(e.accountId) ?? 0) + e.amount);
+  processed.add(e.eventId);
+  return 'applied';
+}
 
-**Cost/trade-off:** mất ordering tuyệt đối giữa message được retry và message mới; thêm topic cần quản lý,
-giám sát riêng.
+const e: Event = { eventId: 'evt-1', accountId: 'a1', amount: 100 };
+console.log([e, e, { ...e, eventId: 'evt-2' }].map(handle)); // [ 'applied', 'duplicate', 'applied' ]
+console.log(balance.get('a1')); // 200
+```
 
-**Dấu hiệu triển khai đúng:** có giới hạn số lần retry rõ ràng, có kế hoạch xử lý DLQ (không để "chết" vô thời
-hạn), có alerting khi DLQ có message mới.
+Với database thật, để unique constraint làm việc khử trùng, trong **cùng transaction** với side effect (chưa chạy):
 
-**Dấu hiệu đang lạm dụng:** retry vô hạn không giới hạn (xem thêm
-[`02-anti-patterns.md`](02-anti-patterns.md#-infinite-retries)); DLQ tồn tại nhưng không ai xử lý, trở thành
-"nghĩa địa message" không ai động tới.
+```ts
+await db.transaction(async (tx) => {
+  const inserted = await tx.query(
+    'INSERT INTO processed_events (consumer, event_id) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING 1',
+    ['billing', event.eventId],
+  );
+  if (inserted.length === 0) return;
+  await tx.query('UPDATE accounts SET balance = balance + $1 WHERE id = $2', [event.amount, event.accountId]);
+});
+```
 
-## 🔒 Idempotent consumer
+- Kiểm tra rồi mới ghi ở hai bước rời nhau là race khi hai instance cùng xử lý (lúc rebalance).
+- Gọi API ngoài: truyền `eventId` làm idempotency key cho bên kia.
+- Khoá là định danh nghiệp vụ, không phải offset: event được replay sang topic khác sẽ có offset mới.
+- Thời gian giữ key phải dài hơn khoảng có thể replay.
+- **Không cần** khi thao tác vốn idempotent (upsert giá trị tuyệt đối theo key, có version chống ghi đè bằng dữ liệu cũ).
 
-**Định nghĩa:** thiết kế consumer sao cho xử lý cùng 1 message nhiều lần cho ra **cùng kết quả** như xử lý 1
-lần — thường dùng idempotency key ở tầng ứng dụng để phát hiện và bỏ qua request trùng.
+## 3. Retry topic và DLQ
 
-**Dùng khi nào:** bất kỳ side effect nào không tự nhiên idempotent (gọi API thanh toán, gửi email, cộng dồn số
-liệu) và Kafka không đảm bảo "exactly-once" cho side effect đó (xem
-[`../06-troubleshooting/03-message-loss-duplicates.md`](../06-troubleshooting/03-message-loss-duplicates.md)).
+```mermaid
+flowchart LR
+    M["orders"] --> C["Consumer"]
+    C -->|"lỗi tạm thời"| R1["orders.retry.1m"] --> R2["orders.retry.10m"]
+    C -->|"lỗi vĩnh viễn"| D["orders.dlq"]
+    R2 -->|"hết số lần"| D
+```
 
-**Giá trị nhận được:** an toàn trước duplicate message do producer retry, consumer restart, hoặc replay thủ
-công — không cần lo lắng "at-least-once delivery" gây hại.
+- Lỗi tạm thời (timeout, downstream 503): retry có **backoff và giới hạn**.
+- Lỗi vĩnh viễn (không parse được, vi phạm quy tắc): vào DLQ ngay.
+- Chỉ commit offset gốc **sau khi** đã ghi thành công vào topic retry hoặc DLQ.
+- **Giá:** mất thứ tự giữa message đang retry và message sau của cùng key. Nếu thứ tự bắt buộc, phải dừng partition (pause, retry tại chỗ) hoặc đưa cả các message sau của key đó vào hàng chờ.
+- **Đúng khi:** DLQ có alert, chủ sở hữu, công cụ replay, header ghi nguyên nhân.
 
-**Cost/trade-off:** cần lưu trữ trạng thái đã xử lý (idempotency key store), thêm độ phức tạp code và có thể
-thêm 1 round-trip kiểm tra trước khi xử lý.
+Chi tiết: [Retry, DLQ, idempotency](../03-design-and-architecture/07-retry-dlq-idempotency.md). Share group (Kafka 4.2+, DLQ từ 4.4) là lựa chọn khác khi xử lý từng message và **không cần thứ tự**.
 
-**Dấu hiệu triển khai đúng:** idempotency key được thiết kế gắn với business identity rõ ràng (không chỉ dùng
-offset, vì offset có thể đổi ý nghĩa khi replay), có cơ chế dọn dẹp key cũ (tránh phình vô hạn).
+## 4. Key theo entity
 
-**Dấu hiệu đang lạm dụng:** thêm idempotency check cho mọi thứ kể cả những side effect vốn đã tự nhiên
-idempotent (ví dụ ghi đè giá trị theo key — `UPSERT` đã tự idempotent, không cần thêm lớp kiểm tra dư thừa).
+Dùng `orderId`, `accountId`, `deviceId` làm key: mọi event của một entity vào một partition, giữ thứ tự, còn các entity khác nhau vẫn xử lý song song.
 
-## 🏷️ Schema versioning discipline
+- **Giá:** một entity quá lớn tạo [hot partition](../06-troubleshooting/02-hot-partitions.md).
+- **Lạm dụng khi:** không cần thứ tự mà vẫn đặt key lệch.
+- Đo phân phối key trên dữ liệu thật. Tăng partition làm đổi ánh xạ key sang partition, xem [partition strategy](../03-design-and-architecture/02-partition-strategy.md).
+- Các client dùng thuật toán hash mặc định khác nhau (Java dùng murmur2, librdkafka mặc định khác). Nhiều ngôn ngữ cùng ghi một topic thì phải thống nhất partitioner.
 
-**Định nghĩa:** quy trình rõ ràng cho mọi thay đổi schema — xác định compatibility mode, review trước khi
-merge, có kế hoạch rollout theo đúng thứ tự (producer trước hay consumer trước tuỳ mode).
+## 5. Quản lý phiên bản schema
 
-**Dùng khi nào:** bất kỳ hệ thống nào có nhiều team/service cùng tiêu thụ chung 1 event contract — càng nhiều
-consumer độc lập, kỷ luật này càng quan trọng.
+- Compatibility mode rõ ràng cho từng subject, kiểm tra trong CI, chỉ CI được đăng ký.
+- Thêm trước, bỏ sau. Phá vỡ thì topic `v2`.
+- Review cả **ngữ nghĩa**, registry không thấy phần đó.
+- **Lạm dụng khi:** thêm một field optional cũng phải họp duyệt.
 
-**Giá trị nhận được:** tránh breaking change gây lỗi production đột ngột; cho phép các team tiến hoá schema độc
-lập mà không phá vỡ lẫn nhau.
+Xem [Schema Registry](../04-ecosystem/02-schema-registry.md).
 
-**Cost/trade-off:** thêm bước review/approval trước khi thay đổi schema, có thể làm chậm tốc độ phát triển
-ngắn hạn (đổi lại ổn định dài hạn).
+## 6. Event-carried state transfer
 
-**Dấu hiệu triển khai đúng:** mọi thay đổi schema đi qua Schema Registry với compatibility mode rõ ràng
-([`../04-ecosystem/02-schema-registry.md`](../04-ecosystem/02-schema-registry.md)), có changelog schema.
+Event mang đủ dữ liệu để consumer làm việc mà không gọi ngược service nguồn.
 
-**Dấu hiệu đang lạm dụng:** quy trình review quá nặng nề cho thay đổi schema không rủi ro (ví dụ thêm field
-optional có default) — cần cân bằng giữa an toàn và tốc độ.
+| | Chỉ mang ID | Mang đủ state |
+|---|---|---|
+| Phụ thuộc lúc chạy | Nguồn phải sống | Không |
+| Dữ liệu | Mới nhất lúc gọi | Đúng lúc sự kiện xảy ra, có thể đã cũ |
+| Kích thước | Nhỏ | Lớn |
+| Dữ liệu cá nhân | Ít lan | Nằm trong log tới hết retention |
 
-## 🔑 Per-entity keying
+Đưa vào đúng những field phần lớn consumer cần. Có dữ liệu cá nhân thì tính trước cách xoá (compaction với tombstone, mã hoá theo người dùng rồi huỷ khoá, retention ngắn).
 
-**Định nghĩa:** chọn key gắn trực tiếp với 1 business entity cụ thể (order ID, account ID, device ID) để đảm
-bảo mọi event của cùng entity đó luôn vào cùng 1 partition, giữ ordering trong phạm vi entity.
+## 7. Derived topic
 
-**Dùng khi nào:** business cần ordering chặt trong phạm vi 1 entity (ví dụ: trạng thái đơn hàng phải xử lý đúng
-thứ tự), nhưng chấp nhận không cần ordering giữa các entity khác nhau — xem
-[`../03-design-and-architecture/03-key-design.md`](../03-design-and-architecture/03-key-design.md).
+Nhiều consumer cần cùng một dạng dữ liệu đã join hoặc lọc: làm một lần bằng [Streams](../04-ecosystem/03-kafka-streams.md) hoặc [ksqlDB](../04-ecosystem/04-ksqldb.md), ghi ra topic mới có owner.
 
-**Giá trị nhận được:** ordering đúng ngữ nghĩa nghiệp vụ mà vẫn giữ được parallelism giữa các entity khác nhau
-(khác với global ordering, vốn triệt tiêu hoàn toàn khả năng song song).
+- **Giá:** thêm state, độ trễ, một chỗ có thể hỏng.
+- **Lạm dụng khi:** chỉ có một consumer. Làm luôn trong consumer đó.
 
-**Cost/trade-off:** nếu 1 entity có traffic áp đảo (ví dụ 1 khách hàng lớn), dễ dẫn tới hot partition — xem
-[`../06-troubleshooting/02-hot-partitions.md`](../06-troubleshooting/02-hot-partitions.md).
+## 8. Claim check
 
-**Dấu hiệu triển khai đúng:** đã đo phân phối key trên dữ liệu thực tế, xác nhận không có entity nào áp đảo
-traffic bất thường.
+Payload lớn (file, ảnh, báo cáo) thì ghi vào object storage, message chỉ mang đường dẫn, checksum, kích thước. Tránh phải nâng `message.max.bytes` và giữ broker nhẹ. Giá: vòng đời object phải dài hơn retention của topic, và quyền đọc object quản lý riêng. Xem [kích thước message](../03-design-and-architecture/05-message-size-throughput-latency.md).
 
-**Dấu hiệu đang lạm dụng:** dùng entity ID làm key dù nghiệp vụ không thực sự cần ordering (tăng rủi ro hot
-partition không cần thiết mà không có lợi ích ordering tương xứng).
+## 9. Bảng chọn
 
-## 📤 Event-carried state transfer
+| Triệu chứng hoặc nhu cầu | Pattern |
+|---|---|
+| DB có dữ liệu mà không có event | Outbox |
+| Trừ tiền hai lần sau restart | Idempotent consumer |
+| Một message hỏng làm lag tăng mãi | DLQ |
+| Downstream chập chờn | Retry topic có backoff, hoặc pause consumer |
+| Trạng thái đơn hàng đi lùi | Key theo entity |
+| Deploy làm consumer đội khác lỗi parse | Schema có kỷ luật |
+| Consumer phải gọi API cho mỗi event | Event-carried state transfer |
+| Ba service cùng viết một đoạn join | Derived topic |
+| Message vài chục MB | Claim check |
 
-**Định nghĩa:** event mang theo **đầy đủ dữ liệu cần thiết** để consumer xử lý mà không cần gọi ngược lại
-service nguồn để lấy thêm thông tin (khác với event chỉ mang ID rồi consumer phải gọi API lấy chi tiết).
+## 10. Câu hỏi phỏng vấn
 
-**Dùng khi nào:** muốn giảm coupling runtime giữa các service (consumer không cần biết service nguồn còn sống
-hay không tại thời điểm xử lý), và dữ liệu trong event đủ ổn định để "đóng gói sẵn" mà không lo outdated quá
-nhanh.
+> [!question]- Đã có idempotent producer, có cần idempotent consumer?
+> Có. Idempotent producer chặn ghi trùng vào log do producer retry. Consumer vẫn có thể xử lý lại một record khi restart hay rebalance.
 
-**Giá trị nhận được:** consumer xử lý độc lập hoàn toàn, không tạo runtime dependency ngược lại service nguồn —
-tăng resilience của toàn hệ thống.
+> [!question]- Làm sao publish event đồng bộ với ghi database?
+> Outbox trong cùng transaction, chuyển lên Kafka bằng CDC hoặc poller. Consumer khử trùng theo event id.
 
-**Cost/trade-off:** message size lớn hơn (mang theo state đầy đủ thay vì chỉ ID) — xem
-[`../03-design-and-architecture/05-message-size-throughput-latency.md`](../03-design-and-architecture/05-message-size-throughput-latency.md);
-dữ liệu trong event có thể "cũ" hơn dữ liệu mới nhất ở service nguồn tại thời điểm consumer xử lý.
+> [!question]- Retry topic có nhược điểm gì?
+> Phá thứ tự theo key, thêm topic và consumer phải vận hành, và cần giới hạn để không lặp vô hạn.
 
-**Dấu hiệu triển khai đúng:** event chứa đúng lượng dữ liệu cần thiết cho phần lớn consumer, không quá thiếu
-(buộc consumer phải gọi ngược) cũng không quá thừa (nhồi toàn bộ entity không cần thiết).
+## Tham khảo
 
-**Dấu hiệu đang lạm dụng:** nhồi toàn bộ object đồ sộ vào mọi event "cho chắc", trong khi phần lớn consumer chỉ
-cần 1-2 field.
+- [Apache Kafka: Design](https://kafka.apache.org/44/design/design/)
+- [Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html)
 
-## 🔄 Derived topics / enrichment pipeline
+---
 
-**Định nghĩa:** dùng Kafka Streams/ksqlDB để biến đổi/join/enrich dữ liệu từ 1 hoặc nhiều topic nguồn thành 1
-topic phái sinh mới, thay vì để mỗi consumer tự lặp lại logic enrichment.
-
-**Dùng khi nào:** nhiều consumer khác nhau cần cùng 1 dạng dữ liệu đã được enrich/join — làm 1 lần ở tầng
-pipeline chung tốt hơn lặp lại logic ở từng consumer.
-
-**Giá trị nhận được:** giảm trùng lặp logic, đảm bảo tính nhất quán của dữ liệu enrich giữa các consumer khác
-nhau — xem [`../04-ecosystem/03-kafka-streams.md`](../04-ecosystem/03-kafka-streams.md).
-
-**Cost/trade-off:** thêm 1 tầng hạ tầng cần vận hành (state store, changelog topic, thêm 1 loại thất bại có thể
-xảy ra); thêm độ trễ giữa topic nguồn và topic phái sinh.
-
-**Dấu hiệu triển khai đúng:** có từ 2+ consumer thực sự cần cùng logic enrich, và pipeline được coi là 1 thành
-phần production có ownership rõ ràng, được giám sát.
-
-**Dấu hiệu đang lạm dụng:** xây derived topic cho use case chỉ có **đúng 1 consumer** — trường hợp này logic
-enrichment nên nằm trực tiếp trong consumer đó thay vì tách thành pipeline riêng, tránh thêm phức tạp không cần
-thiết.
-
-## 🎤 Interview lens
-
-**"Bạn chọn pattern nào để đảm bảo publish event đồng bộ với ghi database?"**
-> Câu trả lời tốt cần nhắc **outbox pattern**, giải thích rõ dual-write problem nó giải quyết, và nhắc tới
-> CDC (Debezium) như cơ chế phổ biến để đọc outbox table — không chỉ nêu tên pattern mà không giải thích cơ
-> chế.
-
-**"Idempotent consumer có cần thiết nếu Kafka đã có idempotent producer không?"**
-> Câu hỏi test hiểu biết về phạm vi bảo vệ. Câu trả lời tốt: idempotent producer chỉ chống duplicate **ghi vào
-> Kafka**; idempotent consumer cần thiết riêng cho mọi side effect ngoài Kafka không tự nhiên idempotent — 2
-> cơ chế bảo vệ 2 phạm vi khác nhau, không thay thế nhau.
-
-## ✅ Key takeaways
-
-- Mọi pattern đều có **cost/trade-off rõ ràng** — không có pattern nào "luôn nên dùng" bất kể ngữ cảnh.
-- Dấu hiệu lạm dụng phổ biến nhất: áp dụng pattern cho use case đơn giản không cần độ phức tạp tương xứng.
-- Nhiều pattern trong bài này giải quyết các vấn đề đã gặp ở `06-troubleshooting` — nên đọc cùng lúc để thấy
-  rõ mối liên hệ giữa "pattern phòng ngừa" và "sự cố thực tế nếu thiếu pattern đó".
-
-## 🔗 Xem tiếp / Liên kết liên quan
-
-- [`02-anti-patterns.md`](02-anti-patterns.md) — mặt trái: khi các pattern này bị bỏ qua hoặc làm sai.
-- [`03-common-architecture-scenarios.md`](03-common-architecture-scenarios.md) — map pattern vào scenario thực
-  tế.
-- [`../03-design-and-architecture/07-retry-dlq-idempotency.md`](../03-design-and-architecture/07-retry-dlq-idempotency.md)
-  — chi tiết retry/DLQ/idempotency.
-- [`README.md`](README.md) — quay lại tổng quan phần Patterns and Anti-patterns.
+← [Schema và serialization errors](../06-troubleshooting/06-schema-and-serialization-errors.md) · [Anti-patterns](02-anti-patterns.md) →

@@ -1,167 +1,182 @@
-# Rebalancing và Group Behavior Basics
+---
+title: "Rebalancing cơ bản"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Rebalancing cơ bản
 
-Sau khi đọc file này, bạn sẽ:
-- Hiểu chính xác **rebalance là gì** và **vì sao nó xảy ra** — không phải hiện tượng ngẫu nhiên hay lỗi.
-- Biết rõ **những config nào ảnh hưởng trực tiếp tới tần suất/độ nhạy của rebalance**.
-- Nhận diện được **triệu chứng rebalance storm** và cách chẩn đoán nguyên nhân gốc.
-- Hiểu ở mức vừa đủ về **static membership** — công cụ giảm rebalance không cần thiết.
+> [!summary] Tóm tắt 30 giây
+> - **Rebalance** là chia lại partition giữa các consumer trong group. Cần thiết, nhưng có giá.
+> - Nguyên nhân: thành viên vào, rời, bị coi là chết, đổi subscription, hoặc topic thêm partition.
+> - Ba thế hệ: **eager** (dừng cả group), **cooperative** (chỉ thu hồi phần phải chuyển), **KIP-848** (broker điều phối, GA từ 4.0).
+> - Giảm rebalance: **static membership**, xử lý đủ nhanh, tắt consumer đúng cách.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Rebalance là gì](#-rebalance-là-gì)
-- [Diagram: rebalance lifecycle](#️-diagram-rebalance-lifecycle)
-- [4 nguyên nhân kích hoạt rebalance](#-4-nguyên-nhân-kích-hoạt-rebalance)
-- [session.timeout.ms vs max.poll.interval.ms — nhắc lại và làm rõ hơn](#-sessiontimeoutms-vs-maxpollintervalms--nhắc-lại-và-làm-rõ-hơn)
-- [Rebalance ảnh hưởng throughput/lag như thế nào](#-rebalance-ảnh-hưởng-throughputlag-như-thế-nào)
-- [Static membership — giảm rebalance không cần thiết](#-static-membership--giảm-rebalance-không-cần-thiết)
-- [Bảng: Symptom → Likely cause](#-bảng-symptom--likely-cause)
-- [Debugging hints](#-debugging-hints)
-- [Mini scenarios](#-mini-scenarios)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Rebalance là gì](#1-rebalance-là-gì)
+- [2. Nguyên nhân](#2-nguyên-nhân)
+- [3. Ba thế hệ giao thức](#3-ba-thế-hệ-giao-thức)
+- [4. Chuyển sang giao thức mới](#4-chuyển-sang-giao-thức-mới)
+- [5. Hai loại timeout](#5-hai-loại-timeout)
+- [6. Ảnh hưởng tới lag và trùng lặp](#6-ảnh-hưởng-tới-lag-và-trùng-lặp)
+- [7. Static membership](#7-static-membership)
+- [8. Triệu chứng và chẩn đoán](#8-triệu-chứng-và-chẩn-đoán)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Tình huống thực tế](#10-tình-huống-thực-tế)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-## 🔄 Rebalance là gì
+## 1. Rebalance là gì
 
-> **Rebalance là quá trình phân phối lại partition cho các consumer instance trong cùng 1 consumer group.**
+Mỗi khi tập thành viên hoặc tập partition đổi, phải chia lại để giữ quy tắc "một partition, một consumer". Coordinator trên broker điều phối việc này.
 
-Đây là cơ chế **bắt buộc phải tồn tại** để consumer group duy trì đúng quy tắc cốt lõi ("1 partition — 1
-consumer active" — xem [`06-consumer-groups.md`](06-consumer-groups.md)) mỗi khi thành viên trong group thay
-đổi. Rebalance **không phải lỗi** — nó là cách Kafka thích nghi khi group có thay đổi về mặt cấu trúc (thêm/bớt
-consumer, thêm partition).
-
-⚠️ Nhưng rebalance **có chi phí thực sự**: trong lúc rebalance đang diễn ra (mặc định theo giao thức "stop-the-
-world" ở phần lớn phiên bản phổ biến), **toàn bộ consumer trong group tạm dừng xử lý** cho tới khi assignment
-mới được xác lập xong — đây là lý do rebalance quá thường xuyên ("rebalance storm") gây giảm throughput và tăng
-lag nghiêm trọng, dù bản thân dữ liệu vẫn an toàn.
-
-## 🗺️ Diagram: rebalance lifecycle
-
-```
-  Trạng thái ổn định          Trigger xảy ra           Rebalance             Trạng thái ổn định mới
-  (đang xử lý bình thường) ──► (join/leave/timeout) ──► (dừng xử lý,     ──►  (đã xử lý tiếp,
-                                                          gán lại partition)   assignment có thể đổi)
+```mermaid
+flowchart LR
+    A["Ổn định"] -- "có thay đổi" --> B["Đang rebalance"]
+    B -- "assignment mới" --> A
 ```
 
-- Trong pha "rebalance" (dừng xử lý), consumer group coordinator (chạy trên 1 broker) thu thập lại danh sách
-  consumer instance đang sống, chạy thuật toán assignment (`RangeAssignor`, `CooperativeStickyAssignor`... tùy
-  cấu hình), rồi phân phối partition mới cho từng instance.
-- 📌 Với `CooperativeStickyAssignor` (khuyến nghị dùng ở các phiên bản Kafka hiện đại), rebalance có thể diễn
-  ra theo kiểu **incremental** (chỉ những partition thực sự cần đổi chủ mới bị thu hồi tạm thời), giảm đáng kể
-  thời gian "dừng toàn bộ group" so với assignor kiểu cũ (`RangeAssignor`/`RoundRobinAssignor` dừng toàn bộ
-  group mỗi lần rebalance, kể cả các partition không đổi chủ).
+## 2. Nguyên nhân
 
-## 🎯 4 nguyên nhân kích hoạt rebalance
-
-| Nguyên nhân | Mô tả | Có tránh được không |
-|---|---|---|
-| **Consumer instance join** | Một instance mới khởi động và tham gia group (ví dụ deploy thêm instance để scale) | Không cần tránh — đây là hành vi mong muốn khi scale |
-| **Consumer instance leave** (chủ động) | Instance shutdown đúng cách (gọi `consumer.close()`), báo cho coordinator biết nó rời group | Không cần tránh — là hành vi bình thường khi deploy/restart có kiểm soát |
-| **Consumer instance timeout** (`session.timeout.ms` hoặc `max.poll.interval.ms` hết hạn) | Coordinator không nhận được heartbeat / không thấy `poll()` được gọi kịp, coi instance đã chết | **Có thể tránh** phần lớn nếu cấu hình đúng (xem phần config bên dưới) và xử lý không bị treo |
-| **Số lượng partition của topic thay đổi** | Ai đó tăng partition count cho topic đang được group này đọc | Không thể tránh nếu cần tăng partition — nhưng nên là sự kiện hiếm, có kế hoạch, không xảy ra bất ngờ |
-
-## ⏲️ `session.timeout.ms` vs `max.poll.interval.ms` — nhắc lại và làm rõ hơn
-
-Đây là 2 nguồn gốc phổ biến nhất của rebalance **không mong muốn** (đã giới thiệu ở
-[`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md), nhắc lại dưới
-góc nhìn "rebalance"):
-
-- **`session.timeout.ms` hết hạn** → coordinator nghĩ consumer **đã chết thực sự** (mất kết nối, process
-  crash) → rebalance để cứu dữ liệu khỏi bị "treo" chờ 1 consumer không còn tồn tại.
-- **`max.poll.interval.ms` hết hạn** → coordinator nghĩ consumer **đang treo trong xử lý** (vẫn heartbeat được,
-  nhưng không gọi `poll()` tiếp) → rebalance để tránh 1 partition bị "giữ" bởi 1 consumer không còn tiến triển.
-
-📌 Cả 2 đều dẫn tới cùng 1 hành động (rebalance), nhưng **nguyên nhân gốc khác nhau hoàn toàn** — chẩn đoán sai
-loại (tưởng là do mạng trong khi thực chất là do xử lý chậm) dẫn tới sửa sai config (tăng `session.timeout.ms`
-không giải quyết được vấn đề do `max.poll.interval.ms` gây ra).
-
-## 📉 Rebalance ảnh hưởng throughput/lag như thế nào
-
-- Trong pha rebalance, **không consumer nào trong group xử lý dữ liệu mới** (với assignor kiểu cũ) — dữ liệu
-  vẫn tiếp tục được ghi vào partition bởi producer, nhưng không ai đọc, khiến **lag tăng lên tức thời**.
-- Nếu rebalance xảy ra **liên tục** (rebalance storm — ví dụ do 1 consumer liên tục bị timeout rồi rejoin), hệ
-  thống rơi vào vòng lặp: rebalance → xử lý được vài giây → lại rebalance → gần như không có thời gian thực sự
-  xử lý dữ liệu → lag tăng liên tục dù cluster vẫn "hoạt động bình thường" theo nghĩa không có lỗi rõ ràng nào.
-- 💡 Đây là lý do rebalance storm thường bị **chẩn đoán nhầm** là "consumer chậm" hay "broker quá tải" — triệu
-  chứng bề mặt giống nhau (lag tăng), nhưng nguyên nhân gốc hoàn toàn khác (chi tiết chẩn đoán đầy đủ ở
-  `../06-troubleshooting/05-rebalance-storms.md`, sẽ mở rộng ở lượt sau).
-
-## 🧷 Static membership — giảm rebalance không cần thiết
-
-Vấn đề: mỗi lần 1 consumer instance **restart** (ví dụ deploy mới, hoặc pod bị Kubernetes restart), theo mặc
-định nó được coi là "rời group" rồi "tham gia lại" — kích hoạt **2 lần rebalance** cho mỗi lần restart, dù về
-bản chất đây chỉ là "instance cũ quay lại", không phải thay đổi cấu trúc group thực sự.
-
-**Static membership** (cấu hình `group.instance.id` cố định cho mỗi instance) giải quyết đúng vấn đề này:
-- Consumer instance có `group.instance.id` được coordinator "nhớ" là **cùng 1 thành viên logic**, ngay cả khi
-  nó restart (miễn là quay lại trong vòng `session.timeout.ms`).
-- Restart nhanh (trong thời gian ngắn) sẽ **không** kích hoạt rebalance — instance nhận lại đúng assignment cũ.
-- 💡 Phù hợp nhất cho môi trường có restart/deploy thường xuyên nhưng có kiểm soát (rolling deploy trên
-  Kubernetes/container orchestration) — không phù hợp nếu instance thực sự biến mất vĩnh viễn (vẫn cần
-  rebalance đúng để giải phóng partition cho instance khác).
-
-## 📋 Bảng: Symptom → Likely cause
-
-| Symptom | Likely cause |
+| Nguyên nhân | Có tránh được? |
 |---|---|
-| Lag tăng đột biến, nhiều consumer log "rejoining group" liên tục | Rebalance storm — kiểm tra `session.timeout.ms`/`max.poll.interval.ms` trước |
-| Rebalance xảy ra đúng lúc mỗi lần deploy | Bình thường (join/leave) — nhưng nếu deploy quá thường xuyên gây gián đoạn đáng kể, cân nhắc static membership |
-| Rebalance xảy ra dù không có deploy, không có ai thay đổi partition | Nghi ngờ `max.poll.interval.ms` bị vượt do xử lý chậm/treo, hoặc GC pause dài gây trễ heartbeat |
-| Chỉ 1 consumer cụ thể liên tục gây rebalance, các instance khác ổn định | Nghi ngờ chính instance đó có vấn đề riêng (network không ổn định, resource cạn kiệt trên node nó chạy) |
-| Rebalance kéo dài bất thường (nhiều giây tới phút) | Kiểm tra assignor đang dùng (`RangeAssignor` cũ dừng toàn bộ group, nên cân nhắc `CooperativeStickyAssignor`) và số lượng partition/consumer trong group (group quá lớn rebalance chậm hơn) |
+| Consumer mới tham gia (scale out, deploy) | Không cần tránh |
+| Consumer rời chủ động (`close()`) | Bình thường, nhanh hơn nhiều so với chờ timeout |
+| Mất heartbeat quá `session.timeout.ms` | Phần lớn tránh được |
+| Vượt `max.poll.interval.ms` | Tránh được |
+| Topic được thêm partition | Nên có kế hoạch |
+| Đổi subscription, hoặc topic mới khớp regex | Kiểm soát pattern |
 
-## 🔍 Debugging hints
+Thêm partition gây rebalance cho **mọi** group đang đọc topic đó.
 
-- Kiểm tra log consumer/broker cho các dòng liên quan tới `"Rebalance"`, `"Member ... has left the group"`,
-  hoặc `"Attempt to heartbeat failed"` — thường chỉ rõ nguyên nhân kích hoạt (timeout loại nào).
-- Đo thời gian xử lý thực tế mỗi `poll()` batch, so sánh với `max.poll.interval.ms` — nếu gần chạm ngưỡng, đây
-  gần như chắc chắn là nguyên nhân dù chưa thấy log lỗi rõ ràng.
-- Kiểm tra GC log của consumer (nếu chạy JVM) — GC pause dài có thể trễ cả heartbeat lẫn `poll()`, gây rebalance
-  dù code xử lý không hề chậm.
+## 3. Ba thế hệ giao thức
 
-## 🧪 Mini scenarios
+| | Eager (classic) | Cooperative (classic) | KIP-848 (`consumer`) |
+|---|---|---|---|
+| Ai tính assignment | Group leader (một consumer) | Group leader | Broker |
+| Khi rebalance | **Mọi** consumer trả hết partition | Chỉ thu hồi partition cần chuyển | Từng consumer được điều chỉnh dần qua heartbeat |
+| Hàng rào đồng bộ toàn group | Có | Có, qua 2 vòng | Không |
+| Một consumer chậm | Kéo cả group | Vẫn làm chậm việc kết thúc | Chủ yếu ảnh hưởng phần của nó |
+| Cách bật | Range, RoundRobin, Sticky | `CooperativeStickyAssignor` | `group.protocol=consumer` |
 
-**Scenario 1 — Deploy rolling gây rebalance kép mỗi lần:**
-Team deploy `order-service` (5 instance) bằng rolling update trên Kubernetes, mỗi lần thay 1 pod. Mỗi lần thay
-pod gây **2 lần rebalance** (pod cũ rời group, pod mới tham gia) — với 5 pod thay tuần tự, tổng cộng **10 lần
-rebalance** cho 1 lần deploy, gây gián đoạn xử lý đáng kể trong vài phút. ✅ Team bật static membership
-(`group.instance.id` gắn theo tên pod cố định), giảm xuống còn rebalance thực sự cần thiết khi số lượng instance
-thay đổi thực sự (không phải mỗi lần restart).
+Cooperative: ví dụ thêm consumer C3 vào group đang có 6 partition chia cho C1, C2.
 
-**Scenario 2 — Xử lý chậm gây rebalance storm liên tục:**
-`fraud-detection-service` gọi 1 API bên ngoài chậm dần theo thời gian (API đó đang quá tải), khiến thời gian xử
-lý mỗi batch dần vượt `max.poll.interval.ms`. Consumer bị đá khỏi group, rejoin, nhận lại partition, xử lý dở
-lại vượt ngưỡng lần nữa — vòng lặp rebalance liên tục trong hàng giờ, lag tăng dần đều dù cluster Kafka hoàn
-toàn khỏe mạnh. ❌ Nguyên nhân gốc nằm ở **hệ thống downstream** (API ngoài), không phải Kafka — bài học: triệu
-chứng "rebalance storm" cần được chẩn đoán tới tận nguyên nhân gốc, không chỉ tăng timeout để "che" triệu
-chứng.
+```mermaid
+sequenceDiagram
+    participant C1
+    participant CO as Coordinator
+    participant C3 as C3 (mới)
+    C3->>CO: xin tham gia
+    CO->>C1: bỏ partition 2
+    Note over C1: partition 0 và 1 vẫn đang xử lý
+    C1->>CO: đã nhả partition 2 (đã commit)
+    CO->>C3: partition 2 là của bạn
+```
 
-**Scenario 3 — Tăng partition bất ngờ gây rebalance ngoài kế hoạch:**
-Một kỹ sư khác (không thuộc team `order-service`) tăng số partition của topic `orders` từ 6 lên 12 để phục vụ 1
-consumer group khác đang cần thêm parallelism. Hành động này **kích hoạt rebalance cho MỌI consumer group**
-đang đọc topic `orders`, bao gồm cả `order-service` — dù team này không hề thay đổi gì. ✅ Bài học: thay đổi số
-partition của 1 topic dùng chung cần được thông báo/phối hợp với **mọi** team đang tiêu thụ topic đó, không chỉ
-team có nhu cầu.
+## 4. Chuyển sang giao thức mới
 
-## ✅ Key takeaways
+Phía broker 4.0+ đã bật sẵn. Phía client vẫn mặc định `classic`.
 
-- Rebalance là cơ chế **cần thiết**, không phải lỗi — nhưng nó có chi phí thực sự (tạm dừng xử lý).
-- 4 nguyên nhân: consumer join, consumer leave (chủ động), consumer timeout (session hoặc poll interval), và
-  thay đổi số partition.
-- `session.timeout.ms` phát hiện consumer **chết thực sự**; `max.poll.interval.ms` phát hiện consumer **treo
-  trong xử lý** — nhầm lẫn 2 cơ chế này dẫn tới chẩn đoán sai và sửa sai config.
-- Static membership giảm rebalance không cần thiết khi restart nhanh có kiểm soát (rolling deploy).
-- Thay đổi số partition ảnh hưởng **mọi** consumer group đang đọc topic đó, cần phối hợp trước khi thực hiện.
+- Đặt `group.protocol=consumer`. Rolling upgrade được: group tự chuyển khi consumer đầu tiên dùng giao thức mới tham gia, và quay lại `classic` khi consumer mới cuối cùng rời đi.
+- Các config **không còn dùng được**: `partition.assignment.strategy`, `session.timeout.ms`, `heartbeat.interval.ms`, `enforceRebalance()`.
+- Thay bằng `group.remote.assignor` (`uniform` hoặc `range`) và cấu hình phía broker hoặc group.
+- Giới hạn hiện tại: không có assignor tự viết ở client, rack-aware chưa đầy đủ.
+- Lộ trình công bố: 5.0 Java consumer mặc định `consumer`, 6.0 bỏ `classic` ở client.
 
-## 🔗 Xem tiếp / Liên kết liên quan
+`kafkajs` (nên cả NestJS `Transport.KAFKA`) chỉ có rebalance **eager** kiểu classic, không có KIP-848. `librdkafka` bản mới hỗ trợ cả hai: kiểm tra phiên bản `@confluentinc/kafka-javascript` trước khi bật.
 
-- Tiếp theo: [`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md) — bức tranh tổng thể về
-  ordering và delivery semantics, tổng hợp lại góc nhìn producer + consumer + consumer group.
-- [`06-consumer-groups.md`](06-consumer-groups.md) — nền tảng về assignment trước khi hiểu điều gì làm nó thay
-  đổi.
-- [`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md) — chi tiết
-  reasoning của `session.timeout.ms`, `max.poll.interval.ms`, `max.poll.records`.
-- `../02-core-internals/04-rebalancing.md` (sẽ mở rộng ở lượt sau) — cơ chế chi tiết bên trong (group
-  coordinator, assignor protocol).
-- `../06-troubleshooting/05-rebalance-storms.md` (sẽ mở rộng ở lượt sau) — quy trình chẩn đoán/khắc phục đầy đủ.
+## 5. Hai loại timeout
+
+| Hết hạn | Kết luận | Chỉnh |
+|---|---|---|
+| Session timeout | Tiến trình chết hoặc mất mạng | Mạng, GC, CPU throttling của container |
+| `max.poll.interval.ms` | Còn sống nhưng kẹt | Tốc độ xử lý, `max.poll.records` |
+
+Cùng dẫn tới rebalance nhưng sửa khác hẳn nhau. Xem [Cấu hình consumer](08-consumer-configs-and-offset-management.md#5-thời-gian-xử-lý-và-timeout).
+
+## 6. Ảnh hưởng tới lag và trùng lặp
+
+- Trong lúc partition chưa có chủ, producer vẫn ghi, **lag tăng**.
+- Consumer cũ xử lý dở mà chưa commit, consumer mới đọc lại: **trùng**.
+- **Rebalance storm**: bị loại, tham gia lại, lại bị loại. Gần như không xử lý được gì, trong khi broker hoàn toàn khỏe.
+
+Commit trước khi nhả partition (Java):
+
+```java
+consumer.subscribe(List.of("orders"), new ConsumerRebalanceListener() {
+    public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
+        consumer.commitSync(processedOffsets()); // chốt tiến độ trước khi mất quyền
+    }
+    public void onPartitionsAssigned(Collection<TopicPartition> partitions) { }
+});
+```
+
+## 7. Static membership
+
+Bình thường mỗi lần restart là một lần rời và một lần vào: **2 lần rebalance**. Đặt `group.instance.id` cố định cho mỗi instance thì coordinator nhận ra người cũ:
+
+- Static member tắt **không** gửi yêu cầu rời group. Nếu quay lại trước session timeout, nhận lại đúng partition cũ, không rebalance.
+- Đổi lại: nó chết thật thì partition **đứng yên** đến hết session timeout.
+- Đặt session timeout dài hơn thời gian restart (ví dụ 1 đến 2 phút với pod khởi động chậm).
+- ID phải **duy nhất**. Trên Kubernetes dùng tên pod của StatefulSet. Trùng ID thì instance này đẩy instance kia ra.
+
+```ts
+// @confluentinc/kafka-javascript (chưa chạy)
+const consumer = kafka.consumer({
+  kafkaJS: { groupId: 'billing', sessionTimeout: 60000 },
+  'group.instance.id': process.env.POD_NAME,
+});
+```
+
+## 8. Triệu chứng và chẩn đoán
+
+| Triệu chứng | Nguyên nhân hay gặp |
+|---|---|
+| Lag tăng răng cưa, log "rejoining" liên tục | Storm: xem hai timeout |
+| Rebalance đúng lúc deploy | Bình thường, dùng static membership hoặc cooperative |
+| Rebalance không rõ lý do | Vượt poll interval, GC pause, CPU bị throttle |
+| Luôn một instance gây ra | Node đó có vấn đề |
+| Rebalance kéo dài | Eager với group lớn, có consumer chậm |
+
+```bash
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group billing --state
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group billing --members --verbose
+```
+
+Trong log tìm `Revoke previously assigned partitions`, `has left the group`, `Attempt to heartbeat failed`, `consumer poll timeout has expired`. Thông báo cuối chỉ thẳng vào `max.poll.interval.ms`. Metric nên theo dõi: `rebalance-rate-per-hour`, `rebalance-latency-avg`, `last-rebalance-seconds-ago`.
+
+## 9. Lỗi thường gặp
+
+| ❌ Sai | ✅ Cách đúng |
+|---|---|
+| Không gọi `disconnect()` khi nhận `SIGTERM` | Đóng consumer để rời group ngay |
+| Tăng mọi timeout lên rất cao để hết storm | Tìm vì sao xử lý chậm |
+| Thêm partition mà không báo team khác | Phối hợp với mọi group đang đọc |
+| Autoscale theo CPU với ngưỡng sát | Thêm thời gian ổn định, tránh thêm bớt liên tục |
+| Trộn assignor eager và cooperative tùy tiện | Đổi qua rolling restart theo hướng dẫn |
+
+## 10. Tình huống thực tế
+
+**Rolling deploy 5 pod.** Mỗi pod một lần rời, một lần vào: khoảng 10 rebalance, mỗi lần eager dừng cả group. Bật static membership thì restart trong hạn session không gây rebalance.
+
+**API ngoài chậm dần.** `fraud-detection` gọi API đang quá tải, thời gian một lô vượt 5 phút. Vòng lặp loại và tham gia lại kéo dài hàng giờ. Tăng timeout chỉ che triệu chứng: cần timeout cho lời gọi API, circuit breaker và `pause` partition.
+
+**Tăng partition ngoài kế hoạch.** Team khác tăng `orders` từ 6 lên 12. `order-service` rebalance và thứ tự theo key bị gãy ở thời điểm đổi.
+
+## 11. Câu hỏi phỏng vấn
+
+> [!question]- Eager và cooperative khác gì?
+> Eager thu hồi hết rồi giao lại, cả group ngừng. Cooperative chỉ thu hồi partition cần chuyển, phần còn lại chạy tiếp, đổi lại cần hai vòng.
+
+> [!question]- KIP-848 cải thiện gì?
+> Broker tính assignment và đồng bộ từng consumer qua heartbeat, không còn hàng rào toàn group. Một consumer chậm không chặn cả group.
+
+> [!question]- Static membership có nhược điểm gì?
+> Instance chết thật thì partition của nó không ai đọc tới hết session timeout.
+
+## Tham khảo
+
+- [Consumer rebalance protocol](https://kafka.apache.org/44/operations/consumer-rebalance-protocol/)
+- [Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- Trước đó: [Cấu hình consumer và offset](08-consumer-configs-and-offset-management.md)
+- Tiếp theo: [Thứ tự và delivery semantics](10-ordering-delivery-semantics.md)
+- Đào sâu: [Rebalancing bên trong](../02-core-internals/04-rebalancing.md) · [Xử lý rebalance storm](../06-troubleshooting/05-rebalance-storms.md)

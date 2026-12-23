@@ -1,265 +1,227 @@
-# Failures and Recovery
+---
+title: "Failures và recovery"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Failures và recovery
 
-Sau khi đọc xong, bạn sẽ:
-- Biết cách nghĩ về **từng loại failure** (broker crash, disk full, network partition, ISR shrink, leader
-  failure, consumer crash) theo đúng pattern của nó — không phải 1 công thức chung "restart là xong".
-- Phân biệt được **data loss thực sự** vs **perceived loss** (tưởng mất nhưng thực ra không) vs **temporary
-  unavailability**.
-- Hiểu **recovery không miễn phí** — có chi phí replay, catch-up, rebalance thực sự cần lên kế hoạch.
-- Biết chính xác **cái gì tự phục hồi, cái gì vẫn đau, cái gì operator bắt buộc phải kiểm tra thủ công**.
+> [!summary] Tóm tắt 30 giây
+> - Phần lớn lỗi broker **tự failover**, nhưng vẫn tốn ba thứ: gián đoạn ngắn, catch-up, và công điều tra.
+> - Bộ cấu hình an toàn: `RF=3`, `min.insync.replicas=2`, `acks=all`, `unclean.leader.election.enable=false`.
+> - Phân biệt **unavailability** (tạm thời), **perceived loss** (tưởng mất) và **data loss** (mất thật).
+> - Disk đầy và controller mất quorum **không tự khỏi**.
 
-## 📖 Mục lục
+## Mục lục
 
-- [Mental model: recovery có 3 loại chi phí](#-mental-model-recovery-có-3-loại-chi-phí)
-- [Diagram: leader failure và recovery](#️-diagram-leader-failure-và-recovery)
-- [Bảng: failure type → what happens → main risk → recovery considerations](#-bảng-failure-type--what-happens--main-risk--recovery-considerations)
-- [Data loss vs perceived loss vs temporary unavailability](#-data-loss-vs-perceived-loss-vs-temporary-unavailability)
-- [Recovery is not free](#-recovery-is-not-free)
-- [Key mechanics](#-key-mechanics)
-- [Key decisions](#-key-decisions)
-- [Trade-offs](#️-trade-offs)
-- [Failure modes](#-failure-modes)
-- [Debugging hints](#-debugging-hints)
-- [Operational implications](#-operational-implications)
-- [❌ Anti-patterns](#-anti-patterns)
-- [🧪 Mini scenarios](#-mini-scenarios)
-- [🎤 Interview lens](#-interview-lens)
-- [✅ Key takeaways](#-key-takeaways)
-- [🔗 Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [Leader failover](#leader-failover)
+- [ISR, min ISR và ELR](#isr-min-isr-và-elr)
+- [Bảng các loại sự cố](#bảng-các-loại-sự-cố)
+- [Broker chết và quay lại](#broker-chết-và-quay-lại)
+- [Disk đầy hoặc hỏng](#disk-đầy-hoặc-hỏng)
+- [Controller quorum](#controller-quorum)
+- [Network partition và mất AZ](#network-partition-và-mất-az)
+- [Phía client](#phía-client)
+- [Ba loại mất](#ba-loại-mất)
+- [Khôi phục bằng replay](#khôi-phục-bằng-replay)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Bốn tình huống](#bốn-tình-huống)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 
-## 🧠 Mental model: recovery có 3 loại chi phí
-
-Khi 1 thành phần Kafka gặp sự cố, câu hỏi quan trọng nhất **không phải** "hệ thống có tự phục hồi không" (phần
-lớn trường hợp câu trả lời là có), mà là: **phục hồi tốn chi phí gì, ở đâu, và ai phải làm gì**. 3 loại chi phí
-luôn cần đánh giá riêng biệt:
-
-1. **Chi phí availability** — khoảng thời gian 1 phần dữ liệu (partition cụ thể) không thể đọc/ghi được, dù
-   ngắn.
-2. **Chi phí catch-up** — sau khi thành phần lỗi phục hồi, nó cần "đuổi kịp" dữ liệu đã bỏ lỡ (follower fetch
-   bù, consumer xử lý bù) — tốn thời gian và tài nguyên tỷ lệ thuận khoảng thời gian mất kết nối.
-3. **Chi phí điều tra thủ công** — 1 số sự kiện **tự phục hồi về mặt kỹ thuật** nhưng vẫn cần con người xác nhận
-   nguyên nhân gốc không lặp lại (ví dụ ISR shrink do disk chậm — tự phục hồi nhưng nếu disk vẫn chậm, sẽ lặp
-   lại).
-
-📌 Nguyên tắc cốt lõi: "cluster vẫn chạy" **không đồng nghĩa** "không có gì cần làm" — nhiều sự kiện tự phục hồi
-về mặt kỹ thuật vẫn để lại rủi ro tiềm ẩn (durability suy giảm tạm thời, backlog cần catch-up) mà operator phải
-chủ động kiểm tra.
-
-## 🗺️ Diagram: leader failure và recovery
+## Leader failover
 
 ```mermaid
 sequenceDiagram
-    participant L as Leader (broker A)
-    participant F as Follower (broker B, in ISR)
-    participant Ctrl as Controller
-    participant P as Producer/Consumer
-    L->>Ctrl: (crash - mất liên lạc)
-    Ctrl->>Ctrl: Phát hiện leader mất, chọn leader mới từ ISR
-    Ctrl->>F: Chỉ định làm leader mới
-    P->>F: Request tiếp theo tới leader mới
-    Note over P,F: Có khoảng gián đoạn ngắn trong lúc phát hiện + bầu lại
+    participant L as Leader (broker 1)
+    participant F as Follower trong ISR (broker 2)
+    participant Ctl as Controller quorum
+    participant Cl as Client
+    L--xCtl: ngừng heartbeat
+    Note over Ctl: sau broker.session.timeout.ms (9 giây) broker bị fence
+    Ctl->>F: chọn làm leader mới
+    Cl->>L: request lỗi hoặc timeout
+    Cl->>F: refresh metadata rồi retry
 ```
 
-- Failover **tự động** nếu còn replica trong ISR — nhưng có **khoảng gián đoạn thực sự** (không phải 0ms) giữa
-  lúc leader chết và lúc leader mới được bầu + client cập nhật metadata.
-- Nếu **không còn replica nào trong ISR** khả dụng, partition trở thành **offline** — không tự phục hồi được nếu
-  không bật `unclean.leader.election` (đánh đổi durability, xem
-  [`../02-core-internals/03-replication-isr-leader-election.md`](../02-core-internals/03-replication-isr-leader-election.md)).
+- Khi tắt **có kiểm soát** (`controlled.shutdown.enable=true`, mặc định), leader được chuyển đi trước khi broker
+  tắt, gián đoạn chỉ cỡ mili giây. `kill -9` hoặc mất điện thì phải chờ phát hiện, cỡ giây.
+- Client gặp `NOT_LEADER_OR_FOLLOWER` là lỗi retry được.
 
-## 📊 Bảng: failure type → what happens → main risk → recovery considerations
+## ISR, min ISR và ELR
 
-| Failure type | Điều gì xảy ra | Rủi ro chính | Recovery cần lưu ý |
+Cơ chế chi tiết ở [replication](../02-core-internals/03-replication-isr-leader-election.md). Phần vận hành:
+
+- Follower không đuổi kịp đuôi log trong `replica.lag.time.max.ms` (30 giây) bị loại khỏi ISR.
+- `acks=all` chờ **mọi** replica trong ISR. `min.insync.replicas` là số tối thiểu ISR phải có để chấp nhận ghi,
+  nếu không producer nhận `NotEnoughReplicas`. Mặc định broker là **1**, hãy tự đặt 2 cho topic quan trọng.
+- Giá trị hiệu dụng bị chặn bởi RF: `min(min.insync.replicas, RF)`.
+- **ELR (Eligible Leader Replicas, KIP-966)**, có từ 4.0, bật mặc định cho cluster mới từ 4.1: controller nhớ
+  replica đã ra khỏi ISR nhưng chắc chắn còn đủ dữ liệu đã commit, và được phép bầu chúng mà không mất dữ liệu.
+  Khi bật ELR, high watermark không tiến nếu ISR nhỏ hơn min ISR (record `acks=1` cũng chưa đọc được), và
+  `min.insync.replicas` phải đặt ở mức cluster hoặc topic, không đặt riêng từng broker.
+
+```bash
+kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type topics --entity-name payments \
+  --add-config min.insync.replicas=2
+```
+
+| RF=3, min ISR=2 | Broker còn | Ghi `acks=all` | Đọc |
 |---|---|---|---|
-| **Broker crash** | Leader trên broker đó failover sang replica trong ISR; follower trên broker đó ngừng fetch | Gián đoạn ngắn cho partition có leader trên broker chết; giảm số replica khả dụng tạm thời | Khi broker restart, cần **catch-up** toàn bộ dữ liệu đã bỏ lỡ trước khi vào lại ISR — tốn thời gian tỷ lệ với khoảng downtime |
-| **Disk full** | Broker từ chối ghi mới trên partition liên quan, có thể crash nếu không xử lý gracefully | Producer nhận lỗi ghi, có thể mất khả năng nhận dữ liệu mới | Cần giải phóng disk (xoá log cũ thủ công/giảm retention khẩn cấp) trước khi broker hoạt động bình thường trở lại — đây là sự cố **không tự phục hồi** |
-| **Network partition** | Broker bị cô lập không thể liên lạc với phần còn lại cluster/controller | Có thể bị coi là "chết" dù vẫn chạy, dẫn tới leader election dù broker chưa thực sự lỗi | Khi kết nối phục hồi, broker cần đồng bộ lại trạng thái ISR, có thể cần catch-up nếu đã tụt lại |
-| **ISR shrink** | 1+ follower rơi khỏi ISR do không theo kịp leader trong `replica.lag.time.max.ms` | Durability suy giảm tạm thời — nếu leader cũng lỗi ngay lúc này, dữ liệu chưa kịp replicate có thể mất | Tự phục hồi khi follower bắt kịp, nhưng cần điều tra **nguyên nhân gốc** (disk/network/GC) để tránh lặp lại |
-| **Leader failure** | Controller bầu leader mới từ ISR (nếu còn), client cập nhật metadata | Gián đoạn ngắn trong lúc phát hiện + bầu lại; mất dữ liệu nếu dùng unclean election | Client cần retry đúng cách trong lúc metadata chưa cập nhật; theo dõi thời gian bầu lại có bất thường không |
-| **Consumer crash** | Partition được gán cho consumer đó bị "treo" cho tới khi session timeout, rồi rebalance sang consumer khác | Gián đoạn xử lý tạm thời trên các partition đó; rủi ro duplicate nếu offset chưa commit kịp trước khi crash | Consumer group cần rebalance, và cần xử lý lại từ committed offset gần nhất — có thể xử lý lại 1 số message đã xử lý dở |
-| **Connector/Stream app failure** | Task/instance dừng, Connect/Streams cluster phân phối lại task cho instance còn sống (nếu distributed mode) | Gián đoạn ingest/processing tạm thời; với Streams, cần rebuild state store từ changelog nếu instance mới | Thời gian phục hồi tỷ lệ kích thước state (Streams) hoặc số task cần phân phối lại (Connect) — xem [`../04-ecosystem/03-kafka-streams.md`](../04-ecosystem/03-kafka-streams.md) |
+| Bình thường | 3 | ✅ | ✅ |
+| Mất 1 | 2 | ✅ | ✅ |
+| Mất 2 | 1 | ❌ `NotEnoughReplicas` | ✅ (dữ liệu đã commit) |
+| Mất 3 | 0 | ❌ offline | ❌ |
 
-## 🌗 Data loss vs perceived loss vs temporary unavailability
+## Bảng các loại sự cố
 
-Phân biệt 3 khái niệm này là kỹ năng chẩn đoán quan trọng nhất khi xử lý sự cố:
+| Sự cố | Tự phục hồi? | Rủi ro chính | Việc phải làm |
+|---|---|---|---|
+| Broker crash | Failover tự động | Gián đoạn ngắn, giảm redundancy | Tìm nguyên nhân, theo dõi catch-up |
+| ISR shrink | Thường có | Giảm durability | Tìm disk/network/GC, dù đã tự khỏi |
+| Disk đầy | **Không** | Log dir offline, broker ngừng phục vụ | Giải phóng hoặc mở rộng disk |
+| Disk hỏng (JBOD) | Một phần | Partition trên disk đó offline | Thay disk, để replica dựng lại |
+| Mất quorum controller | **Không** (khi mất đa số) | Không đổi được metadata, không bầu leader mới | Khôi phục đủ đa số |
+| Network partition | Có khi mạng về | Broker bị fence, ISR co | Kiểm tra mạng, catch-up |
+| Consumer crash | Rebalance | Xử lý lại từ offset đã commit | Idempotency |
+| Connect task FAILED | **Không** tự restart task | Pipeline dừng | Restart task qua REST, xem [Connect](../04-ecosystem/01-kafka-connect.md) |
+| Streams instance chết | Task chuyển chỗ | Phải dựng lại state từ changelog | Standby replica, xem [Streams](../04-ecosystem/03-kafka-streams.md) |
 
-- **Temporary unavailability**: dữ liệu **vẫn còn nguyên**, chỉ tạm thời không đọc/ghi được (ví dụ partition
-  đang bầu lại leader). Sau khi phục hồi, mọi thứ trở lại bình thường không mất gì.
-- **Perceived loss**: người vận hành **tưởng** mất dữ liệu nhưng thực ra không — ví dụ consumer lag tăng đột
-  biến trong lúc rebalance khiến dashboard "trông như" dữ liệu bị bỏ qua, nhưng thực tế committed offset không
-  đổi, dữ liệu vẫn được xử lý đầy đủ sau khi rebalance xong.
-- **Data loss thực sự**: dữ liệu **không thể khôi phục được** — xảy ra khi: (1) `acks` không đủ chặt và leader
-  chết trước khi replicate xong, (2) `unclean.leader.election` được kích hoạt và leader mới thiếu dữ liệu, (3)
-  retention hết hạn trước khi dữ liệu được xử lý/replay.
+## Broker chết và quay lại
 
-📌 Khi gặp sự cố, luôn xác định rõ đang ở loại nào trong 3 loại trên **trước khi** báo cáo mức độ nghiêm trọng —
-nhầm perceived loss thành data loss thực sự gây hoảng loạn không cần thiết; nhầm ngược lại có thể bỏ lỡ sự cố
-nghiêm trọng thật.
+1. Controller bầu leader mới cho các partition mà broker đó làm leader.
+2. Kafka **không tự tạo replica thay thế** ở broker khác. Partition cứ under-replicated cho tới khi broker quay
+   lại hoặc bạn reassign. Broker chết lâu thì nên thay (giữ nguyên `node.id`, disk trống sẽ được đồng bộ lại).
+3. Broker quay lại: truncate phần log lệch, fetch bù, vào lại ISR. Thời gian ≈
+   `dữ liệu thiếu / (băng thông replication − tốc độ ghi)`.
+4. Tắt đột ngột còn phải **log recovery** khi khởi động (metric `remainingLogsToRecover`). Tăng
+   `num.recovery.threads.per.data.dir` để nhanh hơn.
+5. Leader được trả về preferred replica bởi `auto.leader.rebalance.enable`.
 
-## 💰 Recovery is not free
+Không restart broker thứ hai khi broker đầu chưa catch-up xong.
 
-3 loại chi phí phục hồi cụ thể cần luôn tính tới, không coi "hệ thống đã chạy lại" là kết thúc sự cố:
+## Disk đầy hoặc hỏng
 
-- **Replay cost**: nếu cần replay dữ liệu từ đầu retention (ví dụ sau khi phát hiện lỗi xử lý), chi phí tỷ lệ
-  với lượng dữ liệu cần đọc lại — có thể là hàng giờ/ngày throughput đọc tuỳ retention window.
-- **Catch-up cost**: follower/consumer bị tụt lại cần thời gian đọc bù dữ liệu đã bỏ lỡ — trong lúc catch-up,
-  broker/consumer đó **tốn thêm tài nguyên** (network, CPU) hơn hoạt động bình thường, có thể tạo áp lực phụ
-  lên hệ thống đang cố phục hồi.
-- **Rebalance cost**: mọi lần thành viên consumer group join/leave (kể cả do crash rồi restart) đều kích hoạt
-  rebalance — gián đoạn xử lý tạm thời trên **toàn bộ group**, không chỉ phần bị ảnh hưởng trực tiếp.
+- Khi ghi log gặp lỗi I/O, broker đánh dấu **log dir offline**. Nếu mọi log dir offline, broker dừng.
+- Cứu khẩn: mở rộng volume (an toàn nhất), hoặc giảm retention của topic lớn nhất khi broker còn sống:
 
-## 🧭 Key mechanics
+```bash
+kafka-configs.sh --bootstrap-server localhost:9092 --alter --entity-type topics --entity-name clickstream \
+  --add-config retention.ms=3600000
+```
 
-- Failover broker/leader dựa vào ISR — chỉ replica trong ISR đủ điều kiện được bầu (trừ khi chấp nhận đánh đổi
-  bằng unclean leader election).
-- "Tự phục hồi" không đồng nghĩa "miễn phí" — luôn có chi phí catch-up hoặc rebalance đi kèm.
-- Data loss thực sự chỉ xảy ra ở 1 số điều kiện cụ thể (acks không đủ, unclean election, retention hết hạn) —
-  không phải mọi sự cố đều dẫn tới mất dữ liệu.
+  Xoá chỉ xảy ra theo chu kỳ (`log.retention.check.interval.ms`, 5 phút) và chỉ với segment đã đóng.
+- ❌ **Không** `rm` file trong log dir bằng tay: dễ làm hỏng index, checkpoint, hoặc xoá nhầm metadata.
+- Giảm retention là **xoá dữ liệu vĩnh viễn**: xác nhận consumer đã đọc và chủ topic đồng ý.
 
-## 🧭 Key decisions
+## Controller quorum
 
-1. **Luôn phân loại sự cố vào đúng 1 trong 3 nhóm** (temporary unavailability / perceived loss / data loss thực
-   sự) trước khi đánh giá mức độ nghiêm trọng và báo cáo.
-2. **Thiết lập alerting cho catch-up backlog**, không chỉ cho sự kiện lỗi ban đầu — vì backlog catch-up có thể
-   kéo dài lâu hơn nhiều so với chính sự cố gốc.
-3. **Điều tra nguyên nhân gốc của mọi ISR shrink**, kể cả khi tự phục hồi — tránh để tình trạng lặp lại do vấn
-   đề hạ tầng chưa được xử lý (disk/network/GC).
-4. **Quyết định trước (không phải lúc xảy ra sự cố) về `unclean.leader.election`** — đây là quyết định đánh đổi
-   availability/durability cần policy rõ ràng từ trước.
+KRaft dùng Raft: 3 controller chịu mất 1, 5 chịu mất 2. Mất đa số thì data path của leader hiện tại có thể còn
+chạy một lúc, nhưng không tạo topic, không bầu leader, không đổi ISR được. Theo dõi:
 
-## ⚖️ Trade-offs
+```bash
+kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --status
+kafka-metadata-quorum.sh --bootstrap-server localhost:9092 describe --replication
+```
 
-- ✅ Replication factor cao (RF≥3) → chịu được nhiều broker chết cùng lúc hơn mà không mất dữ liệu.
-  ❌ Đổi lại: disk/network cost nhân theo RF (xem [`01-capacity-planning.md`](01-capacity-planning.md)).
-- ✅ `unclean.leader.election=true` → cluster tiếp tục nhận ghi ngay cả khi mất toàn bộ ISR.
-  ❌ Đổi lại: rủi ro mất dữ liệu đã ack trước đó nếu leader mới thiếu dữ liệu — đánh đổi availability lấy
-  durability.
-- ✅ Catch-up tự động (follower/consumer) → không cần can thiệp thủ công để đồng bộ lại.
-  ❌ Đổi lại: tốn tài nguyên bổ sung trong lúc catch-up, có thể ảnh hưởng hiệu năng chung của cluster/consumer
-  group tạm thời.
+Đặt controller ở 3 failure domain khác nhau.
 
-## 🚨 Failure modes
+## Network partition và mất AZ
 
-| Sự kiện | Nguyên nhân | Hệ quả |
+- `broker.rack=<az>` để replica trải đều qua AZ.
+- Với RF=3 trên 3 AZ và min ISR=2: mất 1 AZ vẫn ghi được.
+- Cluster 2 AZ không có cách nào vừa chịu mất 1 AZ vừa giữ quorum đa số. Cần AZ thứ ba.
+- Mất cả region: cần cluster thứ hai với **MirrorMaker 2** (bất đồng bộ, có thể mất phần chưa mirror và offset
+  cần được dịch). MM1 đã bị xoá ở 4.0.
+
+## Phía client
+
+```ts
+import { Kafka } from 'kafkajs'
+
+const kafka = new Kafka({
+  clientId: 'order-service',
+  brokers: ['kafka-1:9092', 'kafka-2:9092', 'kafka-3:9092'], // nhiều bootstrap
+  retry: { initialRetryTime: 300, retries: 10 },
+})
+
+export const producer = kafka.producer({
+  idempotent: true,        // mặc định FALSE ở KafkaJS
+  maxInFlightRequests: 5,
+})
+```
+
+- Gửi thất bại hẳn thì **phải xử lý**: log, ghi outbox để gửi lại, hoặc trả lỗi cho caller. Xem
+  [outbox](../03-design-and-architecture/08-kafka-for-microservices.md).
+- Tắt app: `await consumer.disconnect()` (NestJS: `app.enableShutdownHooks()`) để rời group sạch và commit offset.
+
+## Ba loại mất
+
+| Loại | Dữ liệu còn không | Ví dụ |
 |---|---|---|
-| Producer nhận lỗi ghi hàng loạt | Disk full trên broker leader của nhiều partition | Ứng dụng ghi dữ liệu bị gián đoạn cho tới khi disk được giải phóng — không tự phục hồi |
-| Dữ liệu "biến mất" sau failover | `acks<all` hoặc `min.insync.replicas` không đủ, leader chết trước khi replicate xong | Mất dữ liệu thực sự đã được ack cho producer, không thể khôi phục |
-| Lag tăng vọt kéo dài sau khi 1 broker restart | Broker cần catch-up toàn bộ dữ liệu bỏ lỡ trong lúc down | Không phải sự cố mới — là chi phí catch-up hợp lý, cần alerting phân biệt rõ với sự cố thực sự |
-| Consumer xử lý lại 1 số message đã xử lý trước đó | Consumer crash trước khi commit offset của message vừa xử lý xong | Duplicate xử lý — cần idempotency ở tầng ứng dụng (xem [`../03-design-and-architecture/07-retry-dlq-idempotency.md`](../03-design-and-architecture/07-retry-dlq-idempotency.md)) |
+| Unavailability | Còn | Đang bầu leader, partition offline tạm |
+| Perceived loss | Còn trong log | Offset bị đẩy qua record chưa xử lý, consumer đang lag |
+| Data loss | **Mất** | `acks=1` và leader chết, unclean election, hết retention, xoá topic, hỏng disk ở RF=1 |
 
-## 🔍 Debugging hints
+Xác định đúng loại trước khi báo mức độ. Chẩn đoán chi tiết:
+[message loss và duplicates](../06-troubleshooting/03-message-loss-duplicates.md).
 
-- Producer báo lỗi ghi → kiểm tra disk usage broker liên quan **trước tiên**, đây là nguyên nhân phổ biến nhất
-  không tự phục hồi.
-- Nghi ngờ mất dữ liệu → kiểm tra cấu hình `acks`/`min.insync.replicas` tại thời điểm sự cố, và kiểm tra log
-  controller có ghi nhận `unclean.leader.election` được kích hoạt không.
-- Lag tăng sau khi broker/consumer restart → phân biệt rõ đây là **catch-up bình thường** (đang giảm dần) hay
-  **vấn đề mới** (không giảm hoặc tăng thêm).
-- ISR shrink lặp lại nhiều lần trên cùng 1 broker → điều tra broker đó có vấn đề hạ tầng cố hữu (disk chậm,
-  GC pause dài do heap size không đủ) thay vì coi mỗi lần là sự cố độc lập.
+`unclean.leader.election.enable` mặc định **false**: thà offline còn hơn mất dữ liệu. Quyết định chính sách này
+**trước** sự cố. Khi chấp nhận mất dữ liệu để khôi phục:
 
-## 🧱 Operational implications
+```bash
+kafka-leader-election.sh --bootstrap-server localhost:9092 \
+  --election-type unclean --topic clickstream --partition 3
+```
 
-- Cần runbook rõ ràng cho từng loại failure — ai làm gì, kiểm tra gì, khi nào cần escalate — không dựa vào phản
-  ứng ứng biến lúc xảy ra sự cố.
-- Cần alerting riêng cho **catch-up backlog kéo dài bất thường**, khác với alert cho chính sự kiện lỗi ban đầu.
-- Chính sách `unclean.leader.election` cần được quyết định và document rõ ràng **trước khi** có sự cố, không
-  phải quyết định vội trong lúc incident đang diễn ra.
-- Retention window cần đủ dài để cho phép replay trong trường hợp phát hiện lỗi xử lý cần sửa và chạy lại từ
-  đầu (liên hệ [`01-capacity-planning.md`](01-capacity-planning.md)).
+## Khôi phục bằng replay
 
-## ❌ Anti-patterns
+Sau khi sửa bug xử lý, tua lại offset (group phải **không còn member nào**, nếu không lệnh bị từ chối):
 
-### ❌ Assume replication means no outage pain
-**Biểu hiện:** tin rằng có RF=3 thì "không bao giờ có vấn đề gì" khi mất 1 broker.
-**Tại sao người ta hay làm vậy:** replication được quảng bá như giải pháp fault-tolerance, dễ tạo cảm giác an
-toàn tuyệt đối.
-**Tại sao nó là vấn đề:** dù dữ liệu vẫn an toàn (đủ replica khác trong ISR), vẫn có **gián đoạn ngắn thực sự**
-trong lúc leader election, và chi phí catch-up khi broker đó quay lại — "không mất dữ liệu" không đồng nghĩa
-"không có tác động vận hành".
-**Thay vào đó nên làm:** ✅ Chuẩn bị cho cả khoảng gián đoạn ngắn lẫn chi phí catch-up khi thiết kế SLA, không
-chỉ dựa vào RF để tuyên bố "zero impact".
+```bash
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 --group billing --topic orders \
+  --reset-offsets --to-datetime 2026-12-21T00:00:00.000 --dry-run
+# xem kế hoạch xong mới thay --dry-run bằng --execute
+```
 
-### ❌ Assume restart fixes everything
-**Biểu hiện:** phản xạ restart broker/consumer/connector ngay khi gặp sự cố mà không điều tra nguyên nhân gốc.
-**Tại sao người ta hay làm vậy:** restart thường "có vẻ" giải quyết triệu chứng ngay lập tức, là hành động nhanh
-nhất trong lúc áp lực incident.
-**Tại sao nó là vấn đề:** nếu nguyên nhân gốc là vấn đề hạ tầng cố hữu (disk chậm, GC pause, network không ổn
-định), restart chỉ tạm thời che triệu chứng — sự cố sẽ lặp lại, và mỗi lần restart còn tạo thêm chi phí catch-up
-mới.
-**Thay vào đó nên làm:** ✅ Điều tra nguyên nhân gốc trước hoặc song song với restart, đặc biệt với sự cố lặp
-lại nhiều lần trên cùng 1 thành phần.
+Các kiểu khác: `--to-earliest`, `--to-offset`, `--shift-by -100`, `--by-duration PT1H`. Downstream phải
+idempotent trước khi replay.
 
-### ❌ Ignore catch-up backlog
-**Biểu hiện:** coi sự cố đã "xong" ngay khi broker/consumer báo trạng thái healthy trở lại, không theo dõi tiếp
-backlog catch-up.
-**Tại sao người ta hay làm vậy:** dashboard trạng thái "healthy" tạo cảm giác sự cố đã kết thúc hoàn toàn.
-**Tại sao nó là vấn đề:** catch-up có thể kéo dài hàng giờ sau khi thành phần đã "khoẻ" trở lại — trong thời
-gian đó, dữ liệu vẫn chưa đồng bộ đầy đủ (follower chưa vào lại ISR, consumer vẫn còn lag lớn) dù trạng thái bề
-ngoài trông ổn.
-**Thay vào đó nên làm:** ✅ Theo dõi backlog catch-up (lag, ISR status) tới khi thực sự về baseline, không chỉ
-tới khi thành phần "báo sống lại".
+## Lỗi thường gặp
 
-## 🧪 Mini scenarios
+- ❌ "RF=3 nên không có tác động gì". ✅ Vẫn có gián đoạn ngắn và chi phí catch-up.
+- ❌ Restart là xong. ✅ Tìm nguyên nhân gốc, restart còn tạo thêm catch-up.
+- ❌ Đóng incident khi broker "xanh". ✅ Chờ under-replicated về 0 và lag về baseline.
+- ❌ Bật unclean election toàn cluster cho "luôn sẵn sàng". ✅ Chỉ topic chấp nhận mất.
 
-**Scenario 1 — Broker dies:**
-1 broker trong cluster 5 broker (RF=3) bất ngờ crash do phần cứng lỗi. Controller phát hiện trong vài giây, bầu
-lại leader cho các partition có leader trên broker đó từ các replica còn lại trong ISR. Producer/consumer gặp
-gián đoạn ~5-10 giây (thời gian phát hiện + bầu lại + client refresh metadata), sau đó hoạt động bình thường.
-Khi broker được sửa và khởi động lại, nó cần catch-up dữ liệu đã bỏ lỡ trong toàn bộ thời gian down trước khi
-vào lại ISR — mất bao lâu tuỳ thuộc lượng dữ liệu tích luỹ trong thời gian đó.
+## Bốn tình huống
 
-**Scenario 2 — ISR shrinks:**
-Alert báo 1 topic có partition ISR co từ 3 xuống 2 trong 15 phút. Điều tra thấy follower bị loại khỏi ISR đang
-chạy trên broker có GC pause dài bất thường (heap gần đầy do traffic tăng đột biến không được sizing trước).
-ISR tự phục hồi sau khi follower bắt kịp, nhưng nếu leader cũng gặp sự cố trong 15 phút đó, dữ liệu mới nhất
-(chỉ có ở leader + 1 replica) có nguy cơ mất nếu `min.insync.replicas` không đủ chặt.
+1. **Một broker chết** trong cluster 5, RF=3: leader chuyển sau vài giây, client retry. Khi broker về, nó catch-up
+   trước khi vào ISR.
+2. **ISR co 3 → 2** trong 15 phút do GC pause. Tự khỏi, nhưng nếu leader chết lúc đó và min ISR=1 thì ISR có thể
+   chỉ còn một bản duy nhất của dữ liệu mới.
+3. **Disk 98%** vì topic mới retention quá dài lên nhầm production. Giảm retention hoặc mở rộng volume, sau đó
+   thêm quy trình review cấu hình topic và alert disk sớm.
+4. **Consumer crash sau khi ghi DB, trước commit:** record được xử lý lại. Cần upsert theo khoá nghiệp vụ.
 
-**Scenario 3 — Disk saturation:**
-Broker đạt 98% disk usage do 1 topic mới có retention dài hơn dự tính bị bật nhầm production thay vì staging.
-Broker bắt đầu từ chối ghi mới cho các partition trên đó, một số producer nhận lỗi liên tục. Đội vận hành phải
-khẩn cấp giảm retention của topic gây ra vấn đề để giải phóng disk — đây là sự cố **không tự phục hồi**, cần
-can thiệp thủ công ngay.
+## Câu hỏi phỏng vấn
 
-**Scenario 4 — Consumer crash after partial processing:**
-1 consumer instance xử lý xong 1 message (đã ghi kết quả vào DB) nhưng crash **trước khi commit offset** cho
-message đó. Sau khi consumer group rebalance, message đó được gán lại cho instance khác và **xử lý lại từ
-đầu** — dẫn tới ghi trùng vào DB nếu downstream không idempotent. Đây là ví dụ điển hình vì sao idempotency ở
-tầng ứng dụng luôn cần thiết, bất kể Kafka delivery semantics là gì.
+> [!question]- Một broker chết, điều gì tự động và điều gì phải kiểm tra?
+> Tự động: bầu leader từ ISR/ELR, client refresh metadata. Phải kiểm tra: offline và under-min-ISR partition,
+> nguyên nhân, tiến độ catch-up, phân bổ leader sau đó.
 
-## 🎤 Interview lens
+> [!question]- `acks=all` có đảm bảo không mất dữ liệu?
+> Chỉ khi ISR đủ lớn: cần `min.insync.replicas ≥ 2`, RF=3, tắt unclean election. Và còn các đường mất khác như
+> retention, xoá topic.
 
-**"Khi 1 broker chết, điều gì xảy ra tự động và điều gì bạn vẫn cần kiểm tra?"**
-> Câu trả lời yếu: "Kafka tự failover, không cần làm gì." Câu trả lời tốt: leader election tự động cho các
-> partition có leader trên broker đó (nếu còn ISR), nhưng vẫn cần kiểm tra: có partition nào offline không (mất
-> hết ISR), thời gian catch-up khi broker restart, và có ảnh hưởng `min.insync.replicas` cho các ghi `acks=all`
-> trong lúc ISR co lại hay không.
+> [!question]- Vì sao chọn 3 controller chứ không 2 hay 4?
+> Raft cần đa số. 2 node không chịu được mất node nào, 4 node chịu được 1 như 3 node.
 
-**"Data loss và unavailability khác nhau ở điểm nào, vì sao phân biệt quan trọng?"**
-> Câu trả lời tốt cần chỉ ra: unavailability là tạm thời, dữ liệu vẫn nguyên vẹn; data loss là vĩnh viễn, không
-> khôi phục được. Phân biệt sai dẫn tới phản ứng sai — báo động quá mức cho sự cố tạm thời, hoặc chủ quan với sự
-> cố mất dữ liệu thực sự.
+## Tham khảo
 
-## ✅ Key takeaways
+- [Kafka — Eligible Leader Replicas](https://kafka.apache.org/44/operations/eligible-leader-replicas/)
+- [Kafka — Basic operations](https://kafka.apache.org/44/operations/basic-kafka-operations/)
+- [Kafka — Geo-replication](https://kafka.apache.org/44/operations/geo-replication-cross-cluster-data-mirroring/)
 
-- Recovery có 3 loại chi phí (availability, catch-up, điều tra thủ công) — "tự phục hồi" không đồng nghĩa
-  "miễn phí" hay "không cần quan tâm".
-- Luôn phân loại sự cố thành temporary unavailability / perceived loss / data loss thực sự trước khi đánh giá
-  mức độ nghiêm trọng.
-- Data loss thực sự chỉ xảy ra ở điều kiện cụ thể: acks không đủ chặt, unclean leader election, hoặc retention
-  hết hạn trước khi xử lý/replay.
-- Catch-up backlog có thể kéo dài lâu sau khi thành phần "báo khoẻ trở lại" — cần theo dõi riêng, không coi sự
-  cố đã kết thúc quá sớm.
-- Chính sách `unclean.leader.election` và runbook xử lý sự cố cần được quyết định/chuẩn bị trước, không phải
-  lúc đang xảy ra incident.
+---
 
-## 🔗 Xem tiếp / Liên kết liên quan
-
-- Tiếp theo: [`06-security-authentication-authorization-encryption.md`](06-security-authentication-authorization-encryption.md)
-  — bảo mật cũng có failure mode riêng cần chuẩn bị.
-- [`../02-core-internals/03-replication-isr-leader-election.md`](../02-core-internals/03-replication-isr-leader-election.md)
-  — cơ chế ISR/leader election nền tảng cho toàn bộ file này.
-- [`03-monitoring-and-alerting.md`](03-monitoring-and-alerting.md) — metric cần theo dõi để phát hiện sớm các
-  failure mode ở đây.
-- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.
+[← Backpressure](04-backpressure-lag-and-throughput.md) ·
+[Security →](06-security-authentication-authorization-encryption.md)

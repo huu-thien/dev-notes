@@ -1,186 +1,246 @@
-# Consumers
+---
+title: "Consumer: đọc, xử lý, commit"
+status: done
+---
 
-## 🎯 Mục tiêu học
+# Consumer: đọc, xử lý, commit
 
-Sau khi đọc file này, bạn sẽ:
-- Hiểu chính xác **poll loop** hoạt động ra sao — Kafka consumer không "nhận" dữ liệu, nó **chủ động kéo**.
-- Phân biệt rõ ràng **3 bước độc lập**: đọc (fetch), xử lý (process), commit offset — và vì sao nhầm lẫn 3 bước
-  này là nguồn gốc của phần lớn bug duplicate/loss ở phía consumer.
-- Hiểu rõ: **offset commit không đồng nghĩa "message đã được xử lý an toàn về mặt nghiệp vụ"**.
-- Biết chính xác **crash xảy ra ở đâu trong vòng lặp thì gây duplicate, ở đâu thì gây loss**.
+> [!summary] Tóm tắt 30 giây
+> - Consumer **kéo** (pull) dữ liệu. Đọc không làm mất record.
+> - **Fetch**, **process**, **commit** là 3 việc độc lập. Kafka không biết bạn xử lý thành công hay chưa.
+> - Committed offset là offset của record **kế tiếp** cần đọc.
+> - Commit **sau** khi xử lý → có thể xử lý trùng (at-least-once). Commit **trước** → có thể mất (at-most-once).
 
-## 📖 Mục lục
+## Mục lục
 
-- [Pull model — nhắc lại và đào sâu](#-pull-model--nhắc-lại-và-đào-sâu)
-- [Poll loop là gì](#-poll-loop-là-gì)
-- [3 bước tách biệt: read → process → commit](#-3-bước-tách-biệt-read--process--commit)
-- [Diagram: vòng lặp poll/process/commit và các điểm crash](#️-diagram-vòng-lặp-pollprocesscommit-và-các-điểm-crash)
-- [Vì sao commit offset không đồng nghĩa xử lý xong an toàn](#-vì-sao-commit-offset-không-đồng-nghĩa-xử-lý-xong-an-toàn)
-- [Failure modes](#-failure-modes)
-- [Debugging hints](#-debugging-hints)
-- [Common mistakes / Anti-patterns](#-common-mistakes--anti-patterns)
-- [Mini scenarios](#-mini-scenarios)
-- [Key takeaways](#-key-takeaways)
-- [Xem tiếp / Liên kết liên quan](#-xem-tiếp--liên-kết-liên-quan)
+- [1. Pull model](#1-pull-model)
+- [2. Vòng lặp poll](#2-vòng-lặp-poll)
+- [3. Ba bước độc lập](#3-ba-bước-độc-lập)
+- [4. Crash ở đâu thì mất hay trùng](#4-crash-ở-đâu-thì-mất-hay-trùng)
+- [5. Commit không có nghĩa là xử lý xong](#5-commit-không-có-nghĩa-là-xử-lý-xong)
+- [6. Code TypeScript và NestJS](#6-code-typescript-và-nestjs)
+- [7. Record xử lý lỗi](#7-record-xử-lý-lỗi)
+- [8. Chẩn đoán](#8-chẩn-đoán)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Tình huống thực tế](#10-tình-huống-thực-tế)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-## 🔽 Pull model — nhắc lại và đào sâu
+## 1. Pull model
 
-Kafka consumer dùng mô hình **pull**: consumer chủ động gọi API `poll()` để kéo dữ liệu từ broker, theo tốc độ
-và nhịp độ của chính nó — khác với mô hình **push** (broker chủ động đẩy) mà nhiều hệ thống messaging khác
-dùng.
+| | Push (broker đẩy) | Pull (Kafka) |
+|---|---|---|
+| Ai quyết định nhịp | Broker | Consumer |
+| Consumer chậm | Cần cơ chế giới hạn (prefetch) | Tự kéo chậm lại, backpressure tự nhiên |
+| Đọc theo lô | Khó tối ưu | Dễ: lấy nhiều record một lần |
+| Không có dữ liệu | Không tốn gì | Long polling: broker giữ request tới `fetch.max.wait.ms` |
 
-| Mô hình | Ai chủ động | Ưu điểm | Nhược điểm |
-|---|---|---|---|
-| **Push** | Broker | Độ trễ thấp khi có dữ liệu mới | Dễ làm quá tải consumer nếu broker đẩy nhanh hơn khả năng xử lý — cần cơ chế backpressure riêng |
-| **Pull** (Kafka) | Consumer | Consumer tự kiểm soát tốc độ tiêu thụ — backpressure tự nhiên, không cần cơ chế đặc biệt | Có độ trễ nhỏ giữa các lần fetch (kiểm soát được qua `fetch.min.bytes`, xem `08-consumer-configs-and-offset-management.md`) |
+Nhờ vậy consumer thời gian thực và job chạy mỗi giờ cùng đọc một topic, không ảnh hưởng nhau.
 
-💡 Đây là lý do Kafka phục vụ tốt cả **consumer real-time** và **consumer batch chạy 1 lần/ngày** trên cùng 1
-topic mà không cần thiết kế đặc biệt — mỗi consumer tự kéo theo nhịp độ riêng, hoàn toàn độc lập với tốc độ ghi
-của producer.
+## 2. Vòng lặp poll
 
-## 🔁 Poll loop là gì
+Với Java client, bản chất consumer là:
 
-Consumer Kafka về bản chất là **một vòng lặp vô hạn** gọi `poll()` liên tục:
-
-```
-while (true) {
-    records = consumer.poll(timeout)   // 1. FETCH: kéo 1 batch record mới
-    for (record in records) {
-        process(record)                // 2. PROCESS: xử lý nghiệp vụ
+```java
+while (running) {
+    ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500)); // fetch
+    for (ConsumerRecord<String, String> record : records) {
+        process(record);                                                             // process
     }
-    consumer.commitSync()              // 3. COMMIT: xác nhận đã xử lý xong
+    consumer.commitSync();                                                           // commit
 }
 ```
 
-- `poll()` không chỉ để lấy dữ liệu — nó còn là **nhịp tim (heartbeat)** của consumer trong group. Nếu consumer
-  không gọi `poll()` đủ thường xuyên (do xử lý quá lâu), group coi consumer đó là "chết" và kích hoạt rebalance
-  (chi tiết ở [`09-rebalancing-and-group-behavior-basics.md`](09-rebalancing-and-group-behavior-basics.md)).
-- 📌 **Đây là điểm dễ bị bỏ qua nhất**: `poll()` vừa lấy dữ liệu, vừa gián tiếp "báo cáo tôi vẫn còn sống" cho
-  group — xử lý trong vòng lặp quá chậm không chỉ làm chậm throughput, mà còn có thể khiến consumer bị **đá ra
-  khỏi group** dù nó không hề crash.
+`poll()` làm nhiều hơn lấy dữ liệu: tham gia group, nhận partition khi rebalance, và với `enable.auto.commit=true` thì commit định kỳ cũng diễn ra trong đó.
 
-## 🧩 3 bước tách biệt: read → process → commit
+Hai cơ chế phát hiện consumer hỏng:
 
-Đây là mental model **quan trọng nhất** của file này — 3 bước trong vòng lặp trên là **3 hành động độc lập**,
-mỗi hành động có thể thành công/thất bại **riêng biệt** với các hành động còn lại:
+- **Heartbeat** chạy ở luồng nền: phát hiện tiến trình chết hoặc mất mạng.
+- **`max.poll.interval.ms`** (5 phút): phát hiện ứng dụng còn sống nhưng kẹt, không gọi `poll()` tiếp. Vượt ngưỡng thì consumer tự rời group, partition được giao cho người khác.
 
-1. **Read (fetch)**: consumer kéo record về, nhưng record vẫn còn nguyên trên broker — fetch không "tiêu thụ"
-   dữ liệu theo nghĩa xóa nó đi (khác với queue truyền thống).
-2. **Process**: code nghiệp vụ xử lý record (ghi database, gọi API, tính toán...). Đây là bước **duy nhất** có
-   ý nghĩa nghiệp vụ thực sự — Kafka hoàn toàn không biết và không quan tâm bước này thành công hay thất bại.
-3. **Commit**: consumer báo cho Kafka biết "tôi đã xử lý xong tới offset X" — Kafka lưu lại con số này
-   (`committed offset`) gắn với `group.id`, dùng làm điểm bắt đầu nếu consumer restart hoặc rebalance.
+Thư viện Node.js ẩn vòng lặp sau `consumer.run({ eachMessage })`, nhưng cơ chế bên dưới vẫn vậy.
 
-⚠️ **Kafka chỉ biết về bước 1 và 3.** Bước 2 (process) hoàn toàn nằm trong code của bạn — nếu process thất bại
-giữa chừng nhưng bạn vẫn commit, Kafka sẽ nghĩ rằng dữ liệu đó đã được xử lý xong, vĩnh viễn không có cách nào
-"biết" là nó chưa thực sự xong về mặt nghiệp vụ.
+## 3. Ba bước độc lập
 
-## 🗺️ Diagram: vòng lặp poll/process/commit và các điểm crash
-
-```
-       ┌─────────┐      ┌───────────┐      ┌─────────┐
-  ───► │  FETCH  │ ───► │  PROCESS  │ ───► │ COMMIT  │ ───► (poll tiếp)
-       └─────────┘      └───────────┘      └─────────┘
-            │                  │                  │
-        crash tại A       crash tại B        crash tại C
-```
-
-- **Crash tại A (trong lúc fetch)**: chưa xử lý gì, chưa commit gì → khi consumer restart, đọc lại từ committed
-  offset cũ → **không mất, không trùng** (an toàn nhất).
-- **Crash tại B (đã fetch, đang process, chưa commit)**: record đã fetch nhưng chưa xử lý xong (hoặc xử lý xong
-  nhưng chưa commit) → khi consumer restart, đọc lại từ committed offset cũ → record này **được xử lý lại từ
-  đầu** → nếu process không idempotent, đây là nguồn gốc của **duplicate xử lý** (dù Kafka đảm bảo dữ liệu vẫn
-  còn, không mất).
-- **Crash tại C (đã commit, nhưng ngay sau khi commit lại crash trước khi hoàn tất side-effect khác)**: hiếm
-  gặp hơn, nhưng nếu bạn commit **trước khi** process hoàn tất hoàn toàn (ví dụ commit ngay sau fetch, xử lý
-  bất đồng bộ ở background), crash tại đây gây ra **loss về mặt nghiệp vụ** — offset đã tiến lên, nhưng dữ liệu
-  chưa thực sự được xử lý xong, và consumer sẽ không bao giờ đọc lại record đó nữa.
-
-- 📌 Điều cần nhớ: **commit trước process xong** đổi rủi ro từ "duplicate" (an toàn hơn) sang "loss" (nguy hiểm
-  hơn). Đây là lý do vì sao thứ tự đúng luôn là **process xong hoàn toàn rồi mới commit**, chấp nhận khả năng
-  duplicate (xử lý lại) thay vì chấp nhận khả năng loss (bỏ sót vĩnh viễn).
-
-## 🧠 Vì sao commit offset không đồng nghĩa xử lý xong an toàn
-
-`enable.auto.commit=true` (giá trị mặc định trong nhiều client) khiến việc commit diễn ra **theo chu kỳ thời
-gian** (`auto.commit.interval.ms`), **độc lập hoàn toàn** với việc code của bạn đã xử lý xong record hay chưa.
-Điều này có nghĩa là:
-
-- Nếu auto-commit "tick" đúng lúc bạn đang xử lý dở record thứ 5 trong batch 10 record vừa fetch, offset có thể
-  đã được commit tới **record thứ 10** (offset của batch, không phải offset của record đang xử lý) — nếu
-  consumer crash ngay sau đó, record 6-10 **bị coi là đã xử lý xong dù chưa hề chạm tới**, dẫn tới **loss về
-  mặt nghiệp vụ** dù dữ liệu vẫn còn nguyên trên Kafka.
-- 📌 Đây là lý do vì sao `enable.auto.commit=true` được coi là **nguy hiểm cho luồng xử lý quan trọng** — nó ưu
-  tiên sự tiện lợi (không cần gọi commit tường minh) hơn là kiểm soát chính xác thời điểm commit. Phân tích đầy
-  đủ (kèm khi nào auto-commit vẫn chấp nhận được) ở
-  [`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md).
-
-## 🚨 Failure modes
-
-| Tình huống | Hệ quả | Vì sao xảy ra |
+| Bước | Việc | Kafka biết không |
 |---|---|---|
-| Auto-commit tick giữa lúc đang xử lý dở 1 batch | **Loss về nghiệp vụ** — record chưa xử lý bị coi là đã xong nếu crash ngay sau đó | Auto-commit theo thời gian, không đồng bộ với tiến độ xử lý thực tế trong code |
-| Commit tường minh **ngay sau fetch**, trước khi process xong (kể cả xử lý bất đồng bộ) | **Loss về nghiệp vụ** — offset tiến lên trước khi dữ liệu thực sự được xử lý | Nhầm lẫn "đã nhận được record" với "đã xử lý xong record" |
-| Process xong, crash trước khi commit | **Duplicate xử lý** khi consumer restart (đọc lại từ offset cũ) | Kafka không biết record đã được xử lý, chỉ biết dựa vào committed offset |
-| Process không idempotent (ví dụ cộng dồn số dư mà không kiểm tra đã cộng chưa) | Duplicate xử lý (từ trường hợp trên) gây **sai lệch dữ liệu nghiệp vụ thực sự** | Thiếu kiểm tra "record này đã xử lý chưa" ở tầng business logic |
+| **Fetch** | Lấy record từ leader, tăng *position* trong bộ nhớ | Có |
+| **Process** | Ghi database, gọi API, tính toán | **Không** |
+| **Commit** | Lưu *committed offset* của group vào `__consumer_offsets` | Có |
 
-## 🔍 Debugging hints
+```text
+offset:     0   1   2   3   4   5   6   7
+                          ▲           ▲
+                     committed=3   position=6
+record 0..2 đã xử lý xong. record 3..5 đã fetch, chưa commit.
+Crash lúc này: consumer mới đọc lại từ offset 3.
+```
 
-- **Nghi ngờ mất dữ liệu (business logic thiếu record nào đó)**: kiểm tra xem consumer có đang dùng
-  `enable.auto.commit=true` kết hợp xử lý theo batch/bất đồng bộ hay không — đây là nguyên nhân phổ biến nhất.
-- **Nghi ngờ xử lý trùng**: kiểm tra thời điểm commit so với thời điểm process hoàn tất trong code — nếu commit
-  nằm **trước** khi toàn bộ side-effect của record hoàn tất, đây chính là điểm cần sửa.
-- **Consumer bị coi là "chết" dù không crash**: kiểm tra thời gian xử lý trong vòng lặp so với
-  `max.poll.interval.ms` — process quá lâu giữa 2 lần gọi `poll()` sẽ kích hoạt rebalance dù consumer vẫn sống
-  bình thường.
+## 4. Crash ở đâu thì mất hay trùng
 
-## ❌ Common mistakes / Anti-patterns
+```mermaid
+sequenceDiagram
+    participant C as Consumer
+    participant DB as Database
+    participant K as Kafka
+    C->>K: fetch offset 100
+    Note over C: crash A - chưa làm gì, đọc lại, an toàn
+    C->>DB: trừ kho
+    Note over C: crash B - đã trừ kho, chưa commit, sẽ trừ LẦN NỮA
+    C->>K: commit 101
+    Note over C: crash C - mọi thứ đã xong, an toàn
+```
 
-| Sai lầm | Vì sao dễ mắc | Hậu quả thực tế | Cách sửa mental model |
-|---|---|---|---|
-| Coi commit offset là "đã lưu dữ liệu an toàn" | Từ "commit" gợi liên tưởng tới transaction commit trong database (lưu dữ liệu) | Nhầm lẫn giữa "Kafka đã ghi nhận vị trí đọc" với "business logic đã xử lý xong record" — 2 khái niệm hoàn toàn khác nhau | Commit offset chỉ là "con trỏ đọc tiếp theo cho group này", không liên quan gì tới việc dữ liệu đã được xử lý đúng đắn về nghiệp vụ hay chưa |
-| Xử lý bất đồng bộ (fire-and-forget) rồi commit ngay sau khi gửi việc xử lý đi (chưa đợi hoàn tất) | Muốn tăng throughput bằng cách không block vòng lặp poll | Nếu xử lý bất đồng bộ thất bại sau khi đã commit, record đó **mất vĩnh viễn** về mặt nghiệp vụ | Chỉ commit sau khi có xác nhận chắc chắn xử lý đã hoàn tất (đợi kết quả, hoặc dùng cơ chế theo dõi riêng nếu buộc phải xử lý bất đồng bộ) |
-| Xử lý quá lâu trong 1 lần poll (ví dụ gọi API bên ngoài chậm cho từng record trong batch lớn) mà không tăng `max.poll.interval.ms` tương ứng | Không nhận ra `poll()` cũng đóng vai trò heartbeat | Consumer bị coi là "chết", bị đá khỏi group, kích hoạt rebalance dù đang xử lý bình thường (chỉ là chậm) | Đo thời gian xử lý thực tế của 1 batch, đảm bảo `max.poll.interval.ms` đủ lớn, hoặc giảm `max.poll.records` để mỗi batch nhỏ hơn, xử lý nhanh hơn |
+Đảo thứ tự (commit 101 rồi mới trừ kho): crash ở giữa thì record 100 **không bao giờ được xử lý**. Mô phỏng chạy được bằng `node`:
 
-## 🧪 Mini scenarios
+```ts
+// run
+function simulate(order: 'process-first' | 'commit-first'): number {
+  let committed = 0;
+  let stock = 10;
+  let crashed = false;
+  while (committed < 1) {
+    const process = () => { stock -= 1; };
+    const commit = () => { committed += 1; };
+    const [first, second] = order === 'process-first' ? [process, commit] : [commit, process];
+    first();
+    if (!crashed) { crashed = true; continue; } // crash giữa hai bước, khởi động lại
+    second();
+  }
+  return stock;
+}
 
-**Scenario 1 — Crash sau process, trước commit (an toàn hơn, nhưng cần idempotent):**
-Consumer xử lý xong việc trừ kho hàng cho `OrderCreated` (offset 100), nhưng crash **ngay trước khi gọi
-`commitSync()`**. Khi restart, consumer đọc lại từ committed offset cũ (offset 99), tức là **xử lý lại record
-offset 100** — trừ kho hàng **2 lần** nếu logic không kiểm tra `order_id` đã xử lý chưa. ✅ Cách sửa: logic trừ
-kho hàng cần idempotent (kiểm tra đã trừ cho `order_id` này chưa trước khi trừ lần nữa).
+console.log(simulate('process-first')); // 8  (một đơn bị trừ hai lần)
+console.log(simulate('commit-first'));  // 10 (đơn không bao giờ bị trừ)
+```
 
-**Scenario 2 — Commit trước khi xử lý xong hoàn toàn (nguy hiểm hơn — gây loss):**
-Consumer nhận batch 50 record, gọi `commitSync()` **ngay sau khi fetch** (trước vòng lặp xử lý), rồi mới bắt
-đầu xử lý từng record. Ở record thứ 30, hệ thống downstream (database) bị timeout, xử lý dừng lại. Vì offset đã
-commit tới cuối batch (record 50), khi consumer restart, nó đọc tiếp từ **sau** record 50 — **record 30-50 bị
-bỏ sót vĩnh viễn**, dù dữ liệu vẫn còn nguyên trên Kafka. ❌ Nguyên nhân gốc: commit đặt sai vị trí trong vòng
-lặp (trước khi xử lý xong, không phải sau).
+Trùng sửa được bằng **idempotency**, mất thì không. Vì thế mặc định chọn **xử lý xong rồi commit**.
 
-**Scenario 3 — Slow processing gây rebalance ngoài ý muốn:**
-Consumer xử lý mỗi record bằng cách gọi 1 API bên ngoài mất trung bình 800ms. Với `max.poll.records=500` (giá
-trị mặc định) và `max.poll.interval.ms=300000` (5 phút mặc định), 500 record × 800ms = 400 giây — **vượt quá**
-`max.poll.interval.ms`. Consumer bị coi là "treo", bị đá khỏi group, partition được gán lại cho consumer khác —
-gây rebalance liên tục dù consumer chưa từng crash thực sự. ✅ Cách sửa: giảm `max.poll.records` xuống mức phù
-hợp với tốc độ xử lý thực tế, hoặc tăng `max.poll.interval.ms` (chi tiết reasoning ở
-[`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md)).
+## 5. Commit không có nghĩa là xử lý xong
 
-## ✅ Key takeaways
+`enable.auto.commit=true` (mặc định) commit theo chu kỳ `auto.commit.interval.ms` (5 giây). Rủi ro tùy client:
 
-- Kafka dùng mô hình **pull** — consumer chủ động kéo dữ liệu, tự kiểm soát tốc độ tiêu thụ.
-- `poll()` không chỉ lấy dữ liệu — nó còn là heartbeat báo hiệu consumer còn sống với group.
-- **Fetch, process, commit là 3 hành động độc lập** — commit không có nghĩa là process đã thành công về mặt
-  nghiệp vụ, Kafka hoàn toàn không biết gì về logic xử lý của bạn.
-- Thứ tự đúng luôn là: **process xong hoàn toàn rồi mới commit** — chấp nhận rủi ro duplicate (có thể xử lý
-  idempotent) thay vì rủi ro loss (không thể khôi phục).
-- Xử lý quá chậm trong vòng lặp poll có thể gây rebalance ngoài ý muốn, dù consumer không hề crash.
+| Client | Auto commit commit cái gì | Khi nào mất dữ liệu |
+|---|---|---|
+| Java | Trong `poll()`/`close()`, commit record mà **các lần poll trước** đã trả về | Xử lý đẩy sang thread khác, hoặc nuốt exception rồi poll tiếp. Xử lý đồng bộ trong vòng lặp thì vẫn là at-least-once |
+| `librdkafka` thuần | Luồng nền commit offset đã "store", mặc định store **ngay khi giao record cho ứng dụng** | Crash khi đang xử lý. Cần `enable.auto.offset.store=false` rồi tự `storeOffsets` |
+| KafkaJS | Sau khi `eachMessage`/`eachBatch` hoàn thành | Handler trả về trước khi việc thật sự xong (fire-and-forget) |
 
-## 🔗 Xem tiếp / Liên kết liên quan
+Đừng giả định hành vi của Java cho thư viện khác. Với luồng quan trọng: tắt auto commit và commit tường minh.
 
-- Tiếp theo: [`06-consumer-groups.md`](06-consumer-groups.md) — nhiều consumer instance phối hợp với nhau ra
-  sao trong 1 group.
-- Đào sâu config: [`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md)
-  — `enable.auto.commit`, `auto.offset.reset`, `max.poll.records`, `max.poll.interval.ms`, `session.timeout.ms`...
-- [`04-producers.md`](04-producers.md) — phía ghi dữ liệu, nền tảng để hiểu producer gửi gì cho consumer đọc.
-- [`09-rebalancing-and-group-behavior-basics.md`](09-rebalancing-and-group-behavior-basics.md) — chi tiết vì
-  sao xử lý chậm gây rebalance, và cách phát hiện/khắc phục.
+## 6. Code TypeScript và NestJS
+
+`@confluentinc/kafka-javascript`, API tương thích KafkaJS (chưa chạy trong lúc viết):
+
+```ts
+import { KafkaJS } from '@confluentinc/kafka-javascript';
+
+const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: ['localhost:9092'] } });
+const consumer = kafka.consumer({
+  kafkaJS: { groupId: 'inventory', fromBeginning: true, autoCommit: false },
+});
+
+await consumer.connect();
+await consumer.subscribe({ topics: ['order-events'] });
+await consumer.run({
+  eachMessage: async ({ topic, partition, message }) => {
+    await reserveStock(JSON.parse(message.value!.toString())); // idempotent
+    await consumer.commitOffsets([
+      { topic, partition, offset: (BigInt(message.offset) + 1n).toString() }, // KẾ TIẾP
+    ]);
+  },
+});
+
+process.on('SIGTERM', async () => {
+  await consumer.disconnect(); // rời group ngay, không đợi session timeout
+  process.exit(0);
+});
+```
+
+NestJS (kafkajs, chưa chạy):
+
+```ts
+// main.ts
+const app = await NestFactory.createMicroservice<MicroserviceOptions>(AppModule, {
+  transport: Transport.KAFKA,
+  options: {
+    client: { brokers: ['localhost:9092'] },
+    consumer: { groupId: 'inventory' },        // Nest thêm hậu tố: inventory-server
+    subscribe: { fromBeginning: true },
+    run: { autoCommit: false },
+  },
+});
+
+// controller
+@EventPattern('order-events')
+async onOrder(@Payload() event: OrderEvent, @Ctx() ctx: KafkaContext) {
+  await this.stock.reserve(event);             // ném lỗi → KafkaJS giao lại record
+  const { offset } = ctx.getMessage();
+  await ctx.getConsumer().commitOffsets([{
+    topic: ctx.getTopic(),
+    partition: ctx.getPartition(),
+    offset: (BigInt(offset) + 1n).toString(),
+  }]);
+}
+```
+
+Commit từng record tốn một round-trip mỗi record. Throughput cao thì commit theo lô (`eachBatch`), chấp nhận vùng xử lý lại rộng hơn khi crash.
+
+## 7. Record xử lý lỗi
+
+Một record lỗi mãi sẽ **chặn cả partition**, vì commit là một con trỏ: không thể "bỏ qua riêng record này nhưng vẫn giữ nó".
+
+| Cách | Giữ thứ tự | Ghi chú |
+|---|---|---|
+| Retry tại chỗ, có backoff | Có | Chỉ cho lỗi tạm thời, giữ dưới `max.poll.interval.ms` |
+| Gửi sang DLQ rồi commit | Không | Cho lỗi vĩnh viễn (sai schema). Phải có người xử lý DLQ |
+| Retry topic nhiều tầng | Không | Trễ tăng dần, không chặn luồng chính |
+| Dừng partition (`pause`) và cảnh báo | Có | Khi thứ tự bắt buộc, ví dụ sổ cái |
+
+Chi tiết ở [Retry, DLQ, idempotency](../03-design-and-architecture/07-retry-dlq-idempotency.md).
+
+## 8. Chẩn đoán
+
+| Nghi ngờ | Kiểm tra |
+|---|---|
+| Mất record nghiệp vụ | Auto commit, xử lý bất đồng bộ ngoài handler, `try/catch` nuốt lỗi |
+| Xử lý trùng | Vị trí lệnh commit, log rebalance quanh thời điểm trùng |
+| Bị đá khỏi group dù không crash | Thời gian xử lý một lô so với `max.poll.interval.ms` (hoặc `sessionTimeout` của KafkaJS) |
+| Lag tăng | `kafka-consumer-groups --describe`, so tốc độ ghi với tốc độ xử lý |
+
+## 9. Lỗi thường gặp
+
+| ❌ Sai | Hậu quả | ✅ Cách đúng |
+|---|---|---|
+| Coi "commit" là lưu dữ liệu an toàn | Tưởng đã xong việc | Commit chỉ là con trỏ đọc tiếp |
+| Commit `message.offset` thay vì `offset + 1` | Restart đọc lại một record | Commit offset **kế tiếp** |
+| Fire-and-forget rồi commit | Mất vĩnh viễn khi việc nền lỗi | `await` xong mới commit |
+| Một consumer object dùng chung nhiều thread (Java) | `ConcurrentModificationException` | Mỗi thread một consumer, hoặc chỉ thread poll được gọi API consumer |
+| Xử lý chậm mà giữ nguyên `max.poll.records` | Rebalance lặp | Giảm số record mỗi lần hoặc tăng interval |
+
+## 10. Tình huống thực tế
+
+**Trừ kho hai lần.** Consumer xử lý `OrderCreated` offset 100, crash trước khi commit 101. Instance mới đọc lại 100. Sửa: bảng `processed_events(event_id primary key)` chèn cùng transaction với việc trừ kho.
+
+**Commit sớm.** Nhận lô 50 record, commit ngay, rồi xử lý. Database timeout ở record 30. Restart đọc từ sau record 50: 21 record mất, dữ liệu vẫn nằm trên Kafka nhưng không ai quay lại đọc. Phải reset offset bằng tay.
+
+**Xử lý chậm.** Mỗi record gọi API 800 ms, `max.poll.records=500`: 400 giây, vượt 300 giây. Consumer rời group, partition sang instance khác, instance đó cũng vượt. Lặp vô hạn, lag tăng.
+
+## 11. Câu hỏi phỏng vấn
+
+> [!question]- Committed offset khác position thế nào?
+> Position là chỗ consumer sẽ fetch tiếp, chỉ ở trong bộ nhớ. Committed offset là chỗ group đã ghi nhận, sống sót qua restart. Phần giữa hai giá trị là phần sẽ xử lý lại nếu crash.
+
+> [!question]- `enable.auto.commit=true` có chắc chắn gây mất dữ liệu không?
+> Không. Java client với xử lý đồng bộ trong vòng poll vẫn là at-least-once. Nó mất khi xử lý bất đồng bộ, khi nuốt lỗi, hoặc ở client mà offset được đánh dấu trước khi xử lý.
+
+> [!question]- Làm sao xử lý song song mà không mất dữ liệu?
+> Song song **giữa các partition**, hoặc giữa các key trong một lô. Chỉ commit tới offset liên tục lớn nhất đã xong. Cần song song vượt số partition thì cân nhắc share group.
+
+## Tham khảo
+
+- [Consumer configs](https://kafka.apache.org/44/configuration/consumer-configs/)
+- [KafkaConsumer javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
+- [NestJS: Kafka](https://docs.nestjs.com/microservices/kafka)
+- Trước đó: [Producer](04-producers.md)
+- Tiếp theo: [Consumer group](06-consumer-groups.md)
+- Đào sâu: [Read path](../02-core-internals/02-read-path.md)
