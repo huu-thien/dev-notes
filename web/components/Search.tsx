@@ -2,6 +2,7 @@
 import { FileText, Search as SearchIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 type Doc = { t: string; s: string; b: string };
 type Indexed = Doc & { ft: string; fb: string };
@@ -55,7 +56,8 @@ export default function Search() {
       <button className="search-trigger" onClick={show}>
         <SearchIcon size={15} /> <span>Tìm kiếm…</span> <kbd>Ctrl K</kbd>
       </button>
-      {open && (
+      {/* portal ra body: header có backdrop-filter nên sẽ nhốt phần tử fixed bên trong nó */}
+      {open && createPortal(
         <div className="overlay search-overlay" onClick={close}>
           <div className="palette" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Tìm kiếm">
             <label>
@@ -89,7 +91,8 @@ export default function Search() {
               {!results.length && <p>{!query ? 'Gõ để tìm trong toàn bộ ghi chú.' : docs.length ? 'Không tìm thấy.' : 'Đang tải…'}</p>}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );
