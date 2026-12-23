@@ -33,7 +33,7 @@ const NAMES = {
   dsa: 'Cấu trúc dữ liệu & giải thuật', git: 'Git', oop: 'OOP & SOLID', javascript: 'JavaScript', typescript: 'TypeScript', go: 'Go', csharp: 'C#',
   angular: 'Angular', react: 'React', nextjs: 'Next.js', rxjs: 'RxJS', 'html-css': 'HTML & CSS', 'performance-seo': 'Performance & SEO',
   'state-management': 'State management', interview: 'Phỏng vấn', 'interview-sql': 'SQL phỏng vấn', nestjs: 'NestJS',
-  nodejs: 'Node.js', auth: 'Authentication', streams: 'Stream', general: 'Tổng quan', sql: 'SQL', mongodb: 'MongoDB',
+  'api-design': 'API design', logging: 'Logging & Observability', nodejs: 'Node.js', auth: 'Authentication', streams: 'Stream', general: 'Tổng quan', sql: 'SQL', mongodb: 'MongoDB',
   redis: 'Redis', ddd: 'Domain-Driven Design', kafka: 'Kafka', mqtt: 'MQTT', diagram: 'Diagram', docker: 'Docker',
   kubernetes: 'Kubernetes', nginx: 'Nginx', ftps: 'FTPS', aws: 'AWS', 'kafka-study-pack': 'Kafka chuyên sâu',
   'postgres-study-pack': 'PostgreSQL chuyên sâu', 'aws-saa-study-pack': 'AWS SAA', 'sql-practice-queries': 'Bài tập SQL',

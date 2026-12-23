@@ -36,7 +36,7 @@ status: done
 
 Công cụ hữu ích:
 
-- **NVM** (hoặc fnm, Volta) để quản lý nhiều phiên bản Node. Xem thêm [phần Node.js](../../04-backend/nodejs/01-interview-nodejs-express.md).
+- **NVM** (hoặc fnm, Volta) để quản lý nhiều phiên bản Node. Xem thêm [phần Node.js](../../04-backend/nodejs/01-nodejs-overview.md).
 - **Git**.
 - **VS Code** với extension ESLint, Tailwind CSS IntelliSense. Theme (ví dụ Dracula), font có ligature (Cascadia Code) và Copilot là sở thích cá nhân.
 - Chrome kèm React Developer Tools.

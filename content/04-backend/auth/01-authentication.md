@@ -1,144 +1,246 @@
-# 1. Authentication là gì? Token based authentication là gì?
+---
+title: "Authentication: tổng quan xác thực và phân quyền"
+status: done
+---
 
-- **Authentication** là việc xác thực danh tính người dùng
-- Vd: Khi vào fb thì bạn cần nói cho server biết là ai để có thể trả về profile
-- Bản chất của **authentication** vẫn là:
+# Authentication: tổng quan xác thực và phân quyền
 
-  - Tạo ra 1 dấu hiệu gì để server biết bạn
-  - Lưu trữ dấu hiệu này ở đâu (server || client)
-  - Thực hành kiểm tra dấu hiệu này như thế nào
+> [!summary] Tóm tắt 30 giây
+> - **Authentication** (AuthN) trả lời "bạn là ai". **Authorization** (AuthZ) trả lời "bạn được làm gì". AuthN chạy trước.
+> - Sau khi đăng nhập, mỗi request phải mang theo **bằng chứng**: session cookie, access token, API key hoặc chứng chỉ (mTLS).
+> - `401 Unauthorized` nghĩa là chưa xác thực được. `403 Forbidden` nghĩa là biết bạn là ai nhưng không cho làm.
+> - Ứng dụng web cùng một domain: **session cookie** là lựa chọn mặc định tốt. Đăng nhập qua bên thứ ba: **OpenID Connect**. Đừng tự phát minh giao thức.
 
-- Thế giới bây giờ có khá nhiều kiểu xác thực **authetication** khác nhau:
-  - Basic authentication
-  - Session based authentication
-  - **Token based authentication** (phổ biến nhất)
-  - Oauth 1.0
-  - Oauth 2.0
-  - API key
+## Mục lục
 
-# 2. Token based authentication
+- [1. Ba khái niệm cần tách bạch](#1-ba-khái-niệm-cần-tách-bạch)
+- [2. Các yếu tố xác thực](#2-các-yếu-tố-xác-thực)
+- [3. Vì sao phải gửi bằng chứng ở mỗi request](#3-vì-sao-phải-gửi-bằng-chứng-ở-mỗi-request)
+- [4. HTTP authentication framework](#4-http-authentication-framework)
+- [5. So sánh các cơ chế](#5-so-sánh-các-cơ-chế)
+- [6. Chọn cơ chế nào](#6-chọn-cơ-chế-nào)
+- [7. Luồng token cơ bản](#7-luồng-token-cơ-bản)
+- [8. Trong NestJS 12](#8-trong-nestjs-12)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Lộ trình các bài](#10-lộ-trình-các-bài)
+- [11. Câu hỏi phỏng vấn](#11-câu-hỏi-phỏng-vấn)
 
-- **Token based authentication** là cơ chế xác minh danh tính thông qua việc tạo `token`.
-- Server sẽ tạo ra một chuỗi kí tự được gọi là `token` để định danh người dùng.
-- `Client` sẽ lưu `token` này ở bộ nhớ, mỗi lần gọi `request` sẽ gửi `token` này lên để server xác nhận.
-- `Server` có thể lưu hoặc không lưu token này tùy usecase
+## 1. Ba khái niệm cần tách bạch
 
-# 3. Luồng hoạt động của `Token based authentication`
+| Khái niệm | Câu hỏi | Ví dụ |
+|---|---|---|
+| **Identification** | Bạn tự xưng là ai | Nhập email |
+| **Authentication** | Chứng minh điều đó | Mật khẩu, mã OTP, passkey |
+| **Authorization** | Được phép làm gì | Chỉ chủ đơn hàng mới xem được đơn |
 
-1. Thực hiện login ở client (web, app) : _username_ và _password_ được gửi lên `server`
-2. `Server` sẽ kiểm tra trong `database`, nếu có tồn tại _username_ và _password_ thì sẽ tạo ra 1 `token` gửi về cho `client`
-3. `Client` sẽ lưu trữ `token` trong `local storage` hoặc `cookie`
-4. `Client` sẽ quản lý việc đã đăng nhập hay chưa bằng việc có `token` trong bộ nhớ thiết bị hay chưa. Nếu không có nghĩa là chưa đăng nhập
-5. `Client` muốn truy cập đến những tài nguyên cần xác thực danh tính thì `client` sẽ gửi `token` lên `server` thông qua `HTTP Header Authorization`
-6. Server nhận được token sẽ tiến hành kiểm tra và giải mã, nếu đúng thì sẽ trả về data, không thì trả về lỗi
+Thêm hai khái niệm hay đi cùng: **accounting/audit** (ghi lại ai đã làm gì) và **session** (khoảng thời gian server còn nhớ bạn đã đăng nhập).
 
-# 4. JWT là gì?
-
-- `JWT` hay `JSON Web Token` là một tiêu chuẩn mở `RFC 7519` để đảm bảo an toàn thông tin
-- Nói cách khác, `JWT` là một cách để tạo ra `token` và kiểm tra `token` có đúng hay không, các thông tin trong chuỗi `JWT` được định dạng bằng `JSON`
-- Một số đặc điểm của `JWT`:
-  - Một chuỗi `JWT` có 3 thành phần tách nhau bằng dấu chấm: `header.payload.signature`
-  - `header:` chứa thông tin thuật toán mã hóa. Nó được tạo ra bằng thuật toán và dễ dàng giải mã
-  - `playload`: chứa `thông tin người dùng` và thời gian hết hạn `token`. Nó cũng được tạo ra bằng thuật toán và dễ dàng giải mã
-  - `signature:` là chữ kí, phần quan trọng nhất. Cái này không thể giải mã, vì nó là mã hóa 1 chiều. Chỉ có thể kiểm tra nó có đúng hay không bằng cách `mã hóa header`
-  - `payload` kết hợp với một `private key` (`private key` thường `server` sẽ lưu trữ). Vậy nên nếu `header` hoặc `payload` thay đổi thì `signature` sẽ thay đổi theo
-- Vậy nên nếu bạn là người code `server` thì đừng bao giờ lưu thông tin nhạy cảm ở `payload` JWT
-- `JWT` được dùng hầu hết ở các ngôn ngữ phổ biến hiện nay, ví dụ `nodejs` thì cài `jsonwebtoken`
-
-# 5. Access token và Refresh token
-
-- `Access token` là token dùng cho `authentication`. `Token` này có thời gian hết hạn khá ngắn (30p hoặc 1h)
-- `Refresh token` là `token` dùng cho `việc tạo một access token khi access token hết hạn`. Khi `access token` hết hạn, bạn gửi `refresh token` lên server để server kiểm tra và trả về cho bạn 1 `access token mới`, từ đó bạn có thể tiếp tục phiên làm việc của mình. `Refresh token` có thời gian lưu trữ rất lâu, vài chục ngày hoặc vài năm
-
-# 6. Một số điều thú vị xoay quanh `Token Based authentication`
-
-- Khi gửi `access token` lên server thì thường sẽ gửi thông qua `http header authorization` như dưới đây
-
-```txt
-Authorization: Bearer <access token>
+```mermaid
+flowchart LR
+    R["Request"] --> A{"Có bằng chứng hợp lệ?"}
+    A -- "Không" --> E1["401 Unauthorized"]
+    A -- "Có" --> Z{"Được phép làm hành động này trên tài nguyên này?"}
+    Z -- "Không" --> E2["403 Forbidden hoặc 404"]
+    Z -- "Có" --> H["Handler xử lý"]
 ```
 
-- Tất nhiên bạn cũng có thể gửi thông qua `Http Header` khác, hoặc thậm chí là `Http Body` nếu đã thống nhất với phía `server`. Việc thông qua Header là `Authorization` đã có từ trước đây và được nhiều nơi sử dụng.
-- Chữ `Bearer` trước `access token` là để phân biệt giữa các `Authorization schemes`. Có một số `Authorization Schemes` như : `Basic`, `Bearer`, `Digest`,...
+> [!tip] 403 hay 404
+> Nếu việc tài nguyên **tồn tại** cũng là thông tin nhạy cảm (hồ sơ của người khác, repo private), trả `404` để không lộ sự tồn tại.
 
-# 7. Kĩ thuật lưu access token và refresh token
+## 2. Các yếu tố xác thực
 
-- Dùng thư viện `axios` và config `interceptors`
-- Sau khi đăng nhập thành công thì lưu `access token` và `refresh token` vào `local storage`.
-- Nếu sau đó sử dụng những chức năng cần xác thực người dùng thì config ở request gửi đi (interceptors) thêm vào header `Authorization : access token`
+| Yếu tố | Là gì | Ví dụ |
+|---|---|---|
+| Knowledge | Thứ bạn **biết** | Mật khẩu, PIN |
+| Possession | Thứ bạn **có** | Điện thoại chạy TOTP, security key, thiết bị giữ passkey |
+| Inherence | Thứ **là chính bạn** | Vân tay, khuôn mặt |
 
-# 8. Kĩ thuật tự động refresh token
+**MFA** là dùng từ hai yếu tố **khác loại** trở lên. Mật khẩu cộng câu hỏi bí mật không phải MFA. Chi tiết ở [MFA](09-mfa.md).
 
-- Thư viện axios có 1 tính năng là khi gọi 1 api thất bại thì có thể gọi thêm 1 lần nữa bằng cách config (interceptors) ở function error
-- Khi Lỗi trả về có `status : 401` và `name : "EXPIRED_ACCES_TOKEN"` thì sẽ tiến hành refresh token tự động và gọi lại api
+## 3. Vì sao phải gửi bằng chứng ở mỗi request
 
-```typescript
-this.instance(error.response.config); // gọi lại api vừa bị lỗi, config là cấu hình cũ của api
-// do đó phải sửa lại config Authorization của header rồi mới gọi
-```
+HTTP là **stateless**: request thứ hai không tự biết gì về request thứ nhất. Do đó đăng nhập luôn gồm hai nửa:
 
-- Các bước thực hiện:
-  - Chuẩn bị 1 hàm `refreshToken` có chức năng refresh token và hàm này return ra `access_token mới `
-  - Gọi hàm này trước khi gọi lại api bị lỗi, sau đó gán lại `config header Authorization` bằng `accesstoken mới`
+1. **Xác thực ban đầu** (mật khẩu, passkey, OIDC): tốn kém, làm một lần.
+2. **Duy trì đăng nhập**: server phát ra một "dấu hiệu", client gửi lại ở mỗi request, server kiểm tra.
 
-```typescript
-return refreshToken().then((access_token) => {
-  error.response.config.Authorization = `Bearer ${access_token}`;
-  this.instance(error.response.config);
+Với mọi cơ chế bạn luôn phải trả lời ba câu hỏi: dấu hiệu **là gì**, **lưu ở đâu**, **kiểm tra thế nào** (và thu hồi ra sao).
+
+## 4. HTTP authentication framework
+
+[RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-11) định nghĩa header `Authorization: <scheme> <credentials>` và `WWW-Authenticate` trong response `401`.
+
+| Scheme | Credentials | Ghi chú |
+|---|---|---|
+| `Basic` | `base64(user:password)` | Base64 **không phải mã hoá**. Chỉ dùng qua HTTPS, hợp với công cụ nội bộ |
+| `Bearer` | Một token ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750)) | Ai cầm token là dùng được |
+| `DPoP` | Token gắn với khoá của client ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)) | Lấy trộm token không đủ để dùng |
+| `Digest` | Hash theo challenge | Hiếm gặp trong API hiện đại |
+
+Token không bắt buộc đi trong `Authorization` (có hệ thống dùng header riêng hoặc body), nhưng dùng đúng header chuẩn giúp proxy, log filter và thư viện hiểu đúng. **Đừng đặt token trong query string**: URL bị ghi vào access log, browser history và header `Referer`.
+
+```ts
+// chạy: node basic-auth.ts
+import { createServer } from 'node:http';
+import { timingSafeEqual, createHash } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+
+const digest = (s: string) => createHash('sha256').update(s).digest();
+const expected = digest('demo:demo-password'); // giá trị giả cho demo
+
+const server = createServer((req, res) => {
+  const [scheme, value] = (req.headers.authorization ?? '').split(' ');
+  const given = digest(Buffer.from(value ?? '', 'base64').toString());
+
+  // So sánh hằng thời gian, hai buffer luôn cùng 32 byte
+  if (scheme !== 'Basic' || !timingSafeEqual(given, expected)) {
+    res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="demo", charset="UTF-8"' });
+    return res.end();
+  }
+  res.end('ok');
+});
+
+server.listen(0, async () => {
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const anonymous = await fetch(url);
+  console.log(anonymous.status); // 401
+  console.log(anonymous.headers.get('www-authenticate')); // Basic realm="demo", charset="UTF-8"
+
+  const authorization = `Basic ${Buffer.from('demo:demo-password').toString('base64')}`;
+  console.log((await fetch(url, { headers: { authorization } })).status); // 200
+  server.close();
 });
 ```
 
-#### Vấn đề gặp phải: Khi trang web cần gọi 10 api -> refresh token 20 lần -> duplicate -> không hay
+## 5. So sánh các cơ chế
 
-- Để xử lý vấn đề này thì cần phải lưu 1 trạng thái
+| Cơ chế | Bằng chứng | Server có lưu trạng thái | Thu hồi ngay | Hợp với |
+|---|---|---|---|---|
+| Basic | Mật khẩu mỗi request | Hash mật khẩu | Đổi mật khẩu | Công cụ nội bộ |
+| [Session cookie](03-sessions-and-cookies.md) | ID ngẫu nhiên | Có | Có | Web app, BFF |
+| [JWT access token](04-jwt.md) | Token tự chứa, có chữ ký | Không (để verify) | Không, chờ hết hạn | API cho service và mobile |
+| Opaque token | ID ngẫu nhiên | Có (hoặc introspection) | Có | API cần thu hồi ngay |
+| [API key](11-api-keys-and-machine-auth.md) | Chuỗi bí mật dài hạn | Hash của key | Có | Máy gọi máy, tích hợp đơn giản |
+| [OAuth 2.x + OIDC](07-oauth2-and-openid-connect.md) | Token do authorization server cấp | Tuỳ | Tuỳ | Uỷ quyền, "Sign in with…", SSO |
+| [Passkey](10-passkeys-webauthn.md) | Chữ ký bằng private key | Public key | Xoá credential | Đăng nhập chống phishing |
 
-```typescript
-refreshTokenRequets = null;
+> [!note] Những thứ đã cũ
+> - **OAuth 1.0** đã bị RFC 6749 thay thế. Chỉ còn gặp ở vài API đời cũ.
+> - **OAuth 2.0** là framework **uỷ quyền**, không phải giao thức đăng nhập. Đăng nhập là việc của OpenID Connect.
+> - "Token based authentication" không tự động tốt hơn session. Chúng giải quyết hai ràng buộc khác nhau (xem [bài JWT](04-jwt.md)).
+
+## 6. Chọn cơ chế nào
+
+```mermaid
+flowchart TD
+    A["Ai gọi API?"] --> B{"Con người hay máy?"}
+    B -- "Máy" --> C{"Cùng hạ tầng của bạn?"}
+    C -- "Có" --> C1["mTLS hoặc OAuth client credentials"]
+    C -- "Không" --> C2["API key hoặc OAuth client credentials"]
+    B -- "Con người" --> D{"Dùng tài khoản của IdP bên ngoài?"}
+    D -- "Có" --> D1["OIDC authorization code + PKCE"]
+    D -- "Không" --> E{"Client là gì?"}
+    E -- "Web của bạn" --> E1["Session cookie HttpOnly"]
+    E -- "Mobile hoặc third party" --> E2["Access token ngắn hạn + refresh token"]
 ```
 
-- Sau đó kiểm tra: nếu 1 trong 20 api bị lỗi thì sẽ gán `refreshTokenRequets = access_token`, sau đó những api còn lại đã có `access_token mới` nên không cần `refresh token` nữa
+## 7. Luồng token cơ bản
 
-```typescript
-refreshTokenRequets = refreshTokenRequets
-  ? refreshTokenRequets
-  : refreshToken();
-// nghĩa là: nếu refreshTokenRequets là null thì nó sẽ có giá trị access_token mới
-// của hàm refreshToken() trả về
-// Còn nếu đã có access_token mới rồi thì không cần gọi hàm refreshToken() nữa
-return refreshTokenRequets
-  .then((access_token) => {
-    error.response.config.Authorization = `Bearer ${access_token}`;
-    return this.instance(error.response.config);
-  })
-  .catch((refresh_token_err) => {
-    throw refresh_token_err;
-  });
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    participant DB as Database
+    C->>S: POST /auth/login (email, password)
+    S->>DB: tìm user, lấy password hash
+    S->>S: verify mật khẩu với hash
+    S-->>C: access token (ngắn) + refresh token (dài)
+    C->>S: GET /orders (Authorization Bearer)
+    S->>S: verify chữ ký, hạn, issuer, audience
+    S-->>C: 200 dữ liệu
 ```
 
-#### Vấn đề tiếp theo: sau khi đã refresh token thành công, nhưng sau 10s thì sao, access token sẽ hết hạn, lúc đó nếu chúng ta gọi lại api thì refreshTokenRequets đã có giá trị là access token vừa hết hạn -> không refresh được token -> Lỗi gọi api vô hạn
+Điểm quan trọng: server **không** tìm mật khẩu trong database để so chuỗi. Nó chỉ lưu [hash](02-password-hashing.md) và verify. Client cũng không nên coi "có token trong máy" là "đang đăng nhập": token có thể đã hết hạn hoặc bị thu hồi, nguồn sự thật là server.
 
-- Giải quyết : sau mỗi phiên refresh token thì gán lại refreshTokenRequets = null
+## 8. Trong NestJS 12
 
-```typescript
-refreshTokenRequets = refreshTokenRequets
-  ? refreshTokenRequets
-  : refreshToken().finally(() => {
-      this.refreshTokenRequets = null;
-    });
-// ở đây vẫn đảm bảo refreshToken() là 1 promise và resolve về 1 access token mới
-return refreshTokenRequets
-  .then((access_token) => {
-    error.response.config.Authorization = `Bearer ${access_token}`;
-    return this.instance(error.response.config);
-  })
-  .catch((refresh_token_err) => {
-    throw refresh_token_err;
-  });
+Guard là nơi đặt authentication: chạy trước interceptor, pipe và handler. Xem thêm [NestJS](../nestjs/01-introduction.md).
+
+| Cách | Gói (phiên bản tra ngày 2026-12-22) | Khi nào |
+|---|---|---|
+| Module chính thức mới | `@nestjs/authentication` 1.0.0, `@nestjs/authorization` 1.0.0 | Dự án mới: guard toàn cục, session, token có rotation, password hashing, passkey có sẵn |
+| Tự viết guard | `@nestjs/jwt` 12.0.5 | Cần hiểu và kiểm soát từng bước, rất phổ biến trong code hiện có |
+| Passport | `@nestjs/passport` 12.0.2, `passport` 0.7.0 | Codebase cũ, cần strategy có sẵn |
+
+Tài liệu NestJS hiện hướng dẫn authentication bằng `@nestjs/authentication`, còn Passport được chuyển sang mục recipe. Đoạn dưới rút từ tài liệu đó (chưa chạy trong repo này):
+
+```ts
+@Module({
+  imports: [
+    // đăng ký guard toàn cục: mọi route cần đăng nhập, trừ route có @Public()
+    AuthenticationModule.forRoot({ session: { absoluteTtl: '14d', idleTtl: '3d' } }),
+  ],
+})
+export class AppModule {}
+
+@Controller('me')
+export class MeController {
+  @Get()
+  me(@CurrentUser() user: User) {
+    return user;
+  }
+}
 ```
 
-#### Nếu refresh token thất bại (hết hạn)-> logout phiên làm việc
+> [!tip] Mặc định từ chối
+> Dùng gói nào cũng vậy: bảo vệ **toàn cục** rồi mở riêng route public. Cách ngược lại (gắn guard từng route) sớm muộn cũng quên một route.
 
-```typescript
-localStorage.clear();
-throw error.response;
-```
+## 9. Lỗi thường gặp
+
+| ❌ Sai | ✅ Đúng |
+|---|---|
+| Coi Base64 (Basic, payload JWT) là mã hoá | Base64 chỉ là encoding, ai cũng đọc được |
+| Trả "email không tồn tại" khi đăng nhập sai | Trả một thông báo chung cho mọi trường hợp sai |
+| Chỉ kiểm tra đăng nhập, quên kiểm tra quyền sở hữu | Kiểm tra [authorization](12-authorization.md) trên từng tài nguyên |
+| Kiểm tra quyền ở frontend | Frontend chỉ ẩn nút, server mới là nơi chặn |
+| Không giới hạn số lần đăng nhập | Rate limit theo tài khoản **và** IP |
+| Gửi token qua HTTP | HTTPS mọi nơi, bật HSTS |
+
+## 10. Lộ trình các bài
+
+1. Tổng quan (bài này)
+2. [Password hashing](02-password-hashing.md)
+3. [Session và cookie](03-sessions-and-cookies.md)
+4. [JWT](04-jwt.md)
+5. [Access token và refresh token](05-access-and-refresh-tokens.md)
+6. [Lưu token, CSRF, XSS](06-token-storage-csrf-xss.md)
+7. [OAuth 2.x và OpenID Connect](07-oauth2-and-openid-connect.md)
+8. [SSO](08-sso.md)
+9. [MFA](09-mfa.md)
+10. [Passkey và WebAuthn](10-passkeys-webauthn.md)
+11. [API key và xác thực máy với máy](11-api-keys-and-machine-auth.md)
+12. [Authorization: RBAC, ABAC, ReBAC](12-authorization.md)
+13. [Bảo mật API](13-api-security.md)
+14. [Quản lý secrets](14-secrets-management.md)
+15. [Câu hỏi phỏng vấn](15-interview-questions.md)
+
+## 11. Câu hỏi phỏng vấn
+
+> [!question]- Authentication khác authorization thế nào?
+> Authentication xác minh danh tính (bạn là ai), sai thì `401`. Authorization quyết định quyền trên một hành động và tài nguyên cụ thể, sai thì `403`. Authorization cần kết quả của authentication.
+
+> [!question]- Vì sao API cần gửi token ở mỗi request?
+> Vì HTTP không giữ trạng thái giữa các request. Server cần một bằng chứng đi kèm để biết request thuộc về ai.
+
+> [!question]- Chữ `Bearer` để làm gì?
+> Là tên authentication scheme trong header `Authorization`, cho server biết cách diễn giải phần phía sau. "Bearer" nghĩa là ai đang cầm token thì được dùng, nên phải bảo vệ token như mật khẩu.
+
+## Tham khảo
+
+- [RFC 9110, HTTP Authentication](https://www.rfc-editor.org/rfc/rfc9110#section-11)
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)
+- [NestJS: Authentication](https://docs.nestjs.com/security/authentication)
+
+---
+
+[Password hashing: lưu mật khẩu đúng cách](02-password-hashing.md) →

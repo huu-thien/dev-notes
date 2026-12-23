@@ -418,7 +418,9 @@ fs.readFile(__filename, () => {
 ```
 
 > [!warning] ES module khác CommonJS
-> Trong **ES module** (`.mjs`), code top-level được chạy từ trong một microtask, nên `promise` in ra **trước** `nextTick`.
+> Trong **ES module** (`.mjs`), thứ tự phụ thuộc cách module được chạy (đo trên Node 26.15.1):
+> - File chạy chính, không có top-level `await`: `nextTick` in trước `promise`, giống CommonJS.
+> - Sau một top-level `await`, hoặc module được nạp bằng `await import()`: code đang chạy trong microtask, nên `promise` in **trước** `nextTick`.
 
 ## 10. Thread pool của libuv
 
