@@ -1,9 +1,11 @@
 'use client';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, ViewTransition, type CSSProperties, type ReactNode } from 'react';
+import { scrollToTop } from './scrollTop';
 import { HOME_COLOR, TOPICS, topicOf } from './topics';
 
 const GIVE_UP = 10_000; // trang không tải được thì tắt thanh chờ
+const SLIDE = 500; // thời gian page-in trong globals.css
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
 const slash = (p: string) => (p.endsWith('/') ? p : `${p}/`);
 const here = () => slash(location.pathname.slice(BASE.length));
@@ -34,18 +36,19 @@ export function usePageTransition() {
   const [waiting, setWaiting] = useState<{ to: string; from: string } | null>(null);
 
   // Mở trang mới thì đọc từ đầu. Nút lùi của trình duyệt và link tới một mục (#) giữ cách cuộn riêng.
-  const toTop = useRef(false);
+  // Giữ chỗ cuộn của trang cũ (Next đã tự nhảy về 0 trước đó) để trượt lên từ đấy.
+  const from = useRef<number | null>(null);
   useLayoutEffect(() => {
-    if (toTop.current && !location.hash) window.scrollTo({ top: 0, behavior: 'instant' });
-    toTop.current = false;
+    if (from.current !== null && !location.hash) scrollToTop(from.current, SLIDE);
+    from.current = null;
   }, [path]);
   useEffect(() => {
-    const onBack = () => { toTop.current = false; };
+    const onBack = () => { from.current = null; };
     window.addEventListener('popstate', onBack);
     return () => window.removeEventListener('popstate', onBack);
   }, []);
 
-  const start = useCallback((to: string) => { measure(); toTop.current = true; setWaiting({ to, from: here() }); }, []);
+  const start = useCallback((to: string) => { measure(); from.current = window.scrollY; setWaiting({ to, from: here() }); }, []);
   const go = useCallback((href: string) => { start(href); router.push(href); }, [router, start]);
 
   // <Link> tự chuyển trang, ở đây chỉ cần biết lúc nào bắt đầu.
