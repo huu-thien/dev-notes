@@ -1,0 +1,26 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import Exam from '@/components/cert/Exam';
+import { COURSES } from '@/lib/cert/courses';
+
+type Props = { params: Promise<{ course: string }> };
+
+export const dynamicParams = false;
+export const generateStaticParams = () => Object.keys(COURSES).map((course) => ({ course }));
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  return { title: `Thi thử ${COURSES[(await params).course]?.code}` };
+}
+
+export default async function ExamPage({ params }: Props) {
+  const course = COURSES[(await params).course];
+  if (!course) notFound();
+  return (
+    <div className="cert-page narrow">
+      <p className="meta"><Link href={`/certification/${course.id}/`}>← Lộ trình {course.short}</Link></p>
+      <h1>Thi thử {course.code}</h1>
+      <Exam courseId={course.id} questions={course.exam} />
+    </div>
+  );
+}

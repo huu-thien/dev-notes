@@ -1,19 +1,19 @@
 'use client';
 import { Flag } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { DOMAINS, type Domain, type Question } from '@/lib/cert/types';
+import { META } from '@/lib/cert/meta';
+import type { Question } from '@/lib/cert/types';
 import { isCorrect, useProgress, type ExamDraft } from './progress';
 import { Options } from './Quiz';
-
-const MINUTES = 130;
 
 const clock = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
-export default function Exam({ questions }: { questions: Question[] }) {
-  const { progress, ready, update } = useProgress();
+export default function Exam({ courseId, questions }: { courseId: string; questions: Question[] }) {
+  const meta = META[courseId];
+  const { progress, ready, update } = useProgress(courseId);
   const [index, setIndex] = useState(0);
   const [now, setNow] = useState(0);
   const [review, setReview] = useState<Record<string, number[]> | null>(null);
@@ -49,14 +49,14 @@ export default function Exam({ questions }: { questions: Question[] }) {
   const patch = (fn: (d: ExamDraft) => ExamDraft) => update((p) => (p.draft ? { ...p, draft: fn(p.draft) } : p));
   const start = () => {
     setReview(null); setIndex(0);
-    update((p) => ({ ...p, draft: { answers: {}, flags: [], endsAt: Date.now() + MINUTES * 60_000 } }));
+    update((p) => ({ ...p, draft: { answers: {}, flags: [], endsAt: Date.now() + meta.minutes * 60_000 } }));
   };
   const last = progress.exams.at(-1);
 
   if (!draft && !review) {
     return (
       <div className="panel">
-        <p>{questions.length} câu, {MINUTES} phút, đúng tỷ trọng 4 domain. Đóng tab giữa chừng thì bài vẫn được lưu và đồng hồ vẫn chạy.</p>
+        <p>{questions.length} câu, {meta.minutes} phút, {meta.examIntro}. Đóng tab giữa chừng thì bài vẫn được lưu và đồng hồ vẫn chạy.</p>
         <button className="btn on" onClick={start}>Bắt đầu thi</button>
         {progress.exams.length > 0 && (
           <>
@@ -82,14 +82,14 @@ export default function Exam({ questions }: { questions: Question[] }) {
         <div className="panel">
           <h3>{last.correct}/{last.total} ({Math.round((last.correct / last.total) * 100)}%)</h3>
           <table className="domains">
-            <thead><tr><th>Domain</th><th>Trọng số</th><th>Đúng</th></tr></thead>
+            <thead><tr><th>{meta.domainLabel}</th><th>Trọng số</th><th>Đúng</th></tr></thead>
             <tbody>
               {Object.entries(last.byDomain).map(([d, [ok, total]]) => (
-                <tr key={d}><td>{DOMAINS[Number(d) as Domain].name}</td><td>{DOMAINS[Number(d) as Domain].weight}%</td><td>{ok}/{total}</td></tr>
+                <tr key={d}><td>{meta.domains[Number(d)].name}</td><td>{meta.domains[Number(d)].weight}%</td><td>{ok}/{total}</td></tr>
               ))}
             </tbody>
           </table>
-          <p className="meta">Đề thật chấm theo thang 100–1000, đậu từ 720. Điểm ở đây là tỷ lệ câu đúng, không quy đổi sang thang đó.</p>
+          <p className="meta">{meta.examNote}</p>
           <button className="btn" onClick={start}>Thi lại</button>
         </div>
       )}
@@ -109,7 +109,7 @@ export default function Exam({ questions }: { questions: Question[] }) {
         })}
       </div>
       <div className="panel">
-        <p className="meta">Câu {index + 1}/{questions.length}{q.answer.length > 1 && ` · chọn ${q.answer.length}`}{review && ` · Domain ${q.domain}`}</p>
+        <p className="meta">Câu {index + 1}/{questions.length}{q.answer.length > 1 && ` · chọn ${q.answer.length}`}{review && ` · ${meta.domainLabel} ${q.domain}`}</p>
         <p className="stem">{q.stem}</p>
         <Options key={q.id} q={q} picked={answers[q.id] ?? []} reveal={!!review}
           onChange={(next) => patch((d) => ({ ...d, answers: { ...d.answers, [q.id]: next } }))} />

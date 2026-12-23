@@ -57,7 +57,8 @@ export interface Scenario {
   steps: ScenarioStep[];
 }
 
-export type Domain = 1 | 2 | 3 | 4;
+/** Số domain (AWS) hoặc số chương (ISTQB); tên và trọng số nằm trong meta của khoá. */
+export type Domain = number;
 
 export interface Question {
   id: string;
@@ -88,10 +89,3 @@ export interface RoadmapItem {
   domains: Domain[];
   ready: boolean;
 }
-
-export const DOMAINS: Record<Domain, { name: string; weight: number }> = {
-  1: { name: 'Design Secure Architectures', weight: 30 },
-  2: { name: 'Design Resilient Architectures', weight: 26 },
-  3: { name: 'Design High-Performing Architectures', weight: 24 },
-  4: { name: 'Design Cost-Optimized Architectures', weight: 20 },
-};

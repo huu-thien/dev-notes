@@ -1,18 +1,22 @@
 'use client';
 import { ArrowRight, CheckCircle2, Clock, Timer } from 'lucide-react';
 import Link from 'next/link';
-import { DOMAINS, type RoadmapItem } from '@/lib/cert/types';
+import { META } from '@/lib/cert/meta';
+import type { RoadmapItem } from '@/lib/cert/types';
 import { useProgress } from './progress';
 
-export default function Roadmap({ items, lessonCounts }: { items: RoadmapItem[]; lessonCounts: Record<string, number> }) {
-  const { progress } = useProgress();
+export default function Roadmap({ courseId, items, lessonCounts, examCount }: {
+  courseId: string; items: RoadmapItem[]; lessonCounts: Record<string, number>; examCount: number;
+}) {
+  const meta = META[courseId];
+  const { progress } = useProgress(courseId);
   const best = progress.exams.reduce((max, e) => Math.max(max, Math.round((e.correct / e.total) * 100)), 0);
 
   return (
     <>
       <ul className="domain-list">
-        {Object.entries(DOMAINS).map(([id, d]) => (
-          <li key={id}><b>{d.weight}%</b><span>D{id}. {d.name}</span></li>
+        {Object.entries(meta.domains).map(([id, d]) => (
+          <li key={id}><b>{d.weight}%</b><span>{meta.domainPrefix}{id}. {d.name}</span></li>
         ))}
       </ul>
 
@@ -28,7 +32,7 @@ export default function Roadmap({ items, lessonCounts }: { items: RoadmapItem[];
                 <b>{item.title}</b>
                 <small>{item.summary}</small>
                 <small className="road-meta">
-                  {item.domains.map((d) => `D${d}`).join(' · ')}
+                  {item.domains.map((d) => `${meta.domainPrefix}${d}`).join(' · ')}
                   {item.ready && ` · ${done}/${total} bài`}
                   {quiz && ` · quiz ${quiz.correct}/${quiz.total}`}
                 </small>
@@ -39,16 +43,16 @@ export default function Roadmap({ items, lessonCounts }: { items: RoadmapItem[];
           return (
             <li key={item.id}>
               {item.ready
-                ? <Link href={`/certification/aws-saa/${item.id}/`} className="road ready">{body}</Link>
+                ? <Link href={`/certification/${courseId}/${item.id}/`} className="road ready">{body}</Link>
                 : <div className="road">{body}</div>}
             </li>
           );
         })}
       </ol>
 
-      <Link href="/certification/aws-saa/exam/" className="road ready exam-link">
+      <Link href={`/certification/${courseId}/exam/`} className="road ready exam-link">
         <i className="road-num"><Timer size={18} /></i>
-        <span className="road-body"><b>Thi thử tính giờ</b><small>65 câu, 130 phút, chấm theo domain{best > 0 && ` · cao nhất ${best}%`}</small></span>
+        <span className="road-body"><b>Thi thử tính giờ</b><small>{examCount} câu, {meta.minutes} phút, chấm theo {meta.domainLabel.toLowerCase()}{best > 0 && ` · cao nhất ${best}%`}</small></span>
         <ArrowRight size={16} />
       </Link>
     </>

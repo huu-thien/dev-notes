@@ -1,8 +1,15 @@
 'use client';
 import { Check, X } from 'lucide-react';
 import { useState } from 'react';
+import { META } from '@/lib/cert/meta';
 import type { Question } from '@/lib/cert/types';
 import { isCorrect } from './progress';
+
+// Thứ tự hiển thị xáo cố định theo id câu (FNV-1a), để vị trí đáp án đúng không đoán được.
+// Câu trả lời lưu lại vẫn là chỉ số gốc trong dữ liệu.
+const hash = (text: string) => [...text].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+const displayOrder = (q: Question) =>
+  q.options.map((_, i) => i).sort((a, b) => hash(`${q.id}:${a}:${q.options[a]}`) - hash(`${q.id}:${b}:${q.options[b]}`));
 
 export function Options({ q, picked, reveal, onChange }: {
   q: Question; picked: number[]; reveal: boolean; onChange: (next: number[]) => void;
@@ -15,14 +22,15 @@ export function Options({ q, picked, reveal, onChange }: {
   };
   return (
     <ul className="options">
-      {q.options.map((text, i) => {
+      {displayOrder(q).map((i, shown) => {
+        const text = q.options[i];
         const chosen = picked.includes(i);
         const right = q.answer.includes(i);
         const state = reveal ? (right ? 'right' : chosen ? 'wrong' : '') : chosen ? 'chosen' : '';
         return (
           <li key={i}>
             <button className={`option ${state}`} onClick={() => toggle(i)} disabled={reveal} aria-pressed={chosen}>
-              <b>{String.fromCharCode(65 + i)}</b>
+              <b>{String.fromCharCode(65 + shown)}</b>
               <span>{text}</span>
               {reveal && right && <Check size={16} />}
               {reveal && chosen && !right && <X size={16} />}
@@ -35,7 +43,7 @@ export function Options({ q, picked, reveal, onChange }: {
   );
 }
 
-export default function Quiz({ questions, onDone }: { questions: Question[]; onDone: (correct: number, total: number) => void }) {
+export default function Quiz({ courseId, questions, onDone }: { courseId: string; questions: Question[]; onDone: (correct: number, total: number) => void }) {
   const [index, setIndex] = useState(0);
   const [picked, setPicked] = useState<number[]>([]);
   const [reveal, setReveal] = useState(false);
@@ -63,7 +71,7 @@ export default function Quiz({ questions, onDone }: { questions: Question[]; onD
 
   return (
     <div className="panel">
-      <p className="meta">Câu {index + 1}/{questions.length} · Domain {q.domain}{q.answer.length > 1 && ` · chọn ${q.answer.length}`}</p>
+      <p className="meta">Câu {index + 1}/{questions.length} · {META[courseId].domainLabel} {q.domain}{q.answer.length > 1 && ` · chọn ${q.answer.length}`}</p>
       <p className="stem">{q.stem}</p>
       <Options q={q} picked={picked} reveal={reveal} onChange={setPicked} />
       {reveal

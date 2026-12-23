@@ -3,9 +3,13 @@ import Link from 'next/link';
 import type { CSSProperties } from 'react';
 import HeroArt from '@/components/HeroArt';
 import { TOPICS } from '@/components/topics';
-import { ROADMAP } from '@/lib/cert/aws-saa/roadmap';
+import { COURSES } from '@/lib/cert/courses';
 import { allPages } from '@/lib/content';
 import nav from '@/lib/generated/nav.json';
+
+/** Link tới trang lộ trình đầu tiên nằm trong một mục (nếu có). */
+const courseLink = (nodes: any[]): string | undefined =>
+  nodes.map((n) => n.href ?? (n.children && courseLink(n.children))).find(Boolean);
 
 export default function Home() {
   const visible = allPages.filter((p) => !p.hidden);
@@ -15,7 +19,7 @@ export default function Home() {
     return {
       dir: t.dir as string,
       title: t.title as string,
-      href: (t.children.find((c: any) => c.href)?.href ?? `/notes/${first.slug}/`) as string,
+      href: (courseLink(t.children) ?? `/notes/${first.slug}/`) as string,
       subs: t.children.filter((c: any) => c.dir).map((c: any) => c.title) as string[],
       count: items.length,
     };
@@ -30,7 +34,7 @@ export default function Home() {
           <ul className="hero-stats">
             <li><b>{visible.length}</b>trang ghi chú</li>
             <li><b>{topics.length}</b>chủ đề</li>
-            <li><b>{ROADMAP.length}</b>chặng AWS</li>
+            <li><b>{Object.keys(COURSES).length}</b>khoá chứng chỉ</li>
           </ul>
           <div className="hero-actions">
             <Link href="/certification/aws-saa/" className="cta">Học AWS SAA <ArrowRight size={16} /></Link>
@@ -40,18 +44,20 @@ export default function Home() {
         <HeroArt items={topics} />
       </section>
 
-      <Link href="/certification/aws-saa/" className="feature">
-        <span className="feature-icon"><GraduationCap size={28} /></span>
-        <span className="feature-body">
-          <b>Khoá học tương tác AWS Solutions Architect Associate</b>
-          <span className="feature-chips">
-            <i><Boxes size={13} /> Sa bàn 3D xoay được</i>
-            <i><GraduationCap size={13} /> Quiz từng chặng</i>
-            <i><Timer size={13} /> Thi thử tính giờ</i>
+      {Object.values(COURSES).map((c) => (
+        <Link key={c.id} href={`/certification/${c.id}/`} className={`feature ${c.id}`}>
+          <span className="feature-icon"><GraduationCap size={28} /></span>
+          <span className="feature-body">
+            <b>{c.title} {c.accent}: lộ trình 3D &amp; thi thử</b>
+            <span className="feature-chips">
+              <i><Boxes size={13} /> {c.roadmap.length} chặng, sa bàn 3D</i>
+              <i><GraduationCap size={13} /> Quiz từng chặng</i>
+              <i><Timer size={13} /> Thi thử {c.exam.length} câu</i>
+            </span>
           </span>
-        </span>
-        <ArrowRight className="feature-arrow" size={22} />
-      </Link>
+          <ArrowRight className="feature-arrow" size={22} />
+        </Link>
+      ))}
 
       <h2 id="chu-de">Chủ đề</h2>
       <div className="cards">

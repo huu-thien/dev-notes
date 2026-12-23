@@ -11,36 +11,36 @@ export interface Progress {
   draft?: ExamDraft;
 }
 
-const KEY = 'cert:aws-saa';
 const EMPTY: Progress = { lessons: [], quiz: {}, exams: [] };
 
-const read = (): Progress => {
+const read = (key: string): Progress => {
   try {
-    return { ...EMPTY, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') };
+    return { ...EMPTY, ...JSON.parse(localStorage.getItem(key) ?? '{}') };
   } catch {
     return EMPTY;
   }
 };
 
 /** Tiến độ học, lưu trong localStorage. `ready` = false cho tới khi đọc xong ở client. */
-export function useProgress() {
+export function useProgress(courseId: string) {
+  const key = `cert:${courseId}`;
   const [progress, setProgress] = useState<Progress>(EMPTY);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    setProgress(read());
+    setProgress(read(key));
     setReady(true);
-  }, []);
+  }, [key]);
 
   const update = useCallback((fn: (p: Progress) => Progress) => {
-    const next = fn(read());
+    const next = fn(read(key));
     try {
-      localStorage.setItem(KEY, JSON.stringify(next));
+      localStorage.setItem(key, JSON.stringify(next));
     } catch {
       /* trình duyệt chặn lưu trữ: vẫn giữ trong phiên */
     }
     setProgress(next);
-  }, []);
+  }, [key]);
 
   return { progress, ready, update };
 }

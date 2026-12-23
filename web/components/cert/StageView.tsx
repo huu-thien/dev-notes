@@ -17,8 +17,8 @@ const Md = ({ children }: { children: string }) => (
 
 type Tab = 'lesson' | 'scenario' | 'quiz';
 
-export default function StageView({ stage }: { stage: Stage }) {
-  const { progress, update } = useProgress();
+export default function StageView({ courseId, stage }: { courseId: string; stage: Stage }) {
+  const { progress, update } = useProgress(courseId);
   const [tab, setTab] = useState<Tab>('lesson');
   const [li, setLi] = useState(0);
   const [si, setSi] = useState(0);
@@ -134,7 +134,7 @@ export default function StageView({ stage }: { stage: Stage }) {
           )}
 
           {tab === 'quiz' && (
-            <Quiz questions={stage.quiz}
+            <Quiz courseId={courseId} questions={stage.quiz}
               onDone={(correct, total) => update((p) => ({ ...p, quiz: { ...p.quiz, [stage.id]: { correct, total } } }))} />
           )}
         </div>
