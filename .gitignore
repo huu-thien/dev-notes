@@ -1,1 +1,10 @@
 .obsidian/
+
+web/node_modules/
+web/.next/
+web/out/
+web/lib/generated/
+web/public/files/
+web/public/search-index.json
+web/next-env.d.ts
+web/*.tsbuildinfo
