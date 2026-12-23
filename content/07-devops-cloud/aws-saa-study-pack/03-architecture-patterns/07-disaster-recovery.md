@@ -26,7 +26,7 @@ Pattern chuẩn bị cho kịch bản mất toàn bộ Region — trọng tâm l
 
 ### RTO và RPO
 
-- **RTO (Recovery Time Objective)** — đã định nghĩa ở [`GLOSSARY.md`](../GLOSSARY.md) — là thời gian tối đa chấp nhận được để khôi phục dịch vụ sau sự cố. RTO càng nhỏ, yêu cầu hạ tầng dự phòng càng sẵn sàng (và càng tốn chi phí).
+- **RTO (Recovery Time Objective)** — đã định nghĩa ở [`99-glossary.md`](../99-glossary.md) — là thời gian tối đa chấp nhận được để khôi phục dịch vụ sau sự cố. RTO càng nhỏ, yêu cầu hạ tầng dự phòng càng sẵn sàng (và càng tốn chi phí).
 - **RPO (Recovery Point Objective)** — lượng dữ liệu tối đa chấp nhận mất, tính theo thời gian trước sự cố (VD: RPO = 1 giờ nghĩa là chấp nhận mất tối đa 1 giờ dữ liệu gần nhất).
 
 RTO/RPO là **input bắt buộc** để chọn đúng chiến lược DR — không có "chiến lược tốt nhất" chung cho mọi trường hợp, chỉ có chiến lược phù hợp với RTO/RPO yêu cầu và ngân sách.

@@ -197,4 +197,4 @@ cấu hình rất dễ bị bỏ sót vì nó không gây crash, chỉ gây **sa
   đối xứng phía producer.
 - [`10-ordering-delivery-semantics.md`](10-ordering-delivery-semantics.md) — `isolation.level` trong bức tranh
   đầy đủ về delivery semantics.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `committed offset`, `lag (consumer lag)`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `committed offset`, `lag (consumer lag)`.

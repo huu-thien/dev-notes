@@ -262,4 +262,4 @@ lâu hơn (nhiều partition cần bầu lại leader), trong khi lợi ích son
 - [`01-capacity-planning.md`](01-capacity-planning.md) — sizing tài nguyên nền tảng cho quyết định scale.
 - [`../03-design-and-architecture/02-partition-strategy.md`](../03-design-and-architecture/02-partition-strategy.md)
   — nguyên tắc chọn partition count ngay từ đầu để giảm nhu cầu expansion sau này.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

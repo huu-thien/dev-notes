@@ -30,7 +30,7 @@ Pattern tổng hợp tư duy bảo mật xuyên suốt kiến trúc — không c
 
 ### Least Privilege
 
-**Least Privilege** — đã định nghĩa ở [`GLOSSARY.md`](../GLOSSARY.md) — là nguyên tắc cốt lõi áp dụng xuyên suốt: IAM policy chỉ cấp quyền tối thiểu cần thiết, Security Group chỉ mở đúng port/nguồn cần thiết, KMS key policy chỉ cho phép đúng principal cần dùng key.
+**Least Privilege** — đã định nghĩa ở [`99-glossary.md`](../99-glossary.md) — là nguyên tắc cốt lõi áp dụng xuyên suốt: IAM policy chỉ cấp quyền tối thiểu cần thiết, Security Group chỉ mở đúng port/nguồn cần thiết, KMS key policy chỉ cho phép đúng principal cần dùng key.
 
 ### Defense in depth
 

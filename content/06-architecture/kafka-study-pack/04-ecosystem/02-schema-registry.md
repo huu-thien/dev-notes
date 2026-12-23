@@ -254,4 +254,4 @@ tuỳ mode, nhưng phá vỡ giả định của Team Billing đang switch-case 
 - [`../03-design-and-architecture/04-schema-design-avro-protobuf-json.md`](../03-design-and-architecture/04-schema-design-avro-protobuf-json.md)
   — so sánh Avro/Protobuf/JSON Schema chi tiết.
 - [`01-kafka-connect.md`](01-kafka-connect.md) — connector cũng tương tác với registry khi serialize/deserialize.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

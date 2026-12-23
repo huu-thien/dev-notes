@@ -103,7 +103,7 @@ Cho phép resource trong **private subnet** khởi tạo kết nối **outbound*
 | Đánh giá rule | Đánh giá tất cả rule cùng lúc | Đánh giá theo thứ tự số rule, dừng ở rule đầu tiên khớp |
 | Mặc định | Default deny toàn bộ inbound, allow toàn bộ outbound | Default NACL allow toàn bộ; custom NACL deny toàn bộ cho tới khi thêm rule |
 
-Đây là cặp thuật ngữ dễ nhầm nhất trong Domain 1 — xem thêm quy tắc chung ở [../GLOSSARY.md](../GLOSSARY.md).
+Đây là cặp thuật ngữ dễ nhầm nhất trong Domain 1 — xem thêm quy tắc chung ở [../99-glossary.md](../99-glossary.md).
 
 ### Bastion Host / Access Pattern (mức cần thiết cho SAA)
 

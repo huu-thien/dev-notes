@@ -258,4 +258,4 @@ cấp/thu hồi quyền) — đây là ví dụ nơi "least privilege" không ch
   mật cũng là 1 dạng rolling change cần cẩn trọng tương tự upgrade.
 - [`../03-design-and-architecture/01-topic-design.md`](../03-design-and-architecture/01-topic-design.md) —
   naming convention topic là nền tảng để ACL theo prefix hoạt động hiệu quả.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

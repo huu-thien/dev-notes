@@ -114,7 +114,7 @@ Không dùng key (key = null) khi:
 ## 🌀 Sticky partitioner và batching khi không có key
 
 Khi không có key, partitioner mặc định (từ Kafka 2.4+) là **sticky partitioner**
-(xem [`../GLOSSARY.md`](../GLOSSARY.md#sticky-partitioner)):
+(xem [`../99-glossary.md`](../99-glossary.md#sticky-partitioner)):
 - Thay vì rải round-robin từng message một, sticky partitioner "dính" vào 1 partition cho tới khi batch hiện
   tại đầy hoặc `linger.ms` hết hạn, rồi mới đổi partition.
 - 💡 Lý do tồn tại: round-robin thuần tuý (1 message/1 partition khác nhau liên tục) phá vỡ khả năng **batch**
@@ -263,4 +263,4 @@ vì stream processing trực tiếp.
   contract cho payload đi kèm key.
 - [`06-ordering-vs-scalability-tradeoffs.md`](06-ordering-vs-scalability-tradeoffs.md) — trade-off cốt lõi
   liên quan key/ordering.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `partitioner`, `sticky partitioner`, `hot partition`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `partitioner`, `sticky partitioner`, `hot partition`.

@@ -260,4 +260,4 @@ lý gọn loại bài toán này, tự viết bằng consumer app thường sẽ
   — cơ chế EOS nền tảng mà Streams sử dụng.
 - [`../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md`](../03-design-and-architecture/06-ordering-vs-scalability-tradeoffs.md)
   — ordering theo key cũng là nền tảng cho join/aggregation đúng trong Streams.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

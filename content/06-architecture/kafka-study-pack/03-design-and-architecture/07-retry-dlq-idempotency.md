@@ -133,7 +133,7 @@ Chiến lược xử lý:
 | | Idempotent producer (Kafka) | Application/business idempotency |
 |---|---|---|
 | **Giải quyết vấn đề gì** | Duplicate **ghi vào Kafka** do producer retry gửi batch (network timeout nhưng broker thực ra đã ghi thành công) | Duplicate **xử lý side effect** (trừ tiền, gửi email, gọi API bên ngoài) do consumer xử lý lại cùng 1 message (retry, rebalance, restart) |
-| **Cơ chế** | Producer ID + sequence number (xem [`../GLOSSARY.md`](../GLOSSARY.md#producer-id-pid)) | Idempotency key do ứng dụng tự quản lý (ví dụ `request_id`, `transaction_id`) + kiểm tra "đã xử lý chưa" trước khi thực thi side effect |
+| **Cơ chế** | Producer ID + sequence number (xem [`../99-glossary.md`](../99-glossary.md#producer-id-pid)) | Idempotency key do ứng dụng tự quản lý (ví dụ `request_id`, `transaction_id`) + kiểm tra "đã xử lý chưa" trước khi thực thi side effect |
 | **Phạm vi bảo vệ** | Chỉ trong phạm vi **Kafka-to-Kafka** (đảm bảo message không bị ghi trùng vào partition) | Toàn bộ luồng xử lý, kể cả **side effect ra hệ thống ngoài Kafka** (DB, HTTP call, gửi tiền) |
 | **Ai chịu trách nhiệm** | Kafka client library (chỉ cần bật `enable.idempotence=true`) | Đội phát triển ứng dụng phải **tự thiết kế** (Kafka không làm thay được) |
 
@@ -304,4 +304,4 @@ trả về kết quả cached thay vì trừ tiền lần thứ hai — hệ th�
   — cơ chế idempotent producer/transactions ở mức internals.
 - [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
   — liên hệ `max.poll.interval.ms` với retry trong-process.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `idempotence`, `producer ID`, `sequence number`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `idempotence`, `producer ID`, `sequence number`.

@@ -265,4 +265,4 @@ dễ gây bất ngờ nếu chỉ nhìn throughput "thấp" mà không nhân đ�
   — nguyên tắc chọn partition count ở tầng design, bổ sung góc nhìn overhead vận hành ở file này.
 - [`../02-core-internals/05-storage-segments-indexes.md`](../02-core-internals/05-storage-segments-indexes.md)
   — cơ chế page cache/zero-copy nền tảng cho phần disk/network sizing.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

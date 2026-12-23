@@ -5,7 +5,7 @@
 Sau khi đọc file này, bạn sẽ biết:
 - Đọc pack này theo trình tự nào tùy vào mục tiêu của mình (học từ đầu / ôn nhanh / chuẩn bị interview / debug).
 - Khi nào nên đọc kỹ, khi nào chỉ cần scan.
-- Cách dùng các tài liệu điều phối (`GLOSSARY.md`, `08-learning-aids/`, `06-troubleshooting/`) như công cụ tra
+- Cách dùng các tài liệu điều phối (`99-glossary.md`, `08-learning-aids/`, `06-troubleshooting/`) như công cụ tra
   cứu thay vì đọc tuyến tính.
 - Cách ghi chú cá nhân để việc học có tích lũy, không bị "học xong quên".
 
@@ -100,7 +100,7 @@ Mỗi lesson file trong pack được viết theo cấu trúc chuẩn (xem `../S
 
 | Công cụ | Dùng khi nào | Cách dùng |
 |---|---|---|
-| `GLOSSARY.md` | Gặp thuật ngữ không chắc nghĩa | Tra cứu nhanh, không cần đọc hết — chỉ tìm đúng term |
+| `99-glossary.md` | Gặp thuật ngữ không chắc nghĩa | Tra cứu nhanh, không cần đọc hết — chỉ tìm đúng term |
 | `08-learning-aids/01-cheatsheet.md` | Cần nhớ nhanh khái niệm/cấu hình | Scan bảng, không đọc như lesson |
 | `08-learning-aids/02-decision-guide.md` | Đang phân vân giữa 2+ phương án thiết kế | Đi theo flow quyết định, không cần hiểu lại toàn bộ lý thuyết |
 | `06-troubleshooting/` | Đang gặp sự cố cụ thể | Tìm theo triệu chứng, không theo tên khái niệm |

@@ -265,4 +265,4 @@ bình thường** (vì `min.insync.replicas=1` không chặn), nhưng thực ch�
 - [`01-write-path.md`](01-write-path.md) — `acks` và ISR trong bối cảnh toàn bộ write path.
 - [`../01-foundation/03-brokers-clusters-replication.md`](../01-foundation/03-brokers-clusters-replication.md)
   — nền tảng khái niệm broker/cluster/replication.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `ISR`, `leader`, `follower`, `replica`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `ISR`, `leader`, `follower`, `replica`.

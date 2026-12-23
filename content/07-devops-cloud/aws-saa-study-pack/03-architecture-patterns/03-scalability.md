@@ -33,7 +33,7 @@ Pattern giúp hệ thống đáp ứng tải tăng bằng cách mở rộng đú
 
 ### Elasticity
 
-**Elasticity** — đã định nghĩa ở [`GLOSSARY.md`](../GLOSSARY.md) — nhấn mạnh khả năng **tự động** co giãn tài nguyên theo nhu cầu thực tế, cả tăng lẫn giảm. Một hệ thống có thể scalable (mở rộng được) nhưng không elastic nếu việc mở rộng đòi hỏi can thiệp thủ công. Auto Scaling Group là ví dụ điển hình của elasticity — tự động thêm/bớt instance theo policy, không cần con người thao tác.
+**Elasticity** — đã định nghĩa ở [`99-glossary.md`](../99-glossary.md) — nhấn mạnh khả năng **tự động** co giãn tài nguyên theo nhu cầu thực tế, cả tăng lẫn giảm. Một hệ thống có thể scalable (mở rộng được) nhưng không elastic nếu việc mở rộng đòi hỏi can thiệp thủ công. Auto Scaling Group là ví dụ điển hình của elasticity — tự động thêm/bớt instance theo policy, không cần con người thao tác.
 
 ### Scale compute
 

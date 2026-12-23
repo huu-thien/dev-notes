@@ -276,4 +276,4 @@ key luôn là `cart_id` (không bao giờ fallback về null key), và producer 
   hiện thực hoá ordering per-entity.
 - [`../01-foundation/10-ordering-delivery-semantics.md`](../01-foundation/10-ordering-delivery-semantics.md)
   — nền tảng ordering/delivery semantics.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `in-flight requests`, `idempotence`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `in-flight requests`, `idempotence`.

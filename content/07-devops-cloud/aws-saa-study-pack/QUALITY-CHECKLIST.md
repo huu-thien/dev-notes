@@ -22,7 +22,7 @@
 
 ## Checklist thuật ngữ
 
-- [ ] Thuật ngữ dùng đúng theo `GLOSSARY.md` (không dịch tên service, không đổi cách viết)
+- [ ] Thuật ngữ dùng đúng theo `99-glossary.md` (không dịch tên service, không đổi cách viết)
 - [ ] Các cặp thuật ngữ dễ nhầm được phân biệt rõ khi xuất hiện (HA vs FT, SG vs NACL, Multi-AZ vs Read Replica...)
 - [ ] Viết tắt được giải thích đầy đủ ít nhất 1 lần trước khi dùng
 
@@ -42,4 +42,4 @@
 - [ ] Root `README.md` cập nhật quick links nếu có thư mục/phần mới hoàn thành
 - [ ] `GENERATION-PLAN.md` cập nhật trạng thái lượt vừa hoàn thành
 
-**Liên kết liên quan:** [STYLE-GUIDE.md](./STYLE-GUIDE.md) · [GLOSSARY.md](./GLOSSARY.md) · [GENERATION-PLAN.md](./GENERATION-PLAN.md)
+**Liên kết liên quan:** [STYLE-GUIDE.md](./STYLE-GUIDE.md) · [99-glossary.md](99-glossary.md) · [GENERATION-PLAN.md](./GENERATION-PLAN.md)

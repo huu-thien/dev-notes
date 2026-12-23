@@ -573,4 +573,4 @@ Câu trả lời có chiều sâu (không phải học thuộc) nên đi theo tr
 - 🔎 Đào sâu MVCC, tuple, WAL, vacuum: [`01-storage-and-mvcc/`](../01-storage-and-mvcc/README.md) (sẽ mở rộng ở phần sau)
 - 🔎 Đào sâu planner/EXPLAIN: [`02-query-planner-and-execution/`](../02-query-planner-and-execution/README.md) (sẽ mở rộng ở phần sau)
 - 🔎 Đào sâu index: [`03-indexing/`](../03-indexing/README.md) (sẽ mở rộng ở phần sau)
-- 📖 Tra cứu thuật ngữ: [`../GLOSSARY.md`](../GLOSSARY.md)
+- 📖 Tra cứu thuật ngữ: [`../99-glossary.md`](../99-glossary.md)

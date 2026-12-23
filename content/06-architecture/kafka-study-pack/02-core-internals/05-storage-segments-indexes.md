@@ -220,4 +220,4 @@ trợ khách hàng. Thay vì đọc từ offset 0 và lọc theo timestamp trong
 - [`02-read-path.md`](02-read-path.md) — nơi offset index được dùng để phục vụ FetchRequest.
 - [`../01-foundation/11-retention-compaction.md`](../01-foundation/11-retention-compaction.md) — nền tảng khái
   niệm retention/compaction.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `retention`, `compaction`, `log end offset (LEO)`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `retention`, `compaction`, `log end offset (LEO)`.

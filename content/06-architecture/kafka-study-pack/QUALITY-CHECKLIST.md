@@ -57,8 +57,8 @@ tại sao.
 - [ ] Mỗi khẳng định kỹ thuật quan trọng có kèm lý do ("vì sao lại như vậy"), không chỉ liệt kê fact.
 
 ## 9. Thuật ngữ & định dạng
-- [ ] Thuật ngữ dùng đúng theo `GLOSSARY.md`, nhất quán xuyên suốt file; thuật ngữ mới đã được thêm vào
-      `GLOSSARY.md`.
+- [ ] Thuật ngữ dùng đúng theo `99-glossary.md`, nhất quán xuyên suốt file; thuật ngữ mới đã được thêm vào
+      `99-glossary.md`.
 - [ ] Icon dùng đúng bảng quy ước trong `STYLE-GUIDE.md` mục 7, không lạm dụng.
 - [ ] Heading phân cấp hợp lý, không nhảy bậc; không có heading rỗng (heading không có nội dung bên dưới).
 - [ ] Đoạn văn không quá dài liên tục; có bullet/bảng khi so sánh; code block dùng đúng chỗ.

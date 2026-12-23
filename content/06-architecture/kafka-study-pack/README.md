@@ -38,7 +38,7 @@ bên trong. Không nên nhảy cóc sang `03-design-and-architecture` trước k
 
 ## 🧭 Tài liệu điều phối (dùng để sinh & kiểm soát chất lượng nội dung)
 
-- [`GLOSSARY.md`](GLOSSARY.md) — thuật ngữ chuẩn hoá, dùng nhất quán xuyên suốt bộ tài liệu.
+- [`99-glossary.md`](99-glossary.md) — thuật ngữ chuẩn hoá, dùng nhất quán xuyên suốt bộ tài liệu.
 - [`STYLE-GUIDE.md`](STYLE-GUIDE.md) — quy tắc viết lesson, decision guide, troubleshooting, anti-pattern, scenario.
 - [`GENERATION-PLAN.md`](GENERATION-PLAN.md) — kế hoạch sinh nội dung theo nhiều prompt, đúng thứ tự.
 - [`QUALITY-CHECKLIST.md`](QUALITY-CHECKLIST.md) — checklist rà soát chất lượng cho từng file trước khi coi là "done".
@@ -48,7 +48,7 @@ bên trong. Không nên nhảy cóc sang `03-design-and-architecture` trước k
 ```
 kafka-study-pack/
   README.md
-  GLOSSARY.md
+  99-glossary.md
   STYLE-GUIDE.md
   GENERATION-PLAN.md
   QUALITY-CHECKLIST.md

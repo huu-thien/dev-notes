@@ -156,7 +156,7 @@ Không được viết: "planner sẽ chọn plan tối ưu nhất". Phải vi�
 ## 11. Quy tắc Relative Links
 
 - Luôn dùng relative path, dùng `/` làm separator (kể cả trên Windows).
-- Từ file trong thư mục con trỏ về root: `../README.md`, `../GLOSSARY.md`.
+- Từ file trong thư mục con trỏ về root: `../README.md`, `../99-glossary.md`.
 - Từ file này sang file khác cùng thư mục: `./ten-file.md` hoặc `ten-file.md`.
 - Không link tới file chưa tồn tại như thể nó đã có nội dung — nếu cần tham chiếu file ở phase tương lai, ghi rõ dạng: *"sẽ được đề cập ở `06-partitioning-and-large-tables/` (chưa sinh nội dung)"*.
 - Mỗi README thư mục con phải có link Previous/Next tới thư mục liền kề theo thứ tự học.
@@ -164,5 +164,5 @@ Không được viết: "planner sẽ chọn plan tối ưu nhất". Phải vi�
 ## 12. Ngôn ngữ
 
 - Viết tiếng Việt tự nhiên, không dịch máy móc.
-- Giữ nguyên thuật ngữ tiếng Anh khi đó là thuật ngữ chuẩn ngành đã định nghĩa trong `GLOSSARY.md` (VD: giữ "vacuum", "bloat", "snapshot", không dịch thành "hút bụi", "phình to", "ảnh chụp nhanh").
+- Giữ nguyên thuật ngữ tiếng Anh khi đó là thuật ngữ chuẩn ngành đã định nghĩa trong `99-glossary.md` (VD: giữ "vacuum", "bloat", "snapshot", không dịch thành "hút bụi", "phình to", "ảnh chụp nhanh").
 - Không viết theo giọng blog marketing ("Bạn có biết...", "Đừng bỏ lỡ...") — viết như tài liệu kỹ thuật nội bộ nghiêm túc.

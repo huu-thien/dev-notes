@@ -190,4 +190,4 @@ ngắn so với nhu cầu replay thực tế.
   reprocessing trước khi hiểu retention/compaction ảnh hưởng ra sao tới khả năng replay.
 - `../00-overview/04-kafka-core-mental-model.md` — Diagram 1 trong file đó đã giới thiệu mối quan hệ
   offset-retention-replay ở mức tổng quát.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `retention`, `compaction (log compaction)`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `retention`, `compaction (log compaction)`.

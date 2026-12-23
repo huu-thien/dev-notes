@@ -1,7 +1,7 @@
 # Generation Plan — Kế hoạch sinh nội dung theo nhiều prompt
 
 Bộ tài liệu này được sinh **theo nhiều lượt** để tránh nội dung bị lệch style, lệch thuật ngữ, hoặc hời hợt do
-cố nhồi quá nhiều trong một lần. Mỗi lượt sinh phải tuân theo `STYLE-GUIDE.md` và cập nhật `GLOSSARY.md` nếu có
+cố nhồi quá nhiều trong một lần. Mỗi lượt sinh phải tuân theo `STYLE-GUIDE.md` và cập nhật `99-glossary.md` nếu có
 thuật ngữ mới. Sau mỗi lượt, chạy qua `QUALITY-CHECKLIST.md` cho các file vừa tạo.
 
 ## Nguyên tắc thực thi
@@ -170,7 +170,7 @@ thuật ngữ mới. Sau mỗi lượt, chạy qua `QUALITY-CHECKLIST.md` cho c�
   mode/anti-pattern so với loại file tương ứng.
 - Broken link sweep toàn repo (70 file `.md`): **0 broken link**.
 - Heading integrity sweep toàn repo: không có heading nhảy bậc trong nội dung thực tế (chỉ có pattern
-  H1→H3 có chủ đích ở `GLOSSARY.md` — flat term list — và trong `STYLE-GUIDE.md` — liệt kê template heading —
+  H1→H3 có chủ đích ở `99-glossary.md` — flat term list — và trong `STYLE-GUIDE.md` — liệt kê template heading —
   không phải lỗi).
 - Banned phrase sweep ("Diagram này muốn bạn nhớ", "Đừng hiểu diagram này theo cách sau", "Checklist tự ôn"):
   chỉ còn xuất hiện trong tài liệu điều phối (`STYLE-GUIDE.md`, `QUALITY-CHECKLIST.md`, `GENERATION-PLAN.md`)
@@ -178,7 +178,7 @@ thuật ngữ mới. Sau mỗi lượt, chạy qua `QUALITY-CHECKLIST.md` cho c�
 - Diagram `\n` literal sweep: **0 lỗi** trên toàn bộ 43 Mermaid diagram block.
 - Empty section sweep: không phát hiện section rỗng trong nội dung thực tế.
 - Glossary consistency spot-check: phát hiện và sửa 1 inconsistency — `ISR` được viết "In-Sync Replica" (số ít,
-  sai) ở 3 file (`GLOSSARY.md`, `00-overview/04-kafka-core-mental-model.md`,
+  sai) ở 3 file (`99-glossary.md`, `00-overview/04-kafka-core-mental-model.md`,
   `02-core-internals/03-replication-isr-leader-election.md`) trong khi đúng chuẩn phải là "In-Sync **Replicas**"
   (số nhiều, vì ISR luôn là một **tập hợp**) — đã chuẩn hoá về "In-Sync Replicas" ở cả 4 file liên quan (gồm cả
   heading + anchor link trong `01-foundation/03-brokers-clusters-replication.md`).
@@ -225,7 +225,7 @@ Final Review theo đúng GENERATION-PLAN.md:
 
 1. Rà toàn bộ pack theo QUALITY-CHECKLIST.md (mỗi file phải có mental model/trade-off/failure mode/anti-pattern
    hoặc tương đương theo đúng loại file — lesson/troubleshooting/pattern/decision-guide).
-2. Kiểm tra tính nhất quán thuật ngữ, đối chiếu GLOSSARY.md — phát hiện thuật ngữ dùng không nhất quán hoặc
+2. Kiểm tra tính nhất quán thuật ngữ, đối chiếu 99-glossary.md — phát hiện thuật ngữ dùng không nhất quán hoặc
    thiếu định nghĩa.
 3. Kiểm tra toàn bộ relative link trong mọi file .md không bị gãy (kể cả anchor link nội bộ file).
 4. Kiểm tra không có file nào "quá chung chung" hoặc thiếu trade-off/anti-pattern/scenario so với yêu cầu gốc.

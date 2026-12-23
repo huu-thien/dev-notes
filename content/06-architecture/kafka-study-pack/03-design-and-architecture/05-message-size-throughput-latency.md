@@ -245,4 +245,4 @@ dung file, giữ throughput và độ ổn định cluster không bị ảnh hư
 - Tiếp theo: [`06-ordering-vs-scalability-tradeoffs.md`](06-ordering-vs-scalability-tradeoffs.md).
 - [`../01-foundation/07-producer-configs-and-delivery-behavior.md`](../01-foundation/07-producer-configs-and-delivery-behavior.md)
   — nền tảng `linger.ms`, `batch.size`, `compression.type`.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `throughput`, `latency`, `backpressure`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `throughput`, `latency`, `backpressure`.

@@ -255,4 +255,4 @@ Pulsar cung cấp đầy đủ.
 - [`../00-overview/`](../00-overview/README.md) — nhắc lại khi nào nên/không nên dùng Kafka nói chung.
 - [`../04-ecosystem/03-kafka-streams.md`](../04-ecosystem/03-kafka-streams.md) và
   [`../04-ecosystem/04-ksqldb.md`](../04-ecosystem/04-ksqldb.md) — liên quan tới scenario streaming analytics.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

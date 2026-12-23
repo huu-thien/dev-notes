@@ -268,4 +268,4 @@ song song hóa việc xử lý các event của cùng đơn hàng đó, kể c�
   offsets, producer/consumer/consumer group, ordering/delivery semantics, retention/compaction).
 - `../02-core-internals/03-replication-isr-leader-election.md` (sẽ mở rộng ở lượt sau) — chi tiết cơ chế
   replication/ISR/leader election chỉ mới được giới thiệu ở mức mental model tại đây.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại định nghĩa ngắn gọn của từng thuật ngữ đã xuất hiện trong bài.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại định nghĩa ngắn gọn của từng thuật ngữ đã xuất hiện trong bài.

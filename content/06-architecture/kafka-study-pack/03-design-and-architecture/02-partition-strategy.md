@@ -293,4 +293,4 @@ nhau — không cần và không nên dùng 1 partition duy nhất chỉ vì "mu
   quan trực tiếp tới partition count.
 - [`../01-foundation/06-consumer-groups.md`](../01-foundation/06-consumer-groups.md) — nền tảng consumer
   parallelism.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `hot partition`, `partitioner`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `hot partition`, `partitioner`.

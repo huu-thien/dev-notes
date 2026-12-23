@@ -303,4 +303,4 @@ trước, hệ quả là consumer parse lỗi ngay khi thay đổi DDL được 
   — nguyên tắc idempotency downstream áp dụng trực tiếp cho tiêu thụ CDC event.
 - Tiếp theo: [`../05-operations/README.md`](../05-operations/README.md) — vận hành cluster ở quy mô lớn,
   bao gồm capacity planning cho connector lag và snapshot lớn.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

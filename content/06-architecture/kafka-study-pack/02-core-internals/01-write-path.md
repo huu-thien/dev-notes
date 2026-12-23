@@ -268,4 +268,4 @@ kết hợp không idempotence — bật `enable.idempotence=true` sẽ loại b
   vậy (sequential write).
 - [`../01-foundation/07-producer-configs-and-delivery-behavior.md`](../01-foundation/07-producer-configs-and-delivery-behavior.md)
   — nền tảng config phía producer.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `ISR`, `sticky partitioner`, `in-flight requests`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `ISR`, `sticky partitioner`, `in-flight requests`.

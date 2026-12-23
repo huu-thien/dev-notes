@@ -26,7 +26,7 @@ Pattern giúp hệ thống luôn sẵn sàng phục vụ, giảm thiểu downtim
 
 ### High Availability là gì
 
-**High Availability (HA)** — đã định nghĩa ở [`GLOSSARY.md`](../GLOSSARY.md) — là khả năng hệ thống luôn sẵn sàng phục vụ với thời gian downtime tối thiểu. HA **không** có nghĩa là không bao giờ gián đoạn — nó chấp nhận một khoảng gián đoạn ngắn (failover time) miễn là hệ thống tự phục hồi nhanh và không cần can thiệp thủ công.
+**High Availability (HA)** — đã định nghĩa ở [`99-glossary.md`](../99-glossary.md) — là khả năng hệ thống luôn sẵn sàng phục vụ với thời gian downtime tối thiểu. HA **không** có nghĩa là không bao giờ gián đoạn — nó chấp nhận một khoảng gián đoạn ngắn (failover time) miễn là hệ thống tự phục hồi nhanh và không cần can thiệp thủ công.
 
 🧠 **Exam mindset:** HA giải quyết bài toán "**khi 1 phần hạ tầng chết, hệ thống tự đứng dậy nhanh**" — mục tiêu thực tế là **giảm downtime xuống mức chấp nhận được**, không phải loại bỏ hoàn toàn gián đoạn (đó là mức Fault Tolerance, xem [`02-fault-tolerance.md`](./02-fault-tolerance.md)). Tín hiệu trong đề dẫn tới HA: "tự động phục hồi khi 1 AZ lỗi", "giảm downtime", "không cần can thiệp thủ công khi có sự cố".
 

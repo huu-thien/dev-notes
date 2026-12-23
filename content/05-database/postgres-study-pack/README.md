@@ -77,7 +77,7 @@ Toàn bộ ví dụ trong pack (trừ khi nói rõ khác) sẽ dùng lại ba sc
 ```text
 postgres-study-pack/
 ├── README.md                          ← bạn đang ở đây
-├── GLOSSARY.md                        ← thuật ngữ chuẩn hóa
+├── 99-glossary.md                        ← thuật ngữ chuẩn hóa
 ├── STYLE-GUIDE.md                     ← quy tắc viết lesson
 ├── GENERATION-PLAN.md                 ← kế hoạch sinh nội dung theo phase
 ├── QUALITY-CHECKLIST.md               ← checklist review từng file
@@ -97,7 +97,7 @@ postgres-study-pack/
 
 ## 🔗 Tài liệu blueprint liên quan
 
-- [GLOSSARY.md](GLOSSARY.md) — tra cứu thuật ngữ trước khi đọc lesson.
+- [99-glossary.md](99-glossary.md) — tra cứu thuật ngữ trước khi đọc lesson.
 - [STYLE-GUIDE.md](STYLE-GUIDE.md) — quy tắc bắt buộc khi viết/đánh giá bất kỳ file nào trong pack.
 - [GENERATION-PLAN.md](GENERATION-PLAN.md) — lộ trình sinh nội dung, biết prompt tiếp theo nên làm gì.
 - [QUALITY-CHECKLIST.md](QUALITY-CHECKLIST.md) — dùng để tự kiểm tra một file lesson đã đạt chuẩn chưa.

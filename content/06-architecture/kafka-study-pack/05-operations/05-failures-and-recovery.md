@@ -262,4 +262,4 @@ tầng ứng dụng luôn cần thiết, bất kể Kafka delivery semantics là
   — cơ chế ISR/leader election nền tảng cho toàn bộ file này.
 - [`03-monitoring-and-alerting.md`](03-monitoring-and-alerting.md) — metric cần theo dõi để phát hiện sớm các
   failure mode ở đây.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

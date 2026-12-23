@@ -1,6 +1,6 @@
 # 🗺️ Generation Plan
 
-Kế hoạch sinh nội dung pack theo nhiều prompt/lượt kế tiếp. Mỗi phase tương ứng với một prompt sinh nội dung, đọc và tuân theo `STYLE-GUIDE.md` + `GLOSSARY.md`, và tự chấm bằng `QUALITY-CHECKLIST.md` trước khi coi là hoàn tất.
+Kế hoạch sinh nội dung pack theo nhiều prompt/lượt kế tiếp. Mỗi phase tương ứng với một prompt sinh nội dung, đọc và tuân theo `STYLE-GUIDE.md` + `99-glossary.md`, và tự chấm bằng `QUALITY-CHECKLIST.md` trước khi coi là hoàn tất.
 
 ## Nguyên tắc xuyên phase
 
@@ -29,7 +29,7 @@ Kế hoạch sinh nội dung pack theo nhiều prompt/lượt kế tiếp. Mỗi
 
 ## Quy trình thực hiện mỗi phase
 
-1. Đọc lại `README.md`, `GLOSSARY.md`, `STYLE-GUIDE.md` (root) và `README.md` của thư mục đang sinh.
+1. Đọc lại `README.md`, `99-glossary.md`, `STYLE-GUIDE.md` (root) và `README.md` của thư mục đang sinh.
 2. Xác định trước: schema nào dùng, query nào minh họa, plan/diagram nào cần vẽ — **trước khi** viết văn xuôi.
 3. Viết đúng danh sách file đã quy hoạch trong blueprint (không tự đổi tên/tự thêm bớt file trừ khi có lý do và ghi chú lại).
 4. Đảm bảo mọi rewrite query giữ nguyên semantics (NULL, duplicate, order, pagination).

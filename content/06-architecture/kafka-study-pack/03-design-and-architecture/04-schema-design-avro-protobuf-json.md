@@ -257,4 +257,4 @@ team về thay đổi cột.
   ảnh hưởng thế nào tới hiệu năng, liên hệ trực tiếp với chọn format.
 - [`../04-ecosystem/02-schema-registry.md`](../04-ecosystem/02-schema-registry.md) — Schema Registry,
   compatibility mode, và cách nó thực thi schema evolution ở mức production.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `schema evolution`, `CDC`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `schema evolution`, `CDC`.

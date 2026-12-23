@@ -189,3 +189,10 @@ details[open] > summary.callout-title::after { content: '－'; }
 .line.on { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .null { color: var(--muted); font-style: italic; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.bars { display: flex; align-items: flex-end; gap: .35rem; height: 11rem; padding-top: 1.4rem; }
+.bar { position: relative; flex: 1; border-radius: .35rem .35rem 0 0; background: color-mix(in srgb, var(--accent) 35%, var(--surface)); transition: height .15s; }
+.bar.on { background: var(--accent); }
+.bar span { position: absolute; top: -1.35rem; left: 50%; translate: -50%; font: 600 .7rem var(--font-code), monospace; }
+.cell { min-width: 2.3rem; padding: .3rem .4rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--surface); text-align: center; font: 600 .8rem var(--font-code), monospace; }
+.cell.mid { border-color: var(--accent); background: var(--accent); color: var(--surface); }
+.cell.out { opacity: .3; }

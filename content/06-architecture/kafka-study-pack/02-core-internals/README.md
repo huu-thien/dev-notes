@@ -50,7 +50,7 @@ solve" trong file đó trước khi vào phỏng vấn.
 
 - ⬅️ Trước: [`../01-foundation/README.md`](../01-foundation/README.md)
 - ➡️ Sau: [`../03-design-and-architecture/README.md`](../03-design-and-architecture/README.md) (sẽ mở rộng ở lượt sau)
-- 🔗 Tra cứu thuật ngữ: [`../GLOSSARY.md`](../GLOSSARY.md)
+- 🔗 Tra cứu thuật ngữ: [`../99-glossary.md`](../99-glossary.md)
 
 ## 📌 Trạng thái nội dung
 

@@ -242,4 +242,4 @@ leader election, không cần thêm broker mới ngay lập tức.
 - [`../02-core-internals/03-replication-isr-leader-election.md`](../02-core-internals/03-replication-isr-leader-election.md)
   — cơ chế ISR nền tảng cho các signal liên quan.
 - [`05-failures-and-recovery.md`](05-failures-and-recovery.md) — hành động khi alert chỉ ra sự cố thực sự.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

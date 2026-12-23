@@ -26,7 +26,7 @@ Pattern giúp hệ thống tiếp tục hoạt động đúng, không gián đo�
 
 ### Fault Tolerance là gì
 
-**Fault Tolerance (FT)** — đã định nghĩa ở [`GLOSSARY.md`](../GLOSSARY.md) — là khả năng hệ thống **tiếp tục hoạt động đúng, không gián đoạn dịch vụ**, ngay cả khi một hoặc nhiều thành phần bên trong gặp lỗi. Khác với HA (chấp nhận gián đoạn ngắn trong lúc failover), FT yêu cầu người dùng cuối **không cảm nhận được** sự cố đã xảy ra.
+**Fault Tolerance (FT)** — đã định nghĩa ở [`99-glossary.md`](../99-glossary.md) — là khả năng hệ thống **tiếp tục hoạt động đúng, không gián đoạn dịch vụ**, ngay cả khi một hoặc nhiều thành phần bên trong gặp lỗi. Khác với HA (chấp nhận gián đoạn ngắn trong lúc failover), FT yêu cầu người dùng cuối **không cảm nhận được** sự cố đã xảy ra.
 
 🧠 **Exam mindset:** FT giải quyết bài toán "**mất 1 phần hệ thống mà không ai nhận ra**" — mức yêu cầu này cao hơn hẳn HA và tốn kém hơn nhiều. Tín hiệu trong đề dẫn tới FT: "zero downtime", "không được gián đoạn dù chỉ vài giây", "người dùng không được cảm nhận sự cố". Nếu đề chỉ nói "tự động phục hồi nhanh" (chấp nhận vài chục giây gián đoạn), đó vẫn là HA, không phải FT.
 

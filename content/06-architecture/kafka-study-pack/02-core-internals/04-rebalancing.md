@@ -227,4 +227,4 @@ tăng timeout một cách mù quáng (có thể che giấu vấn đề thực s�
 - [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
   — nền tảng khái niệm rebalance.
 - [`02-read-path.md`](02-read-path.md) — vai trò `poll()` vừa fetch dữ liệu vừa gửi tín hiệu "còn sống".
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `static membership`, `rebalance`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `static membership`, `rebalance`.

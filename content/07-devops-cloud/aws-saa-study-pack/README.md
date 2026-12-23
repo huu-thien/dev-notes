@@ -95,7 +95,7 @@ Roadmap chi tiết theo giai đoạn nằm ở [00-overview/00-study-roadmap.md]
 ```
 aws-saa-c03-study-pack/
 ├── README.md                  ← bạn đang ở đây
-├── GLOSSARY.md                ← rulebook thuật ngữ (dùng nội bộ khi viết tài liệu)
+├── 99-glossary.md                ← rulebook thuật ngữ (dùng nội bộ khi viết tài liệu)
 ├── STYLE-GUIDE.md             ← chuẩn văn phong (dùng nội bộ khi viết tài liệu)
 ├── GENERATION-PLAN.md         ← kế hoạch sinh tài liệu theo từng lượt
 ├── QUALITY-CHECKLIST.md       ← checklist kiểm tra chất lượng mỗi file
@@ -116,7 +116,7 @@ aws-saa-c03-study-pack/
 
 Các file sau không phải bài học, mà là rulebook để giữ tài liệu nhất quán khi tiếp tục mở rộng:
 
-- [GLOSSARY.md](./GLOSSARY.md) — thuật ngữ chuẩn dùng xuyên suốt repo.
+- [99-glossary.md](99-glossary.md) — thuật ngữ chuẩn dùng xuyên suốt repo.
 - [STYLE-GUIDE.md](./STYLE-GUIDE.md) — template và văn phong chuẩn cho từng loại file.
 - [GENERATION-PLAN.md](./GENERATION-PLAN.md) — thứ tự sinh tài liệu theo từng lượt.
 - [QUALITY-CHECKLIST.md](./QUALITY-CHECKLIST.md) — checklist rà soát chất lượng file trước khi coi là hoàn thành.

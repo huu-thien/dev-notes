@@ -165,4 +165,4 @@ D. ...
 - README phải nêu rõ thứ tự đọc đề xuất và file quan trọng nhất cho kỳ thi.
 - README gốc là landing page đầy đủ (giới thiệu, roadmap, quick links) — khác với README thư mục con (chỉ là index ngắn).
 
-**Liên kết liên quan:** [GLOSSARY.md](./GLOSSARY.md) · [QUALITY-CHECKLIST.md](./QUALITY-CHECKLIST.md) · [README.md](./README.md)
+**Liên kết liên quan:** [99-glossary.md](99-glossary.md) · [QUALITY-CHECKLIST.md](./QUALITY-CHECKLIST.md) · [README.md](./README.md)

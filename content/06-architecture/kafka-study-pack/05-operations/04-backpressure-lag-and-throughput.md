@@ -284,4 +284,4 @@ Giải pháp: giảm `max.poll.records` hoặc tăng `max.poll.interval.ms` cho 
 - [`02-scaling.md`](02-scaling.md) — quyết định scale đúng chiều sau khi đã chẩn đoán đúng nguyên nhân lag.
 - [`../01-foundation/09-rebalancing-and-group-behavior-basics.md`](../01-foundation/09-rebalancing-and-group-behavior-basics.md)
   — nền tảng về rebalance liên quan tới rebalance-induced lag.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

@@ -265,4 +265,4 @@ xử lý phần dữ liệu hợp lệ còn lại, tránh lặp lại kiểu s�
 - [`05-debezium-cdc.md`](05-debezium-cdc.md) — Debezium là 1 dạng source connector đặc biệt (log-based CDC).
 - [`../03-design-and-architecture/07-retry-dlq-idempotency.md`](../03-design-and-architecture/07-retry-dlq-idempotency.md)
   — nguyên tắc retry/DLQ áp dụng tương tự ở Connect.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

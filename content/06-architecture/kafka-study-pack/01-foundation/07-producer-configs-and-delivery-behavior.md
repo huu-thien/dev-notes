@@ -210,4 +210,4 @@ loạt khi deserialize**, vì bytes trên wire không còn đúng định dạng
   semantics, gộp cả góc nhìn producer lẫn consumer.
 - [`03-brokers-clusters-replication.md`](03-brokers-clusters-replication.md) — nền tảng về ISR, cần thiết để
   hiểu đúng `acks=all` thực sự đảm bảo gì.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu `idempotence`, `partitioner`, `ISR`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu `idempotence`, `partitioner`, `ISR`.

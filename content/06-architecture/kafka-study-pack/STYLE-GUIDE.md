@@ -6,7 +6,7 @@ của bộ tài liệu.
 
 ## 1. Nguyên tắc chung
 
-- Viết bằng **tiếng Việt**, giữ nguyên thuật ngữ kỹ thuật tiếng Anh (xem `GLOSSARY.md`), không dịch ép.
+- Viết bằng **tiếng Việt**, giữ nguyên thuật ngữ kỹ thuật tiếng Anh (xem `99-glossary.md`), không dịch ép.
 - Ưu tiên **giải thích bản chất (why/how)** trước, rồi mới đến **cách dùng (what/how-to)**.
 - Mọi khẳng định kỹ thuật quan trọng nên có lý do đứng sau, không liệt kê fact khô khan.
 - Không viết chung chung kiểu "Kafka rất mạnh mẽ và linh hoạt" — phải cụ thể: mạnh ở đâu, trade-off gì, khi nào
@@ -179,6 +179,6 @@ dùng ở đầu heading hoặc đầu dòng liệt kê.
 
 ## 11. Nhất quán thuật ngữ
 
-- Luôn tra `GLOSSARY.md` trước khi dùng thuật ngữ mới. Nếu thuật ngữ chưa có trong glossary, phải bổ sung.
+- Luôn tra `99-glossary.md` trước khi dùng thuật ngữ mới. Nếu thuật ngữ chưa có trong glossary, phải bổ sung.
 - Không dùng từ đồng nghĩa tuỳ tiện cho cùng một khái niệm (ví dụ không lúc gọi "consumer group" lúc gọi "nhóm
   tiêu thụ").

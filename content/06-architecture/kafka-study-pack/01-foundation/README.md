@@ -56,7 +56,7 @@ duplicate/loss/reprocessing.
 
 - ⬅️ Trước: [`../00-overview/README.md`](../00-overview/README.md)
 - ➡️ Sau: [`../02-core-internals/README.md`](../02-core-internals/README.md) (sẽ mở rộng ở lượt sau)
-- 🔗 Tra cứu thuật ngữ: [`../GLOSSARY.md`](../GLOSSARY.md)
+- 🔗 Tra cứu thuật ngữ: [`../99-glossary.md`](../99-glossary.md)
 
 ## 📌 Trạng thái nội dung
 

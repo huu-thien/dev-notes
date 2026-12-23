@@ -280,5 +280,5 @@ biến nhất trong các hệ thống production thực sự.
 - [`01-write-path.md`](01-write-path.md) — retry path cơ bản, nền tảng để hiểu vì sao cần idempotence.
 - [`../01-foundation/10-ordering-delivery-semantics.md`](../01-foundation/10-ordering-delivery-semantics.md) —
   nền tảng khái niệm delivery semantics trước khi đào sâu cơ chế ở đây.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `idempotence`, `transactions`, `exactly-once semantics (EOS)`,
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `idempotence`, `transactions`, `exactly-once semantics (EOS)`,
   `isolation.level`.

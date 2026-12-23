@@ -77,7 +77,7 @@ Ghi lại luồng thay đổi (create/update/delete) của item trong table theo
 
 ### TTL (Time to Live)
 
-Cho phép tự động xoá item hết hạn dựa trên 1 attribute chứa timestamp — dùng để dọn dữ liệu tạm thời (session, cache entry) mà không cần job dọn dẹp thủ công. Lưu ý: **TTL của DynamoDB khác với TTL của DNS record** (Route 53) — cùng thuật ngữ nhưng ngữ cảnh khác nhau (xem [../GLOSSARY.md](../GLOSSARY.md)).
+Cho phép tự động xoá item hết hạn dựa trên 1 attribute chứa timestamp — dùng để dọn dữ liệu tạm thời (session, cache entry) mà không cần job dọn dẹp thủ công. Lưu ý: **TTL của DynamoDB khác với TTL của DNS record** (Route 53) — cùng thuật ngữ nhưng ngữ cảnh khác nhau (xem [../99-glossary.md](../99-glossary.md)).
 
 ### DAX (DynamoDB Accelerator) — mức exam-relevant
 

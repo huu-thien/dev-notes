@@ -235,6 +235,6 @@ exactly-once. ❌ Bài học: exactly-once của Kafka không lan tỏa ra ngoà
   — chi tiết cơ chế phía producer ảnh hưởng ordering/duplicate/loss.
 - [`05-consumers.md`](05-consumers.md) / [`08-consumer-configs-and-offset-management.md`](08-consumer-configs-and-offset-management.md)
   — chi tiết cơ chế phía consumer ảnh hưởng duplicate/loss.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `idempotence`, `transactions`, `exactly-once semantics`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `idempotence`, `transactions`, `exactly-once semantics`.
 - `../02-core-internals/06-exactly-once-idempotence-transactions.md` (sẽ mở rộng ở lượt sau) — cơ chế chi tiết
   bên trong idempotent producer và transactions.

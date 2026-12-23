@@ -30,21 +30,32 @@ const assets = {};
 const used = new Set();
 const unique = (s) => { let r = s, i = 2; while (used.has(r)) r = `${s}-${i++}`; used.add(r); return r; };
 const NAMES = {
-  dsa: 'Cấu trúc dữ liệu & giải thuật', git: 'Git', oop: 'OOP', javascript: 'JavaScript', typescript: 'TypeScript', go: 'Go',
+  dsa: 'Cấu trúc dữ liệu & giải thuật', git: 'Git', oop: 'OOP & SOLID', javascript: 'JavaScript', typescript: 'TypeScript', go: 'Go',
   angular: 'Angular', react: 'React', nextjs: 'Next.js', rxjs: 'RxJS', 'seo-performance': 'SEO & Performance',
-  'state-management': 'State management', interview: 'Phỏng vấn', interview_sql: 'SQL phỏng vấn', nestjs: 'NestJS',
+  'state-management': 'State management', interview: 'Phỏng vấn', 'interview-sql': 'SQL phỏng vấn', nestjs: 'NestJS',
   nodejs: 'Node.js', auth: 'Authentication', streams: 'Stream', general: 'Tổng quan', sql: 'SQL', mongodb: 'MongoDB',
   redis: 'Redis', ddd: 'Domain-Driven Design', kafka: 'Kafka', mqtt: 'MQTT', diagram: 'Diagram', docker: 'Docker',
   kubernetes: 'Kubernetes', nginx: 'Nginx', ftps: 'FTPS', aws: 'AWS', 'kafka-study-pack': 'Kafka chuyên sâu',
-  'postgres-study-pack': 'PostgreSQL chuyên sâu', 'aws-saa-study-pack': 'AWS SAA', sql_practice_queries: 'Bài tập SQL',
+  'postgres-study-pack': 'PostgreSQL chuyên sâu', 'aws-saa-study-pack': 'AWS SAA', 'sql-practice-queries': 'Bài tập SQL',
 };
 const pretty = (d) => NAMES[d] ?? d.replace(/^\d+[-. ]+/, '').replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
 const collator = new Intl.Collator('vi', { numeric: true });
 
+// Quy ước tên (xem README): kebab-case; bài viết có dạng NN-ten-bai.md.
+const META = /^(README|GENERATION-PLAN|STYLE-GUIDE|QUALITY-CHECKLIST)\.md$/;
+const isValidName = (rel) => {
+  const parts = rel.split('/');
+  const name = parts.pop();
+  if (!parts.every((d) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(d))) return false;
+  if (META.test(name)) return true;
+  return DOC.test(name) ? /^\d\d-[a-z0-9]+(-[a-z0-9]+)*\.md$/.test(name) : /^[a-z0-9]+([-.][a-z0-9]+)*$/.test(name);
+};
+
 for (const file of walk(ROOT).sort(collator.compare)) {
   const rel = path.relative(ROOT, file).split(path.sep).join('/');
   const name = path.basename(file);
+  if (!isValidName(rel)) console.warn(`tên chưa đúng quy ước: content/${rel}`);
   if (ASSET.test(name)) {
     const parts = rel.split('/');
     const ext = path.extname(name).toLowerCase();

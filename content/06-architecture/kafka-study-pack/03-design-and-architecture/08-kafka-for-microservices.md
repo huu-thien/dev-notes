@@ -275,4 +275,4 @@ bước) cho use case tuyến tính, ngắn này — không cần 4 tầng chore
 - [`01-topic-design.md`](01-topic-design.md) — ownership/ranh giới topic domain trong bối cảnh microservices.
 - [`../07-patterns-and-anti-patterns/`](../07-patterns-and-anti-patterns/README.md) — sẽ mở rộng thêm pattern
   kiến trúc ở phần sau.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

@@ -45,7 +45,7 @@ Dùng checklist này để tự kiểm tra **mỗi file lesson, troubleshooting,
 
 ## 🧭 Navigation & tính nhất quán
 
-- [ ] Thuật ngữ dùng đúng như trong `GLOSSARY.md`.
+- [ ] Thuật ngữ dùng đúng như trong `99-glossary.md`.
 - [ ] Relative link hợp lệ, trỏ đúng file đã tồn tại (hoặc ghi chú rõ nếu là file tương lai).
 - [ ] Có liên kết Previous/Next/Related khi phù hợp.
 - [ ] README thư mục được cập nhật nếu danh sách file thay đổi.

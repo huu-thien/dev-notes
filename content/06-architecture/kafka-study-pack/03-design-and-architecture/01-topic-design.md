@@ -275,4 +275,4 @@ code producer để ghi thêm lần thứ 4 — dù bản chất dữ liệu kh�
 - [`03-key-design.md`](03-key-design.md) — key quyết định ordering/hotspot trong topic đã thiết kế.
 - [`../01-foundation/11-retention-compaction.md`](../01-foundation/11-retention-compaction.md) — nền tảng
   retention/compaction.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu thuật ngữ liên quan.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu thuật ngữ liên quan.

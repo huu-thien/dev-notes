@@ -102,7 +102,7 @@ file log, rồi đọc tuần tự một đoạn ngắn từ đó. Kết quả l
 
 ## 📉 Read path và consumer lag
 
-**Lag** (đã định nghĩa ở `../GLOSSARY.md`) = **log end offset (LEO)** trừ **committed offset**. Nhìn qua lăng
+**Lag** (đã định nghĩa ở `../99-glossary.md`) = **log end offset (LEO)** trừ **committed offset**. Nhìn qua lăng
 kính read path, lag tăng khi **tốc độ fetch+process+commit chậm hơn tốc độ ghi mới vào partition** — có thể do:
 
 - Consumer xử lý (bước process) chậm — bottleneck **không nằm ở Kafka**, mà ở logic nghiệp vụ hoặc hệ thống
@@ -244,4 +244,4 @@ lấy đảm bảo "chỉ commit khi chắc chắn đã xử lý xong".
   — nền tảng config phía consumer.
 - [`06-exactly-once-idempotence-transactions.md`](06-exactly-once-idempotence-transactions.md) — cơ chế
   transaction marker đứng sau `isolation.level`.
-- [`../GLOSSARY.md`](../GLOSSARY.md) — tra cứu lại `lag`, `committed offset`, `current position`.
+- [`../99-glossary.md`](../99-glossary.md) — tra cứu lại `lag`, `committed offset`, `current position`.
