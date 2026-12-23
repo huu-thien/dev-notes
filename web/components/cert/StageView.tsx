@@ -61,8 +61,10 @@ export default function StageView({ courseId, stage }: { courseId: string; stage
 
   const picked = nodes.find((n) => n.id === selected && visible.has(n.id));
   const key = (id: string) => `${stage.id}/${id}`;
-  const go = (next: Tab) => { setTab(next); setFi(0); setStep(0); setSelected(undefined); };
-  const openLesson = (i: number) => { setLi(i); setFi(0); setSelected(undefined); };
+  // Đổi bài không đổi địa chỉ nên trình duyệt giữ nguyên chỗ cuộn, phải tự đưa về đầu trang.
+  const toTop = () => window.scrollTo({ top: 0, behavior: 'instant' });
+  const go = (next: Tab) => { setTab(next); setFi(0); setStep(0); setSelected(undefined); toTop(); };
+  const openLesson = (i: number) => { setLi(i); setFi(0); setSelected(undefined); toTop(); };
   const finishLesson = () => {
     update((p) => ({ ...p, lessons: [...new Set([...p.lessons, key(lesson.id)])] }));
     if (li < stage.lessons.length - 1) openLesson(li + 1);

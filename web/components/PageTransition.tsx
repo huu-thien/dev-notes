@@ -1,6 +1,6 @@
 'use client';
 import { usePathname, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState, ViewTransition, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, ViewTransition, type CSSProperties, type ReactNode } from 'react';
 import { HOME_COLOR, TOPICS, topicOf } from './topics';
 
 const GIVE_UP = 10_000; // trang không tải được thì tắt thanh chờ
@@ -33,7 +33,19 @@ export function usePageTransition() {
   const path = usePathname();
   const [waiting, setWaiting] = useState<{ to: string; from: string } | null>(null);
 
-  const start = useCallback((to: string) => { measure(); setWaiting({ to, from: here() }); }, []);
+  // Mở trang mới thì đọc từ đầu. Nút lùi của trình duyệt và link tới một mục (#) giữ cách cuộn riêng.
+  const toTop = useRef(false);
+  useLayoutEffect(() => {
+    if (toTop.current && !location.hash) window.scrollTo({ top: 0, behavior: 'instant' });
+    toTop.current = false;
+  }, [path]);
+  useEffect(() => {
+    const onBack = () => { toTop.current = false; };
+    window.addEventListener('popstate', onBack);
+    return () => window.removeEventListener('popstate', onBack);
+  }, []);
+
+  const start = useCallback((to: string) => { measure(); toTop.current = true; setWaiting({ to, from: here() }); }, []);
   const go = useCallback((href: string) => { start(href); router.push(href); }, [router, start]);
 
   // <Link> tự chuyển trang, ở đây chỉ cần biết lúc nào bắt đầu.
