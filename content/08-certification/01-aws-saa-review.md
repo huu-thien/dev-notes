@@ -55,7 +55,6 @@ Riêng đề thi thử, chỉ **17/65** câu được mở tài liệu để đ�
 | Storage | Hardware Appliance ngừng bán; EBS Multi-AZ không gắn với một AZ |
 | Analytics và AI/ML | Một câu quiz về Lambda còn mơ hồ; tên hai tính năng Rekognition đã đóng |
 | HA và DR | License Manager: phạm vi theo dõi RDS chỉ gồm Oracle và Db2 |
-| Serverless | AWS Proton đã ngừng hỗ trợ từ 07/10/2026 |
 
 ## Độ tin cậy theo phần
 
@@ -86,7 +85,7 @@ Một vài mục dựa một phần vào nguồn thứ cấp hoặc chỉ thấy
 |---|---|
 | Analytics, migration và AI/ML | Comprehend, Polly, Rekognition, Textract, Transcribe, Translate, Lex, SageMaker AI, Data Exchange, Data Pipeline, Device Farm, Kinesis Video Streams |
 | S3 | Requester Pays |
-| Serverless và container | Elastic Beanstalk, Serverless Application Repository, ECS Anywhere, EKS Anywhere, EKS Distro, Proton |
+| Serverless và container | Elastic Beanstalk, Serverless Application Repository, ECS Anywhere, EKS Anywhere, EKS Distro |
 | VPC | AWS Client VPN |
 | HA, DR và giám sát | AWS Health, Managed Service for Prometheus, Managed Grafana, Service Catalog, License Manager |
 

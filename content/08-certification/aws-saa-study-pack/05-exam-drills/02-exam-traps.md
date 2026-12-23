@@ -224,7 +224,7 @@ Metric memory và dung lượng đĩa của EC2 **không có sẵn**: cần Clou
 | OAI cho CloudFront tới S3 | Dùng Origin Access Control (OAC) |
 | Launch configuration | Launch template |
 
-Không còn nhận khách mới: **Snow Family, Data Pipeline, App Runner, Migration Hub, Application Discovery Service, CloudTrail Lake, Audit Manager**. AWS Proton đã hết hỗ trợ từ 07/10/2026.
+Không còn nhận khách mới: **Snow Family, Data Pipeline, App Runner, Migration Hub, Application Discovery Service, CloudTrail Lake, Audit Manager**.
 
 > [!note]
 > Đề thi cập nhật chậm hơn dịch vụ. Nếu một đáp án dựa trên giới hạn cũ, hãy chọn phương án **đúng cả theo mốc cũ lẫn mới**, thường là có.

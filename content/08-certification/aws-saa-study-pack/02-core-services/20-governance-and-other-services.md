@@ -16,7 +16,7 @@ status: done
 
 - [1. AWS Organizations](#1-aws-organizations)
 - [2. AWS Control Tower](#2-aws-control-tower)
-- [3. CloudFormation, Service Catalog, Proton](#3-cloudformation-service-catalog-proton)
+- [3. CloudFormation, Service Catalog](#3-cloudformation-service-catalog)
 - [4. Systems Manager và công cụ vận hành](#4-systems-manager-và-công-cụ-vận-hành)
 - [5. Quản lý chi phí](#5-quản-lý-chi-phí)
 - [6. Compute còn lại](#6-compute-còn-lại)
@@ -60,7 +60,7 @@ flowchart TD
 
 Dựng **landing zone** nhiều account theo best practice trên Organizations: account log archive và audit, Identity Center, CloudTrail, Config. **Controls** có ba loại: preventive (SCP, RCP), detective (Config rule), proactive (CloudFormation hook). **Account Factory** tạo account chuẩn hoá. Đề nói "thiết lập nhanh nhiều account tuân thủ" thì chọn Control Tower.
 
-## 3. CloudFormation, Service Catalog, Proton
+## 3. CloudFormation, Service Catalog
 
 - **Template** → **stack**. **Change set** xem trước thay đổi. Lỗi thì tự rollback.
 - **StackSets**: triển khai nhiều account, region. **Drift detection**: phát hiện sửa tay.
@@ -82,7 +82,6 @@ Outputs:
 
 - **AWS CDK** sinh ra CloudFormation, nằm **ngoài phạm vi đề**. Terraform: [terraform](../../../07-devops-cloud/terraform/01-terraform.md).
 - **Service Catalog**: danh mục sản phẩm (template) đã duyệt để người dùng tự triển khai với quyền hạn chế.
-- **AWS Proton**: nền tảng template cho platform team, **đã ngừng hỗ trợ ngày 07/10/2026** dù exam guide còn liệt kê.
 
 ## 4. Systems Manager và công cụ vận hành
 
@@ -205,7 +204,6 @@ Service Catalog: platform team đóng gói template CloudFormation, developer ch
 - [Control Tower](https://docs.aws.amazon.com/controltower/latest/userguide/what-is-control-tower.html)
 - [CloudFormation](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/Welcome.html)
 - [Systems Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/what-is-systems-manager.html)
-- [Proton end of support](https://docs.aws.amazon.com/proton/latest/userguide/proton-end-of-support.html)
 - [Services in maintenance](https://docs.aws.amazon.com/general/latest/gr/maintenance_services.html)
 - [SAA-C03 in-scope services](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/saa-03-in-scope-services.html)
 

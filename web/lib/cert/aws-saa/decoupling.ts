@@ -583,9 +583,6 @@ Dựng môi trường thứ hai, deploy và thử, rồi **Swap environment URLs
 | Code ngắn theo event, không có máy | Lambda |
 | Container, điều phối chi tiết | ECS, EKS |
 
-## AWS Proton
-**AWS Proton** từng cho đội platform phát template hạ tầng chuẩn để developer tự triển khai. AWS đã **ngừng hỗ trợ dịch vụ này từ 07/10/2026** (đóng với khách mới từ 07/10/2025), dù danh sách dịch vụ của đề vẫn còn ghi tên. Đừng chọn nó cho thiết kế mới.
-
 ## Mẹo đề thi
 - "Deploy web app nhanh, ít phải quản hạ tầng, không đổi code" → Beanstalk.
 - "Không gián đoạn và rollback an toàn nhất" → immutable hoặc blue/green.
