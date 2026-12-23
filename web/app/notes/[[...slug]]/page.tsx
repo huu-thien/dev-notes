@@ -1,8 +1,10 @@
 import { ArrowLeft, ArrowRight, Clock, FileClock } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import type { CSSProperties } from 'react';
 import Markdown from '@/components/Markdown';
 import Toc from '@/components/Toc';
+import { TOPICS } from '@/components/topics';
 import { allPages, getPage } from '@/lib/content';
 import nav from '@/lib/generated/nav.json';
 
@@ -36,7 +38,7 @@ export default async function Note({ params }: Props) {
   });
 
   return (
-    <div className="page" key={page.slug}>
+    <div className="page" key={page.slug} style={{ '--c': TOPICS[topic]?.color ?? 'var(--accent)' } as CSSProperties}>
       <article className="prose-note">
         <div className="meta">
           <span className="crumbs">{crumbs.join(' › ')}</span>
