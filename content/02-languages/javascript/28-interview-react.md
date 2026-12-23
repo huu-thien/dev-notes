@@ -50,7 +50,7 @@ function Counter({ step }) {
 
 ## 2. Lifecycle
 
-![Sơ đồ lifecycle của React class component](../../03-frontend/interview/attachments/life-circle.webp)
+![Sơ đồ lifecycle của React class component](../../03-frontend/react/attachments/life-circle.webp)
 
 Ba giai đoạn: **mounting**, **updating**, **unmounting**.
 

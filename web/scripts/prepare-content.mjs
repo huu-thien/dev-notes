@@ -31,7 +31,7 @@ const used = new Set();
 const unique = (s) => { let r = s, i = 2; while (used.has(r)) r = `${s}-${i++}`; used.add(r); return r; };
 const NAMES = {
   dsa: 'Cấu trúc dữ liệu & giải thuật', git: 'Git', oop: 'OOP & SOLID', javascript: 'JavaScript', typescript: 'TypeScript', go: 'Go', csharp: 'C#',
-  angular: 'Angular', react: 'React', nextjs: 'Next.js', rxjs: 'RxJS', 'seo-performance': 'SEO & Performance',
+  angular: 'Angular', react: 'React', nextjs: 'Next.js', rxjs: 'RxJS', 'html-css': 'HTML & CSS', 'performance-seo': 'Performance & SEO',
   'state-management': 'State management', interview: 'Phỏng vấn', 'interview-sql': 'SQL phỏng vấn', nestjs: 'NestJS',
   nodejs: 'Node.js', auth: 'Authentication', streams: 'Stream', general: 'Tổng quan', sql: 'SQL', mongodb: 'MongoDB',
   redis: 'Redis', ddd: 'Domain-Driven Design', kafka: 'Kafka', mqtt: 'MQTT', diagram: 'Diagram', docker: 'Docker',
