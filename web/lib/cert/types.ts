@@ -2,7 +2,10 @@
 
 export type NodeKind =
   | 'region' | 'vpc' | 'az' | 'subnet-public' | 'subnet-private'
-  | 'internet' | 'user' | 'onprem' | 'igw' | 'nat' | 'alb' | 'ec2' | 'db' | 'endpoint' | 'service' | 'tgw' | 'route' | 'guard';
+  | 'internet' | 'user' | 'onprem' | 'igw' | 'nat' | 'alb' | 'ec2' | 'db' | 'endpoint' | 'service' | 'tgw' | 'route' | 'guard'
+  | 'role' | 'key' | 'queue' | 'topic' | 'function' | 'container' | 'edge' | 'monitor' | 'files' | 'volume'
+  /* vùng chứa thêm: account (AWS account/OU), group (nhóm logic: ASG, cluster...) */
+  | 'account' | 'group';
 
 /** Một khối trên sa bàn. Toạ độ: x sang phải, z về phía người xem. Đơn vị tuỳ ý (sa bàn khoảng -10..10). */
 export interface SceneNode {

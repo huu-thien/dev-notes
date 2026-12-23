@@ -20,7 +20,7 @@ export interface SceneProps {
 
 // Vùng chứa là các bậc nền chồng lên nhau: [độ cao mặt trên, tỷ lệ pha màu với nền].
 const SLAB: Partial<Record<NodeKind, [number, number]>> = {
-  region: [0.12, 0.12], vpc: [0.3, 0.24], az: [0.42, 0.12], 'subnet-public': [0.6, 0.42], 'subnet-private': [0.6, 0.42],
+  region: [0.12, 0.12], account: [0.3, 0.14], group: [0.51, 0.26], vpc: [0.3, 0.24], az: [0.42, 0.12], 'subnet-public': [0.6, 0.42], 'subnet-private': [0.6, 0.42],
 };
 
 interface Label { id: string; at: [number, number, number]; className: string; text: string; color?: string; rank: number }
@@ -47,11 +47,13 @@ function LabelSync({ labels, els }: { labels: Label[]; els: Map<string, HTMLElem
       const el = els.get(l.id);
       if (!el) continue;
       v.set(...l.at).project(camera);
-      const x = ((v.x + 1) / 2) * size.width;
+      let x = ((v.x + 1) / 2) * size.width;
       let y = ((1 - v.y) / 2) * size.height;
       const text = el.firstElementChild as HTMLElement;
       const w = text.offsetWidth, h = text.offsetHeight;
       const zone = l.className.includes('zone');
+      // Nhãn khối không để tràn khỏi mép khung.
+      if (!zone) x = Math.min(Math.max(x, w / 2 + 4), size.width - w / 2 - 4);
       const hit = () => taken.some(([ax, ay, aw, ah]) =>
         (zone ? x : x - w / 2) < ax + aw && (zone ? x + w : x + w / 2) > ax && (zone ? y - h : y - h / 2) < ay + ah && (zone ? y : y + h / 2) > ay);
       let tries = 0;
@@ -122,7 +124,7 @@ function Item({ node, floor, dim, failed, selected, onSelect }: {
       onClick={(e) => { e.stopPropagation(); onSelect(node.id); }}
       onPointerOver={(e) => { e.stopPropagation(); setOver(true); pointer(true)(); }}
       onPointerOut={() => { setOver(false); pointer(false)(); }}>
-      <Model kind={node.kind} color={failed ? '#dc2626' : COLOR[node.kind]} opacity={dim ? 0.22 : failed ? 0.75 : 1} />
+      <Model kind={node.kind} color={failed ? '#dc2626' : COLOR[node.kind]} opacity={dim ? 0.4 : failed ? 0.75 : 1} />
       {failed && (
         <group position={[0, (HEIGHT[node.kind] ?? 1) / 2, 0]} rotation={[0, 0, Math.PI / 4]}>
           {[0, Math.PI / 2].map((r) => (
@@ -198,7 +200,7 @@ function CameraRig({ nodes, visible }: { nodes: SceneNode[]; visible: Set<string
     if (!Number.isFinite(x0)) return;
     const aspect = size.width / size.height;
     // Khoảng cách đủ để vừa cả chiều ngang lẫn chiều sâu (fov 32°).
-    const distance = Math.max((x1 - x0 + 2) / (0.55 * aspect), (z1 - z0 + 2) / 0.56) * 0.97;
+    const distance = Math.max((x1 - x0 + 2.6) / (0.54 * aspect), (z1 - z0 + 2) / 0.56) * 0.97;
     const target = new Vector3((x0 + x1) / 2, 0.2, (z0 + z1) / 2 + 0.3);
     goal.current = { target, position: target.clone().add(new Vector3(0, 0.69, 0.72).multiplyScalar(distance)) };
   }, [nodes, visible, size.width, size.height]);

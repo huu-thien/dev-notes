@@ -224,7 +224,7 @@ details[open] > summary.callout-title::after { content: '－'; }
 .label-pin { position: absolute; left: 0; top: 0; visibility: hidden; }
 .label-pin > .tag.node, .label-pin > .blocked { position: absolute; transform: translate(-50%, -50%); }
 .label-pin > .tag.zone { position: absolute; }
-.tag.dim { opacity: .35; }
+.tag.dim { opacity: .6; }
 .blocked { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 99px; background: #ef4444; color: #fff; font-weight: 800; font-size: .8rem; }
 .flow-note { margin-top: .6rem; border-left: 3px solid; padding-left: .7rem; font-size: .9rem; }
 .flow-note.ok { border-color: #22c55e; }

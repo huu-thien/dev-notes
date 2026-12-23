@@ -10,6 +10,8 @@ export const COLOR: Record<NodeKind, string> = {
   region: '#5b86d6', vpc: '#8b5cf6', az: '#7c8aa5', 'subnet-public': '#22c55e', 'subnet-private': '#3b82f6',
   internet: '#0ea5e9', user: '#f472b6', onprem: '#c2853d', igw: '#f97316', nat: '#eab308', alb: '#a855f7',
   ec2: '#f59e0b', db: '#3b82f6', endpoint: '#14b8a6', service: '#22c55e', tgw: '#d946ef', route: '#64748b', guard: '#ef4444',
+  role: '#6366f1', key: '#eab308', queue: '#ec4899', topic: '#f43f5e', function: '#f97316', container: '#0891b2',
+  edge: '#8b5cf6', monitor: '#0d9488', files: '#16a34a', volume: '#84a11a', account: '#e11d8f', group: '#d97706',
 };
 
 interface Look { color: string; opacity: number }
@@ -202,15 +204,153 @@ function Shield({ color, opacity }: Look) {
   );
 }
 
+/** Thẻ định danh: IAM user, role, identity. */
+function Badge({ color, opacity }: Look) {
+  return (
+    <group>
+      <RoundedBox args={[0.8, 1, 0.12]} radius={0.06} position={[0, 0.58, 0]} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+      <mesh position={[0, 0.74, 0.08]}><sphereGeometry args={[0.15, 20, 20]} /><Mat color={WHITE} opacity={opacity} /></mesh>
+      {[0.44, 0.28].map((y, i) => (
+        <mesh key={y} position={[0, y, 0.07]}><boxGeometry args={[0.52 - i * 0.14, 0.07, 0.02]} /><Mat color={WHITE} opacity={opacity} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Chìa khoá: KMS, secret. */
+function Key({ color, opacity }: Look) {
+  return (
+    <group position={[0, 0.62, 0]} rotation={[0, 0, 0.35]}>
+      <mesh position={[-0.3, 0, 0]} castShadow><torusGeometry args={[0.25, 0.09, 14, 32]} /><Mat color={color} opacity={opacity} glow={0.15} /></mesh>
+      <mesh position={[0.25, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow><cylinderGeometry args={[0.07, 0.07, 0.65, 14]} /><Mat color={color} opacity={opacity} /></mesh>
+      {[0.36, 0.52].map((x) => (
+        <mesh key={x} position={[x, -0.16, 0]}><boxGeometry args={[0.09, 0.22, 0.09]} /><Mat color={color} opacity={opacity} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Ống chứa các thông điệp xếp hàng: SQS, stream. */
+function Queue({ color, opacity }: Look) {
+  return (
+    <group position={[0, 0.42, 0]}>
+      <mesh rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.36, 0.36, 1.25, 28, 1, true]} /><meshStandardMaterial color={color} transparent opacity={0.35 * opacity} side={DoubleSide} depthWrite={false} /></mesh>
+      {[-0.62, 0.62].map((x) => (
+        <mesh key={x} position={[x, 0, 0]} rotation={[0, Math.PI / 2, 0]} castShadow><torusGeometry args={[0.36, 0.05, 10, 32]} /><Mat color={color} opacity={opacity} /></mesh>
+      ))}
+      {[-0.34, 0, 0.34].map((x) => (
+        <RoundedBox key={x} args={[0.24, 0.3, 0.3]} radius={0.04} position={[x, -0.1, 0]} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+      ))}
+    </group>
+  );
+}
+
+/** Loa phát tới nhiều nơi: SNS, EventBridge. */
+function Topic({ color, opacity }: Look) {
+  return (
+    <group position={[0, 0.55, 0]}>
+      <mesh position={[0, -0.33, 0]}><cylinderGeometry args={[0.07, 0.24, 0.4, 16]} /><Mat color={DARK} opacity={opacity} /></mesh>
+      <mesh rotation={[0, 0, -Math.PI / 2]} castShadow><coneGeometry args={[0.4, 0.62, 28]} /><Mat color={color} opacity={opacity} /></mesh>
+      {[0.2, 0.36].map((r, i) => (
+        <mesh key={r} position={[0.36 + i * 0.13, 0, 0]} rotation={[0, Math.PI / 2, 0]}><torusGeometry args={[r, 0.028, 8, 32]} /><Mat color={color} opacity={opacity} glow={0.3} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Khối sét: Lambda. */
+function Func({ color, opacity }: Look) {
+  const shape = useMemo(() => {
+    const s = new Shape();
+    [[0.06, 0.34], [-0.2, -0.04], [0, -0.04], [-0.08, -0.34], [0.22, 0.08], [0.02, 0.08]].forEach(([x, y], i) => (i ? s.lineTo(x, y) : s.moveTo(x, y)));
+    return s;
+  }, []);
+  return (
+    <group position={[0, 0.5, 0]}>
+      <RoundedBox args={[0.86, 0.86, 0.5]} radius={0.16} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+      <mesh position={[0, 0, 0.255]}><extrudeGeometry args={[shape, { depth: 0.04, bevelEnabled: false }]} /><Mat color={WHITE} opacity={opacity} glow={0.35} /></mesh>
+    </group>
+  );
+}
+
+/** Ba thùng hàng: ECS, EKS, container. */
+function Crates({ color, opacity }: Look) {
+  return (
+    <group>
+      {([[-0.32, 0.22], [0.32, 0.22], [0, 0.66]] as const).map(([x, y]) => (
+        <group key={`${x}${y}`} position={[x, y, 0]}>
+          <RoundedBox args={[0.6, 0.42, 0.55]} radius={0.03} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+          {[-0.17, 0, 0.17].map((dx) => (
+            <mesh key={dx} position={[dx, 0, 0.278]}><boxGeometry args={[0.05, 0.32, 0.01]} /><Mat color={WHITE} opacity={opacity} /></mesh>
+          ))}
+        </group>
+      ))}
+    </group>
+  );
+}
+
+/** Trạm phát: CloudFront edge, Route 53, Global Accelerator. */
+function Tower({ color, opacity }: Look) {
+  return (
+    <group>
+      <mesh position={[0, 0.5, 0]} castShadow><cylinderGeometry args={[0.07, 0.34, 1, 6]} /><Mat color={color} opacity={opacity} /></mesh>
+      <mesh position={[0, 1.07, 0]} castShadow><sphereGeometry args={[0.15, 20, 20]} /><Mat color={color} opacity={opacity} glow={0.5} /></mesh>
+      {[0.32, 0.5].map((r) => (
+        <mesh key={r} position={[0, 1.07, 0]} rotation={[Math.PI / 2, 0, 0]}><torusGeometry args={[r, 0.022, 8, 48]} /><Mat color={color} opacity={opacity * 0.75} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Màn hình biểu đồ: CloudWatch, CloudTrail, Config, analytics. */
+function Screen({ color, opacity }: Look) {
+  return (
+    <group>
+      <mesh position={[0, 0.04, 0]}><cylinderGeometry args={[0.28, 0.32, 0.08, 24]} /><Mat color={DARK} opacity={opacity} /></mesh>
+      <mesh position={[0, 0.2, 0]}><boxGeometry args={[0.1, 0.28, 0.08]} /><Mat color={DARK} opacity={opacity} /></mesh>
+      <RoundedBox args={[1.08, 0.74, 0.1]} radius={0.05} position={[0, 0.68, 0]} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+      {[0.18, 0.34, 0.25, 0.46].map((h, i) => (
+        <mesh key={i} position={[-0.3 + i * 0.2, 0.42 + h / 2, 0.062]}><boxGeometry args={[0.11, h, 0.02]} /><Mat color={WHITE} opacity={opacity} glow={0.2} /></mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Thư mục dùng chung: EFS, FSx. */
+function Folder({ color, opacity }: Look) {
+  return (
+    <group>
+      <RoundedBox args={[0.46, 0.2, 0.2]} radius={0.04} position={[-0.27, 0.86, -0.06]}><Mat color={color} opacity={opacity} /></RoundedBox>
+      <RoundedBox args={[1.05, 0.72, 0.2]} radius={0.05} position={[0, 0.45, -0.08]} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+      <RoundedBox args={[0.86, 0.55, 0.04]} radius={0.01} position={[0.03, 0.55, 0.05]}><Mat color={WHITE} opacity={opacity} /></RoundedBox>
+      <RoundedBox args={[1.05, 0.55, 0.12]} radius={0.05} position={[0, 0.36, 0.13]} rotation={[0.16, 0, 0]} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+    </group>
+  );
+}
+
+/** Ổ đĩa: EBS, instance store. */
+function Disk({ color, opacity }: Look) {
+  return (
+    <group>
+      <RoundedBox args={[0.9, 0.34, 0.9]} radius={0.08} position={[0, 0.2, 0]} castShadow><Mat color={color} opacity={opacity} /></RoundedBox>
+      <mesh position={[0, 0.39, 0]}><cylinderGeometry args={[0.33, 0.33, 0.04, 36]} /><Mat color={WHITE} opacity={opacity} /></mesh>
+      <mesh position={[0, 0.42, 0]}><cylinderGeometry args={[0.08, 0.08, 0.04, 20]} /><Mat color={DARK} opacity={opacity} /></mesh>
+      <mesh position={[0.3, 0.2, 0.455]}><sphereGeometry args={[0.04, 10, 10]} /><Mat color="#4ade80" opacity={opacity} glow={1.4} /></mesh>
+    </group>
+  );
+}
+
 const MODELS: Partial<Record<NodeKind, (look: Look) => React.ReactNode>> = {
   ec2: Server, db: Database, alb: LoadBalancer, igw: Gateway, nat: Nat, internet: Globe, user: User, onprem: Building,
   service: Bucket, endpoint: Portal, tgw: Hub, route: Signpost, guard: Shield,
+  role: Badge, key: Key, queue: Queue, topic: Topic, function: Func, container: Crates, edge: Tower, monitor: Screen, files: Folder, volume: Disk,
 };
 
 /** Chiều cao xấp xỉ của mô hình, để đặt nhãn phía trên. */
 export const HEIGHT: Partial<Record<NodeKind, number>> = {
   ec2: 1.15, db: 1.05, alb: 0.85, igw: 1.35, nat: 1.25, internet: 1.6, user: 1.25, onprem: 1.5,
   service: 1.05, endpoint: 1.1, tgw: 0.95, route: 1, guard: 1.1,
+  role: 1.15, key: 1.05, queue: 0.8, topic: 1, function: 0.95, container: 0.9, edge: 1.3, monitor: 1.1, files: 1, volume: 0.5,
 };
 
 export function Model({ kind, color, opacity }: Look & { kind: NodeKind }) {
