@@ -8,3 +8,4 @@ web/public/files/
 web/public/search-index.json
 web/next-env.d.ts
 web/*.tsbuildinfo
+web/AGENTS.md
