@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import Markdown from '@/components/Markdown';
 import Toc from '@/components/Toc';
 import { allPages, getPage } from '@/lib/content';
+import nav from '@/lib/generated/nav.json';
 
 type Props = { params: Promise<{ slug?: string[] }> };
 
@@ -26,13 +27,19 @@ export default async function Note({ params }: Props) {
   const prev = i > 0 ? siblings[i - 1] : undefined;
   const next = i >= 0 ? siblings[i + 1] : undefined;
   const minutes = Math.max(1, Math.round(page.body.split(/\s+/).length / 220));
-  const crumbs = page.slug.split('/').slice(0, -1);
+  // Tên thư mục hiển thị giống sidebar (lấy từ nav).
+  let level: any[] = nav;
+  const crumbs = page.rel.split('/').slice(0, -1).map((dir) => {
+    const node = level.find((n) => n.dir === dir);
+    level = node?.children ?? [];
+    return node?.title ?? dir;
+  });
 
   return (
     <div className="page" key={page.slug}>
       <article className="prose-note">
         <div className="meta">
-          <span className="crumbs">{crumbs.map((c) => c.replace(/^\d+-/, '').replace(/-/g, ' ')).join(' › ')}</span>
+          <span className="crumbs">{crumbs.join(' › ')}</span>
           <span className="pill"><Clock size={12} /> {minutes} phút đọc</span>
           {!page.done && <span className="pill muted"><FileClock size={12} /> Bài cũ, chưa viết lại</span>}
         </div>

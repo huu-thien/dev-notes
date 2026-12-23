@@ -623,3 +623,8 @@ Quy trình khi API chậm bất thường: đo lag → nếu lag cao thì có co
 - [HTML Standard: event loop processing model](https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model)
 - [Node.js: The event loop](https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick)
 - [libuv: design overview](https://docs.libuv.org/en/v1.x/design.html)
+
+---
+
+- Trước đó: [Callback và Promise](19-callbacks-promises.md)
+- Tiếp theo: [async/await và concurrency](21-async-await-concurrency.md)
