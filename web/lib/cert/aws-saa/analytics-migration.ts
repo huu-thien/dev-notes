@@ -3,8 +3,8 @@ import type { Stage } from '../types';
 
 export const STAGE: Stage = {
   id: 'analytics-migration',
-  title: 'Data ingestion, analytics và migration',
-  summary: 'Dựng đường đi của dữ liệu từ lúc sinh ra tới dashboard, rồi chuyển server, database và file từ data center lên AWS.',
+  title: 'Data ingestion, analytics, migration và AI/ML',
+  summary: 'Dựng đường đi của dữ liệu từ lúc sinh ra tới dashboard, chuyển server, database và file từ data center lên AWS, rồi chọn đúng dịch vụ AI/ML cho ảnh, tài liệu, văn bản và giọng nói.',
   nodes: [
     { id: 'producer', kind: 'ec2', label: 'App và thiết bị', at: [-9, -5], info: 'Nơi sinh clickstream, log, dữ liệu IoT.' },
     { id: 'kds', kind: 'queue', label: 'Kinesis stream', at: [-6, -5], info: 'Dòng dữ liệu thời gian thực, giữ lại để đọc lại.' },
@@ -26,6 +26,15 @@ export const STAGE: Stage = {
     { id: 'datasync', kind: 'service', label: 'AWS DataSync', at: [-4, 0], info: 'Đồng bộ file và object qua mạng.' },
     { id: 'aurora', kind: 'db', label: 'Aurora PostgreSQL', at: [0, 7], info: 'Database đích.' },
     { id: 'ec2-new', kind: 'ec2', label: 'EC2 sau cutover', at: [0, 3], info: 'Máy chủ đã chuyển lên AWS.' },
+    { id: 'ai-fn', kind: 'function', label: 'Lambda gọi AI', at: [3, 5], info: 'Được S3 event hoặc ứng dụng gọi, rồi gọi API của dịch vụ AI.' },
+    { id: 'textract', kind: 'monitor', label: 'Textract', at: [5.5, 3], info: 'Đọc chữ, form, bảng từ ảnh chụp và bản scan.' },
+    { id: 'comprehend', kind: 'monitor', label: 'Comprehend', at: [8, 3], info: 'Hiểu văn bản: cảm xúc, thực thể, PII.' },
+    { id: 'rekognition', kind: 'monitor', label: 'Rekognition', at: [5.5, 5.5], info: 'Phân tích ảnh và video.' },
+    { id: 'transcribe', kind: 'service', label: 'Transcribe', at: [8, 5.5], info: 'Giọng nói thành chữ.' },
+    { id: 'translate', kind: 'service', label: 'Translate', at: [3, 8], info: 'Dịch văn bản.' },
+    { id: 'polly', kind: 'service', label: 'Polly', at: [5.5, 8], info: 'Chữ thành giọng nói.' },
+    { id: 'lex', kind: 'topic', label: 'Lex chatbot', at: [8, 8], info: 'Bot hội thoại bằng chữ và giọng nói.' },
+    { id: 'sagemaker', kind: 'ec2', label: 'SageMaker AI', at: [5.5, 0.7], info: 'Tự build, train và deploy model.' },
   ],
   lessons: [
     {
@@ -71,6 +80,9 @@ Consumer thường là Lambda (event source mapping, xử lý theo batch, theo t
 ## Bẫy thường gặp
 - Nghĩ tăng consumer làm tăng throughput đọc chung: chúng chia nhau 2 MB/giây mỗi shard.
 - Quên tăng retention khi consumer có thể dừng quá 24 giờ.
+
+## Kinesis Video Streams
+Dịch vụ khác trong cùng họ, dành cho **video, âm thanh và dữ liệu theo thời gian** (radar, ảnh nhiệt) từ camera, điện thoại, drone. Lưu được có mã hoá và đánh chỉ mục theo thời gian; mặc định retention là **0** (không lưu), phải đặt nếu muốn xem lại. Xem lại qua HLS/DASH; cần hai chiều, độ trễ thấp (chuông cửa có hình) thì dùng **WebRTC**. Đề nói "video từ hàng nghìn camera" → Kinesis Video Streams, không phải Data Streams.
 `,
       focus: ['producer', 'kds'],
       adds: ['producer', 'kds'],
@@ -191,6 +203,12 @@ Bucket data lake nên bật mã hoá, Block Public Access và lifecycle đẩy d
 ## Bẫy thường gặp
 - Dùng Lambda chuyển đổi các tệp hàng chục GB: vượt giới hạn bộ nhớ và thời gian.
 - Nghĩ Data Catalog chứa dữ liệu: nó chỉ chứa metadata.
+
+## AWS Data Pipeline
+Dịch vụ cũ để **lên lịch di chuyển và biến đổi dữ liệu** có phụ thuộc giữa các bước (ví dụ mỗi ngày chép log lên S3, mỗi tuần chạy EMR). Đã đóng với **khách mới** và ở chế độ maintenance. Thiết kế mới dùng Glue (ETL, workflow) hoặc Step Functions; đề cũ vẫn có thể nhắc.
+
+## AWS Data Exchange
+Đăng ký và nhận **dữ liệu của bên thứ ba** (file, API, bảng Redshift, truy cập S3) mà không phải tự dựng đường giao nhận. Lưu ý: không nhận subscriber mới sau **15/1/2027** và ngừng hỗ trợ ngày **28/2/2028**. Đừng nhầm với DataSync (chép dữ liệu của chính bạn) hay Transfer Family (đối tác gửi qua SFTP).
 `,
       focus: ['lake', 'glue'],
       adds: ['glue'],
@@ -548,6 +566,101 @@ S3 File Gateway (NFS/SMB, object nằm ở S3), Volume Gateway (iSCSI block, sna
         { label: 'NAS → DataSync → S3', path: ['files', 'datasync', 'lake'], ok: true, note: 'Đợt đầu chép hết, đợt sau chỉ chép thay đổi.' },
       ],
     },
+    {
+      id: 'ai-vision-text',
+      title: '10. AI cho ảnh, tài liệu và văn bản',
+      body: `
+## Cách đề hỏi
+Các dịch vụ này là **model dựng sẵn, gọi qua API**: không cần dữ liệu huấn luyện, không quản server. Đề thường có "least operational overhead" và "không có chuyên gia ML" → chọn dịch vụ AI chuyên dụng, không tự train. Việc của bạn là nhận đúng **đầu vào** và **đầu ra**.
+
+| Đầu vào | Cần gì | Dịch vụ |
+|---|---|---|
+| Ảnh, video | Vật thể, khuôn mặt, nội dung không phù hợp | **Rekognition** |
+| Bản scan, PDF | Chữ, form, bảng | **Textract** |
+| Văn bản | Ý nghĩa: cảm xúc, thực thể, PII | **Comprehend** |
+
+## Amazon Rekognition
+Nhận diện vật thể, cảnh, chữ trong ảnh; phát hiện nội dung không an toàn; so khớp khuôn mặt; **Face Liveness** (người thật trước camera); phát hiện đồ bảo hộ. Cần nhận logo hay sản phẩm riêng → **Custom Labels**. Ảnh thường nằm ở S3, Lambda gọi API khi có file mới.
+
+Phân tích video đang phát (Streaming Video) và phân tích ảnh hàng loạt (Bulk Image Analysis) đã đóng với khách mới từ 30/4/2026; các tính năng ảnh còn lại vẫn dùng bình thường.
+
+## Amazon Textract
+Lấy chữ in, **chữ viết tay**, cặp khoá-giá trị của form, **bảng**; có API riêng cho hoá đơn, giấy tờ tuỳ thân và hồ sơ vay. **Queries** cho phép hỏi thẳng "Mã hợp đồng là gì?". Tài liệu một trang gọi **đồng bộ**; nhiều trang gọi **bất đồng bộ**. Textract Insights (generative AI, hiện ở N. Virginia và Oregon) tách tài liệu gộp và trích trường theo schema.
+
+## Amazon Comprehend
+NLP trên văn bản: thực thể, cụm từ khoá, ngôn ngữ chính, **sentiment**, **PII**. Cần nhóm tài liệu theo loại riêng của công ty → custom classification; nhận ra mã sản phẩm riêng → custom entity recognition. Chạy real-time hoặc job bất đồng bộ trên S3. Topic modeling và event detection không còn nhận khách mới.
+
+## Ví dụ ghép
+Đơn khiếu nại scan được tải lên S3 → Lambda → Textract lấy chữ → Comprehend xác định cảm xúc và che PII → ghi kết quả để Athena truy vấn. 10.000 đơn/ngày vẫn không cần server nào.
+
+## Mẹo đề thi
+- "Trích bảng và form từ hồ sơ scan" → Textract.
+- "Khách hàng đang vui hay giận qua review" → Comprehend.
+- "Tự chặn ảnh phản cảm người dùng tải lên" → Rekognition.
+
+## Bẫy thường gặp
+- Chọn Rekognition để đọc form nhiều trang: nó đọc được chữ trong ảnh nhưng không hiểu cấu trúc form, bảng.
+- Đưa ảnh scan thẳng vào Comprehend thay vì lấy chữ trước khi bài toán cần cấu trúc form.
+- Dựng model riêng trên SageMaker AI khi đã có dịch vụ dựng sẵn.
+`,
+      focus: ['ai-fn', 'textract', 'comprehend', 'rekognition'],
+      adds: ['ai-fn', 'textract', 'comprehend', 'rekognition'],
+      flows: [
+        { label: 'Đọc hồ sơ scan', path: ['lake', 'ai-fn', 'textract'], ok: true, note: 'S3 event gọi Lambda, Lambda gọi Textract.' },
+        { label: 'Phân tích cảm xúc', path: ['textract', 'comprehend'], ok: true, note: 'Chữ đã trích được đưa sang Comprehend.' },
+        { label: 'Duyệt ảnh tải lên', path: ['lake', 'ai-fn', 'rekognition'], ok: true, note: 'Ảnh không phù hợp bị đánh dấu trước khi công khai.' },
+      ],
+    },
+    {
+      id: 'ai-speech-ml',
+      title: '11. Giọng nói, chatbot, SageMaker AI',
+      body: `
+## Bốn dịch vụ ngôn ngữ
+| Dịch vụ | Vào → ra | Đề chọn khi |
+|---|---|---|
+| **Transcribe** | Âm thanh → chữ | Phụ đề, biên bản cuộc gọi |
+| **Polly** | Chữ → giọng nói | Đọc bài báo, thông báo thoại |
+| **Translate** | Chữ → chữ ngôn ngữ khác | Nội dung đa ngôn ngữ |
+| **Lex** | Câu nói/gõ → ý định và hành động | Chatbot, tổng đài tự động |
+
+- **Transcribe**: batch từ file trên S3 hoặc streaming; tách người nói, từ vựng tuỳ chỉnh, **che PII**. Che PII không đảm bảo sót 0%, cần rà lại.
+- **Polly**: giọng standard, neural, long-form, generative; **SSML** chỉnh ngắt nghỉ, **lexicon** chỉnh cách phát âm tên riêng, viết tắt.
+- **Translate**: dịch ngay hoặc dịch tài liệu trên S3; **custom terminology** giữ đúng tên thương hiệu.
+- **Lex**: khai báo **intent**, câu mẫu và **slot** (thông tin cần hỏi); Lambda thực hiện nghiệp vụ; gắn được với Amazon Connect.
+
+## Ghép chuỗi
+Ghi âm tổng đài → Transcribe → Comprehend (cảm xúc). Nói tiếng Anh ra tiếng Tây Ban Nha → Transcribe → Translate → Polly.
+
+## Amazon SageMaker AI
+Nền tảng để **tự build, train, deploy model** khi dịch vụ dựng sẵn không đáp ứng (dự báo churn từ dữ liệu riêng). Trước đây tên Amazon SageMaker.
+
+| Kiểu inference | Dùng khi | Giới hạn chính |
+|---|---|---|
+| Real-time | Trễ thấp, tải đều | 25 MB, 60 giây |
+| Serverless | Tải ngắt quãng, khó đoán | 4 MB, 60 giây |
+| Asynchronous | Payload lớn, xếp hàng, scale về 0 | 1 GB, 1 giờ |
+| Batch Transform | Cả tập dữ liệu, không cần endpoint | Hàng GB, nhiều ngày |
+
+## AWS Device Farm
+Không phải ML nhưng nằm trong phạm vi đề: kiểm thử app Android, iOS và web trên **điện thoại, máy tính bảng thật** do AWS giữ; chạy test tự động song song hoặc điều khiển từ xa để tái hiện lỗi. Chỉ có ở Region us-west-2.
+
+## Mẹo đề thi
+- "Chatbot hiểu câu tự nhiên" → Lex.
+- "Model riêng, request 500 MB, vài phút mỗi lần" → SageMaker AI asynchronous inference.
+- "Test app trên nhiều thiết bị thật" → Device Farm.
+
+## Bẫy thường gặp
+- Đảo Transcribe (nghe) với Polly (nói).
+- Giữ real-time endpoint chạy 24/7 cho tải vài lần mỗi ngày.
+`,
+      focus: ['transcribe', 'translate', 'polly', 'lex', 'sagemaker'],
+      adds: ['transcribe', 'translate', 'polly', 'lex', 'sagemaker'],
+      flows: [
+        { label: 'Dịch thành giọng nói', path: ['transcribe', 'translate', 'polly'], ok: true, note: 'Ba dịch vụ nối tiếp nhau.' },
+        { label: 'Bot gọi nghiệp vụ', path: ['lex', 'ai-fn'], ok: true, note: 'Lambda thực hiện intent đã nhận ra.' },
+        { label: 'Train từ data lake', path: ['lake', 'sagemaker'], ok: true, note: 'Dữ liệu huấn luyện nằm ở S3.' },
+      ],
+    },
   ],
   scenarios: [
     {
@@ -855,6 +968,188 @@ S3 File Gateway (NFS/SMB, object nằm ở S3), Volume Gateway (iSCSI block, sna
         'Glue là serverless.',
         'Không cần quản máy.',
         'Glue kết nối nhiều loại nguồn, gồm database.',
+      ],
+    },
+    {
+      id: 'ana-q14',
+      domain: 3,
+      stem: 'Ngân hàng cần trích các trường và bảng từ hồ sơ vay scan nhiều trang, không có đội ML.',
+      options: [
+        'Amazon Textract với các thao tác bất đồng bộ',
+        'Amazon Rekognition nhận diện chữ trên từng trang',
+        'Amazon Comprehend đọc trực tiếp và dựng lại bảng',
+        'Model OCR tự train trên Amazon SageMaker AI',
+      ],
+      answer: [0],
+      why: [
+        'Hiểu form và bảng, tài liệu nhiều trang dùng API bất đồng bộ.',
+        'Chỉ phát hiện chữ, không dựng quan hệ form và bảng.',
+        'Dành cho phân tích ngôn ngữ, không phải dựng lại cấu trúc bảng.',
+        'Tốn công xây và vận hành khi đã có dịch vụ dựng sẵn.',
+      ],
+    },
+    {
+      id: 'ana-q15',
+      domain: 1,
+      stem: 'Mạng xã hội muốn tự động đánh dấu ảnh phản cảm do người dùng tải lên S3, ít vận hành.',
+      options: [
+        'Amazon Macie quét bucket để tìm ảnh không phù hợp',
+        'Amazon Textract phân tích từng ảnh khi được tải lên',
+        'Cụm EC2 GPU chạy model kiểm duyệt tự huấn luyện',
+        'Lambda nhận S3 event rồi gọi Amazon Rekognition',
+      ],
+      answer: [3],
+      why: [
+        'Macie tìm dữ liệu nhạy cảm trong S3, không kiểm duyệt hình ảnh.',
+        'Textract đọc chữ trong tài liệu.',
+        'Phải quản server và model.',
+        'Có sẵn content moderation, chạy theo sự kiện.',
+      ],
+    },
+    {
+      id: 'ana-q16',
+      domain: 3,
+      stem: 'Công ty cần biết review sản phẩm dạng văn bản đang tích cực hay tiêu cực, bằng một API có sẵn.',
+      options: [
+        'Amazon Lex với một intent cho mỗi loại cảm xúc',
+        'Amazon Comprehend với tính năng phân tích sentiment',
+        'Amazon Athena đếm số từ khen và chê trong review',
+        'Amazon Polly đọc review rồi gắn nhãn theo giọng',
+      ],
+      answer: [1],
+      why: [
+        'Lex dùng để hội thoại, không phân tích kho văn bản.',
+        'Trả về positive, negative, neutral hoặc mixed.',
+        'Đếm từ khoá không hiểu ngữ cảnh và phải tự duy trì.',
+        'Polly chỉ chuyển chữ thành tiếng.',
+      ],
+    },
+    {
+      id: 'ana-q17',
+      domain: 2,
+      stem: 'Chọn HAI dịch vụ để chấm cảm xúc khách hàng từ file ghi âm tổng đài lưu trong S3.',
+      options: [
+        'Amazon Polly để chuyển ghi âm thành văn bản',
+        'Amazon Transcribe để chuyển ghi âm thành văn bản',
+        'Amazon Textract để đọc nội dung các file âm thanh',
+        'Amazon Comprehend để phân tích cảm xúc của văn bản',
+        'Amazon Translate để phát hiện thái độ người nói',
+      ],
+      answer: [1, 3],
+      why: [
+        'Polly đi chiều ngược lại: chữ thành tiếng.',
+        'Speech-to-text cho file trên S3.',
+        'Textract làm việc với ảnh và bản scan.',
+        'Phân tích sentiment trên bản chép lời.',
+        'Translate chỉ dịch ngôn ngữ.',
+      ],
+    },
+    {
+      id: 'ana-q18',
+      domain: 2,
+      stem: 'Hãng bay muốn bot nhận cả chat và thoại, hỏi ngày bay còn thiếu rồi gọi hệ thống đặt vé.',
+      options: [
+        'Amazon Polly cùng một bảng câu trả lời soạn sẵn',
+        'Amazon Comprehend trích ngày rồi EC2 điều khiển hội thoại',
+        'Amazon Lex với intent, slot và Lambda thực hiện',
+        'Amazon Transcribe ghi lại rồi nhân viên xử lý thủ công',
+      ],
+      answer: [2],
+      why: [
+        'Polly không hiểu người dùng nói gì.',
+        'Phải tự viết quản lý hội thoại.',
+        'Lex hỏi đủ slot, hiểu cả chữ lẫn giọng, Lambda đặt vé.',
+        'Không tự động.',
+      ],
+    },
+    {
+      id: 'ana-q19',
+      domain: 3,
+      stem: 'App đọc tin tức bằng giọng nói đang phát âm sai tên viết tắt của công ty. Sửa thế nào?',
+      options: [
+        'Tải pronunciation lexicon lên Amazon Polly và áp khi tổng hợp',
+        'Tạo custom terminology trong Amazon Translate cho tên đó',
+        'Thêm custom vocabulary cho Amazon Transcribe',
+        'Chuyển sang một Region khác có nhiều giọng hơn',
+      ],
+      answer: [0],
+      why: [
+        'Lexicon quy định cách đọc từ, từ viết tắt.',
+        'Dùng cho bản dịch, không đổi cách phát âm.',
+        'Giúp nhận dạng giọng nói, không phải phát âm.',
+        'Không sửa cách đọc từ cụ thể.',
+      ],
+    },
+    {
+      id: 'ana-q20',
+      domain: 4,
+      stem: 'Model riêng nhận file 600 MB, xử lý khoảng 10 phút, mỗi ngày vài request. Cách triển khai tiết kiệm?',
+      options: [
+        'SageMaker AI real-time endpoint chạy liên tục',
+        'SageMaker AI serverless inference cho tải thưa',
+        'Lambda nhận thẳng file trong payload của một lần gọi',
+        'SageMaker AI asynchronous inference, scale về 0',
+      ],
+      answer: [3],
+      why: [
+        'Giới hạn payload 25 MB và tốn tiền lúc rảnh.',
+        'Chỉ nhận tối đa 4 MB và 60 giây.',
+        'Payload Lambda tối đa 6 MB khi gọi đồng bộ, 1 MB khi bất đồng bộ.',
+        'Nhận tới 1 GB, xử lý tới 1 giờ, không trả tiền khi không có việc.',
+      ],
+    },
+    {
+      id: 'ana-q21',
+      domain: 3,
+      stem: 'Đội phân tích muốn đăng ký dữ liệu thị trường của nhà cung cấp bên thứ ba và nạp vào S3, không tự xây kênh giao nhận.',
+      options: [
+        'AWS DataSync với agent đặt tại nhà cung cấp dữ liệu',
+        'AWS Data Exchange đăng ký data set của nhà cung cấp',
+        'AWS Data Pipeline kéo dữ liệu về theo lịch mỗi ngày',
+        'Amazon AppFlow nối tới máy chủ của nhà cung cấp',
+      ],
+      answer: [1],
+      why: [
+        'DataSync chuyển dữ liệu của bạn giữa các kho lưu trữ.',
+        'Đúng mục đích (lưu ý dịch vụ ngừng nhận subscriber mới sau 15/1/2027).',
+        'Không có cơ chế đăng ký dữ liệu và đã đóng với khách mới.',
+        'AppFlow dành cho ứng dụng SaaS được hỗ trợ.',
+      ],
+    },
+    {
+      id: 'ana-q22',
+      domain: 2,
+      stem: 'Hàng nghìn camera an ninh cần đẩy video lên AWS, lưu 7 ngày và xem lại theo thời điểm.',
+      options: [
+        'Kinesis Data Streams nhận từng khung hình dạng record',
+        'Amazon Data Firehose gom video rồi ghi vào S3',
+        'Kinesis Video Streams với retention 7 ngày',
+        'Amazon SQS chứa các đoạn video cho consumer đọc',
+      ],
+      answer: [2],
+      why: [
+        'Không có lập chỉ mục media hay phát lại.',
+        'Firehose không phục vụ phát lại video.',
+        'Dành cho media, lưu theo retention và phát lại bằng HLS.',
+        'Message nhỏ, bị xoá sau khi xử lý.',
+      ],
+    },
+    {
+      id: 'ana-q23',
+      domain: 2,
+      stem: 'Trước khi phát hành, app mobile phải chạy test tự động trên nhiều mẫu điện thoại Android và iOS thật.',
+      options: [
+        'AWS Device Farm chạy bộ test song song trên thiết bị',
+        'AWS Amplify Hosting tạo preview cho từng nhánh mã',
+        'EC2 chạy các emulator do đội tự cài đặt và vá',
+        'AWS X-Ray theo dõi request từ ứng dụng mobile',
+      ],
+      answer: [0],
+      why: [
+        'Thiết bị thật do AWS quản lý, có báo cáo kết quả.',
+        'Phục vụ build và host web.',
+        'Không phải thiết bị thật và phải tự vận hành.',
+        'Dùng để trace, không chạy test.',
       ],
     },
   ],

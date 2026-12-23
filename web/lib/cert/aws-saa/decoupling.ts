@@ -24,6 +24,13 @@ export const STAGE: Stage = {
     { id: 'task-a', kind: 'container', label: 'Task kho A', at: [4.5, 6], info: 'Container xử lý kho.' },
     { id: 'task-b', kind: 'container', label: 'Task kho B', at: [7.5, 6], info: 'Bản sao để chịu tải và chịu lỗi.' },
     { id: 's3', kind: 'service', label: 'S3 hoá đơn', at: [-6.5, 0.5], info: 'Lưu file; có thể phát event khi có object mới.' },
+    { id: 'eb', kind: 'service', label: 'Elastic Beanstalk', at: [2, -6.5], info: 'Nhận mã nguồn rồi tự dựng và quản lý môi trường chạy web.' },
+    { id: 'eb-alb', kind: 'alb', label: 'ALB môi trường', at: [5, -6.5], info: 'Load balancer do Beanstalk tạo cho môi trường web.' },
+    { id: 'eb-ec2', kind: 'ec2', label: 'EC2 Beanstalk', at: [8, -6.5], info: 'Instance trong Auto Scaling group của môi trường, vẫn nằm trong account của bạn.' },
+    { id: 'ecs-cp', kind: 'service', label: 'ECS control plane', at: [-4.5, 8.7], info: 'Phần điều phối của ECS, chạy trong Region.' },
+    { id: 'ecs-ext', kind: 'container', label: 'ECS Anywhere', at: [-7.5, 8.3], info: 'External instance: máy của bạn đã đăng ký vào ECS cluster.' },
+    { id: 'onprem', kind: 'onprem', label: 'Data center', at: [-9, 6], info: 'Hạ tầng của chính bạn, ngoài AWS Region.' },
+    { id: 'eks-any', kind: 'container', label: 'EKS Anywhere', at: [-8.5, 3.8], info: 'Cluster Kubernetes chạy trọn tại chỗ, bạn tự vận hành.' },
   ],
   lessons: [
     {
@@ -282,6 +289,9 @@ Viết workflow nhiều bước ngay trong code, checkpoint và chờ tới **1 
 ## Triển khai an toàn
 **Version** là bản bất biến, **alias** trỏ tới version và chia được tỷ trọng giữa hai version để canary. Secret lấy từ Secrets Manager hoặc Parameter Store, quyền cấp qua **execution role**.
 
+## Serverless Application Repository
+**AWS Serverless Application Repository** là kho ứng dụng serverless đóng gói bằng **AWS SAM template**: bạn tìm, điền tham số rồi deploy vào account của mình, hoặc publish để người khác dùng. Mặc định ứng dụng là **private**; có thể chia sẻ cho account cụ thể, cho cả AWS Organization, hoặc công khai. Đề chọn nó khi "chia sẻ và tái sử dụng ứng dụng Lambda giữa các team/account". Đừng nhầm với **Service Catalog** (danh mục sản phẩm hạ tầng được phê duyệt, có kiểm soát quyền) và **Amazon ECR** (kho container image).
+
 ## Mẹo đề thi
 - "Theo event, ngắn, không muốn quản server" → Lambda.
 - "Job chạy vài giờ" → Fargate, AWS Batch hoặc EC2.
@@ -533,6 +543,115 @@ Database chịu 100 kết nối, mỗi Lambda giữ 1 kết nối: đặt max co
       adds: [],
       flows: [
         { label: 'Toàn luồng đặt hàng', path: ['user', 'apigw', 'fn-api', 'sns', 'q-kho', 'task-a', 'ddb'], ok: true, note: 'Mỗi mắt xích scale và lỗi độc lập.' },
+      ],
+    },
+    {
+      id: 'beanstalk',
+      title: '10. AWS Elastic Beanstalk',
+      body: `
+
+## Đưa code, nhận môi trường chạy
+Bạn tải lên mã nguồn hoặc container, **Elastic Beanstalk** tự dựng EC2, Auto Scaling, load balancer và theo dõi health trong account của bạn. Không có phí riêng cho Beanstalk, chỉ trả tài nguyên bên dưới.
+
+Nền tảng hỗ trợ: Go, Java, .NET, Node.js, PHP, Python, Ruby và Docker. Chế độ **Standard** chạy trên EC2; chế độ **Cluster** chạy trên Amazon EKS. Đề thi chủ yếu nói tới kiểu Standard.
+
+## Hai loại môi trường
+| Môi trường | Việc | Cách nhận việc |
+|---|---|---|
+| Web server | Phục vụ HTTP | Qua load balancer |
+| Worker | Việc chạy lâu (xử lý ảnh, gửi email) | Một daemon đọc **SQS** rồi POST vào app; có cron.yaml cho việc định kỳ |
+
+Web đẩy việc vào queue, worker xử lý: đó là loose coupling có sẵn trong Beanstalk.
+
+## Chính sách deploy
+| Policy | Cách làm | Đánh đổi |
+|---|---|---|
+| All at once | Mọi máy cùng lúc | Nhanh nhất, **có gián đoạn** |
+| Rolling | Từng batch | Giảm công suất khi deploy |
+| Rolling with additional batch | Thêm một batch trước | Giữ đủ công suất, tốn thêm chút |
+| Immutable | Bộ máy mới trong ASG mới | Lỗi thì bỏ máy mới, máy cũ nguyên vẹn |
+| Traffic splitting | Máy mới nhận một phần traffic | Canary, **cần ALB** |
+
+## Blue/green
+Dựng môi trường thứ hai, deploy và thử, rồi **Swap environment URLs** (đổi CNAME). Database phải nằm **ngoài** vòng đời môi trường (RDS quản riêng), nếu không sẽ gắn chặt với một phía. Vì đổi qua DNS, đừng xoá môi trường cũ ngay khi client còn cache.
+
+## Dễ nhầm với gì
+| Nếu đề muốn | Chọn |
+|---|---|
+| Developer chỉ lo code web, vẫn chỉnh được EC2 bên dưới | Elastic Beanstalk |
+| Mô tả mọi resource bằng template | CloudFormation |
+| Code ngắn theo event, không có máy | Lambda |
+| Container, điều phối chi tiết | ECS, EKS |
+
+## AWS Proton
+**AWS Proton** từng cho đội platform phát template hạ tầng chuẩn để developer tự triển khai. AWS đã **ngừng hỗ trợ dịch vụ này từ 07/10/2026** (đóng với khách mới từ 07/10/2025), dù danh sách dịch vụ của đề vẫn còn ghi tên. Đừng chọn nó cho thiết kế mới.
+
+## Mẹo đề thi
+- "Deploy web app nhanh, ít phải quản hạ tầng, không đổi code" → Beanstalk.
+- "Không gián đoạn và rollback an toàn nhất" → immutable hoặc blue/green.
+- "Thử bản mới trên 10% traffic" → traffic splitting.
+
+## Bẫy thường gặp
+- Chọn All at once khi đề yêu cầu không gián đoạn.
+- Chạy việc 10 phút ngay trong request web thay vì worker environment.
+`,
+      focus: ['eb', 'eb-alb', 'eb-ec2'],
+      adds: ['eb', 'eb-alb', 'eb-ec2'],
+      flows: [
+        { label: 'Người dùng vào môi trường web', path: ['user', 'eb-alb', 'eb-ec2'], ok: true, note: 'ALB và Auto Scaling do Beanstalk cấu hình.' },
+        { label: 'Beanstalk deploy bản mới', path: ['eb', 'eb-ec2'], ok: true, note: 'Cách thay máy tuỳ deployment policy.' },
+      ],
+    },
+    {
+      id: 'containers-anywhere',
+      title: '11. Container ngoài AWS: ECS Anywhere, EKS Anywhere, EKS Distro',
+      body: `
+
+## Vì sao cần
+Có workload buộc phải chạy tại data center của bạn: dữ liệu không được ra ngoài, độ trễ tới thiết bị tại chỗ, hoặc đã đầu tư phần cứng. Câu hỏi then chốt: **control plane ở đâu** và **ai vận hành nó**.
+
+## ECS Anywhere
+Đăng ký server hoặc VM của bạn làm **external instance** trong ECS cluster (launch type EXTERNAL). Control plane vẫn là ECS **trong Region**; máy tại chỗ cần SSM Agent, ECS agent, một IAM role và đường mạng ra các endpoint của AWS.
+
+Giới hạn đáng nhớ:
+- **Không** có service load balancing và service discovery.
+- Network mode chỉ bridge, host, none (**không** awsvpc).
+- Không dùng capacity provider, không gắn EFS volume.
+
+Vì vậy nó hợp với việc **xử lý dữ liệu, gọi ra ngoài**, kém hợp với web nhận traffic vào.
+
+## Các lựa chọn Kubernetes
+| | Control plane | Ai quản | Khi nào |
+|---|---|---|---|
+| Amazon EKS | Region | AWS | Chạy trên AWS |
+| EKS Hybrid Nodes | Region | AWS | Node là máy của bạn, có kết nối ổn định về Region |
+| EKS trên Outposts | Region hoặc Outposts | AWS | Muốn phần cứng do AWS quản đặt tại chỗ |
+| **EKS Anywhere** | **Tại chỗ** | **Bạn** | Chạy được cả môi trường **air-gapped** |
+| **EKS Distro** | Ở bất cứ đâu | Bạn, công cụ tuỳ chọn | Chỉ lấy bộ thành phần Kubernetes mà EKS dùng |
+
+**EKS Anywhere** hỗ trợ VMware vSphere, bare metal, Nutanix, CloudStack, Snow; vòng đời cluster là việc của bạn, muốn được AWS hỗ trợ thì mua Enterprise Subscription.
+
+**EKS Distro** là bản phân phối (etcd, API server, scheduler, CoreDNS...), không phải dịch vụ quản lý; triển khai bằng nó **không nằm trong AWS Support plan**.
+
+## Ví dụ
+Nhà máy không có internet, cần Kubernetes → EKS Anywhere. Công ty muốn chạy batch container trên server sẵn có, quản chung với ECS trên AWS, mạng tới AWS ổn định → ECS Anywhere.
+
+## Mẹo đề thi
+- "Cùng API và công cụ ECS cho máy on-premises" → ECS Anywhere.
+- "Kubernetes on-premises, ngắt kết nối hoàn toàn" → EKS Anywhere.
+- "Tự dựng cluster đúng phiên bản thành phần như EKS" → EKS Distro.
+
+## Bẫy thường gặp
+- Chọn ECS Anywhere cho môi trường air-gapped: control plane vẫn ở Region.
+- Tưởng EKS Anywhere được AWS vận hành hộ như EKS.
+- Đặt ELB trước task ECS Anywhere theo kiểu service load balancing.
+`,
+      focus: ['ecs-cp', 'ecs-ext', 'onprem', 'eks-any'],
+      adds: ['ecs-cp', 'ecs-ext', 'onprem', 'eks-any'],
+      flows: [
+        { label: 'ECS điều phối máy tại chỗ', path: ['ecs-cp', 'ecs-ext'], ok: true, note: 'Agent trên external instance nhận task từ control plane trong Region.' },
+        { label: 'EKS Anywhere chạy tại chỗ', path: ['onprem', 'eks-any'], ok: true, note: 'Cả control plane lẫn node đều ở data center.' },
+        { label: 'Đặt service load balancer cho task', path: ['user', 'ecs-ext'], ok: false, note: 'ECS Anywhere không hỗ trợ service load balancing.' },
       ],
     },
   ],
@@ -845,6 +964,78 @@ Database chịu 100 kết nối, mỗi Lambda giữ 1 kết nối: đặt max co
         'Không nói AMQP/JMS.',
         'Amazon MQ giữ giao thức chuẩn của broker.',
         'Phải đổi code.',
+      ],
+    },
+    {
+      id: 'dec-q14',
+      domain: 2,
+      stem: 'Môi trường web trên Elastic Beanstalk có ALB. Bản mới phải được thử bằng một phần nhỏ traffic thật và tự quay lại nếu health xấu. Chọn gì?',
+      options: [
+        'Deployment policy All at once rồi theo dõi health',
+        'Deployment policy Traffic splitting',
+        'Deployment policy Rolling với batch size 10%',
+        'Deployment policy Immutable rồi xem log sau đó',
+      ],
+      answer: [1],
+      why: [
+        'Sai: mọi máy đổi cùng lúc, có gián đoạn.',
+        'Đúng: máy mới nhận một tỷ lệ traffic, không khoẻ thì chuyển traffic về.',
+        'Sai: batch là phần máy được thay, không cho đặt tỷ lệ traffic và thời gian đánh giá.',
+        'Sai: toàn bộ traffic chuyển sang máy mới sau khi qua health check, không có canary.',
+      ],
+    },
+    {
+      id: 'dec-q15',
+      domain: 2,
+      stem: 'Nhà máy không có kết nối internet cần chạy Kubernetes tại chỗ trên VMware, dùng bản phân phối giống EKS và có thể mua hỗ trợ từ AWS. Chọn gì?',
+      options: [
+        'ECS Anywhere với external instance',
+        'EKS Hybrid Nodes nối về control plane trong Region',
+        'Amazon EKS Anywhere',
+        'Amazon EKS Distro tự cài bằng công cụ riêng',
+      ],
+      answer: [2],
+      why: [
+        'Sai: cần control plane trong Region và không phải Kubernetes.',
+        'Sai: cần kết nối ổn định tới Region.',
+        'Đúng: chạy air-gapped trên vSphere, có Enterprise Subscription.',
+        'Sai: tự dựng được nhưng không nằm trong AWS Support plan.',
+      ],
+    },
+    {
+      id: 'dec-q16',
+      domain: 2,
+      stem: 'Công ty muốn chạy task xử lý dữ liệu trên server đang có ở data center và quản chung bằng ECS. Máy kết nối ổn định tới AWS. Chọn gì?',
+      options: [
+        'AWS Fargate chạy trong data center của công ty',
+        'Amazon EKS Distro trên các server đó',
+        'AWS Elastic Beanstalk worker environment',
+        'Amazon ECS Anywhere',
+      ],
+      answer: [3],
+      why: [
+        'Sai: Fargate chỉ chạy trên hạ tầng AWS.',
+        'Sai: là Kubernetes tự quản, không quản bằng ECS.',
+        'Sai: Beanstalk dựng tài nguyên trên AWS.',
+        'Đúng: đăng ký server làm external instance của cluster.',
+      ],
+    },
+    {
+      id: 'dec-q17',
+      domain: 2,
+      stem: 'Một team muốn đóng gói ứng dụng Lambda bằng SAM template để các account khác trong organization tìm và deploy lại. Dùng gì?',
+      options: [
+        'AWS Serverless Application Repository',
+        'Amazon ECR repository chia sẻ cho cả organization',
+        'Lambda layer chứa toàn bộ template của ứng dụng',
+        'Elastic Beanstalk application version dùng chung',
+      ],
+      answer: [0],
+      why: [
+        'Đúng: publish một lần rồi chia sẻ private cho organization.',
+        'Sai: ECR chứa container image, không deploy cả ứng dụng serverless.',
+        'Sai: layer chỉ chia sẻ thư viện và runtime cho function.',
+        'Sai: dành cho ứng dụng chạy trong môi trường Beanstalk.',
       ],
     },
   ],

@@ -46,6 +46,8 @@ export const VPC: Stage = {
     { id: 'vpn', kind: 'service', label: 'Site-to-Site VPN', at: [-6.2, -0.2], info: 'Hai tunnel IPsec đi qua internet.' },
     { id: 'vgw', kind: 'igw', label: 'Virtual private gateway', at: [-5, 1.5], info: 'Đầu VPN hoặc Direct Connect phía AWS, gắn vào một VPC.' },
     { id: 'dx', kind: 'service', label: 'Direct Connect location', at: [-8.4, 4.5], info: 'Đường truyền riêng từ mạng của bạn tới AWS, không đi qua internet công cộng.' },
+    { id: 'remote', kind: 'user', label: 'Nhân viên từ xa', at: [-8.8, -4], info: 'Laptop cài VPN client dùng OpenVPN, ở nhà hoặc đang đi công tác.' },
+    { id: 'cvpn', kind: 'endpoint', label: 'Client VPN endpoint', at: [-6.2, -3.2], info: 'Đầu nhận phiên VPN do AWS quản lý, liên kết với subnet trong VPC.' },
   ],
   lessons: [
     {
@@ -620,6 +622,63 @@ Tiết kiệm 180 USD/tháng, không tốn gì thêm, chỉ sửa route table.
         { label: 'Rẻ: tải S3 qua gateway endpoint', path: ['ec2-a', 'gwep', 's3'], ok: true, note: 'Không phí endpoint, không phí NAT.' },
       ],
     },
+    {
+      id: 'client-vpn',
+      title: '11. AWS Client VPN: truy cập từ xa',
+      body: `
+
+## Hai loại VPN, đừng lẫn
+| | Client VPN | Site-to-Site VPN |
+|---|---|---|
+| Nối | **Từng người dùng** (laptop) vào mạng | **Cả mạng** văn phòng, data center vào AWS |
+| Giao thức | OpenVPN (TLS) | IPsec |
+| Phía khách | Phần mềm VPN client | Customer gateway device |
+
+**AWS Client VPN** là remote access VPN được quản lý: bạn không phải dựng và scale máy chủ VPN trên EC2.
+
+## Các mảnh cấu hình
+1. **Client VPN endpoint** trong cùng Region với VPC, kèm **client CIDR** (/12 đến /22, không trùng VPC, tạo xong không đổi được).
+2. **Target network association**: gắn subnet. Gắn subnet ở nhiều AZ để HA và tăng số phiên.
+3. **Authorization rule**: ai được tới mạng đích nào. Thiếu rule thì kết nối được VPN vẫn không vào được gì.
+4. **Route** trong route table của endpoint cho đích ngoài VPC.
+5. **Security group** của tài nguyên phải cho phép traffic từ security group của Client VPN.
+
+## Xác thực
+| Cách | Dựa trên |
+|---|---|
+| Mutual authentication | Chứng chỉ client |
+| Active Directory | User trong AD (qua AWS Directory Service) |
+| SAML federation | IdP, single sign-on |
+
+Server certificate trong **ACM** luôn bắt buộc. Kết hợp được mutual với AD hoặc SAML. Phân quyền theo nhóm cần AD hoặc SAML.
+
+## Full tunnel và split tunnel
+Mặc định **mọi** traffic của máy đi qua VPN (full tunnel). Bật **split-tunnel** thì chỉ traffic khớp route của endpoint mới đi qua, còn lại ra internet trực tiếp: giảm tải và giảm data transfer out.
+
+## Đi xa hơn một VPC
+Từ endpoint có thể tới VPC đã peering, on-premises (qua Site-to-Site VPN hoặc Direct Connect), hay internet qua IGW: mỗi đích cần **route** và **authorization rule**.
+
+## Ví dụ
+200 nhân viên cần vào ứng dụng nội bộ ở private subnet: endpoint gắn hai subnet ở hai AZ, client CIDR 10.100.0.0/16, đăng nhập SAML, rule chỉ cho nhóm kỹ thuật tới subnet quản trị.
+
+## Mẹo đề thi
+- "Nhân viên làm việc từ xa truy cập an toàn tài nguyên private, được quản lý" → Client VPN.
+- "Nối văn phòng cố định với VPC" → Site-to-Site VPN.
+- "Chỉ cần shell vào EC2, không mở cổng" → Session Manager, không cần VPN.
+
+## Bẫy thường gặp
+- Chọn Site-to-Site VPN cho người dùng di động không có gateway.
+- Chọn Client CIDR trùng VPC.
+- Quên authorization rule hoặc security group.
+`,
+      focus: ['remote', 'cvpn', 'ec2-a'],
+      adds: ['remote', 'cvpn'],
+      flows: [
+        { label: 'Laptop vào app qua Client VPN', path: ['remote', 'cvpn', 'ec2-a'], ok: true, note: 'Phiên được xác thực và có authorization rule cho VPC.' },
+        { label: 'Tới on-premises qua VPC', path: ['remote', 'cvpn', 'vgw', 'vpn', 'onprem'], ok: true, note: 'Cần thêm route và authorization rule cho CIDR on-premises.' },
+        { label: 'Đích không có authorization rule', path: ['remote', 'cvpn'], ok: false, note: 'Kết nối được VPN nhưng endpoint chặn traffic tới đích đó.' },
+      ],
+    },
   ],
   scenarios: [
     {
@@ -1010,6 +1069,42 @@ Tiết kiệm 180 USD/tháng, không tốn gì thêm, chỉ sửa route table.
         'Trong thời gian đó traffic được xử lý chéo AZ.',
         'Vẫn tính phí giờ theo mỗi AZ đang hoạt động.',
         'NAT gateway không gắn được security group.',
+      ],
+    },
+    {
+      id: 'vpc-q16',
+      domain: 1,
+      stem: 'Nhân viên ở nhà cần truy cập ứng dụng trong private subnet bằng tài khoản SSO của công ty (SAML). Muốn dịch vụ được quản lý. Chọn gì?',
+      options: [
+        'AWS Site-to-Site VPN tới từng máy laptop',
+        'Bastion host public chạy phần mềm VPN tự cài',
+        'AWS Client VPN với SAML federated authentication',
+        'Direct Connect riêng tới nhà của từng nhân viên',
+      ],
+      answer: [2],
+      why: [
+        'Sai: nối mạng với mạng, cần customer gateway device.',
+        'Sai: phải tự vận hành, vá lỗi và scale.',
+        'Đúng: remote access VPN được quản lý, đăng nhập qua IdP.',
+        'Sai: đường cáp riêng không dành cho người dùng cá nhân.',
+      ],
+    },
+    {
+      id: 'vpc-q17',
+      domain: 4,
+      stem: 'Công ty dùng Client VPN. Video call và web công cộng của nhân viên cũng đi qua VPC, làm tăng phí data transfer out. Sửa thế nào?',
+      options: [
+        'Gắn thêm subnet ở AZ khác vào endpoint để chia tải',
+        'Đổi sang client CIDR lớn hơn cho endpoint hiện tại',
+        'Thêm authorization rule cho 0.0.0.0/0 với mọi nhóm',
+        'Bật split-tunnel trên Client VPN endpoint',
+      ],
+      answer: [3],
+      why: [
+        'Sai: tăng HA và số phiên, traffic vẫn đi qua VPN.',
+        'Sai: chỉ tăng số địa chỉ, và không đổi được sau khi tạo.',
+        'Sai: càng cho phép internet đi qua VPN.',
+        'Đúng: chỉ traffic khớp route của endpoint đi qua tunnel.',
       ],
     },
   ],

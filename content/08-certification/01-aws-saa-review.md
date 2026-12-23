@@ -6,7 +6,7 @@ status: done
 # AWS SAA - Độ tin cậy của khoá học tương tác
 
 > [!summary] Tóm tắt 30 giây
-> - Đợt kiểm ngày 23/12/2026. Giải mù 257/257 câu khớp đáp án; sửa 13 chỗ (chủ yếu do AWS mới thay đổi hoặc diễn đạt thiếu điều kiện).
+> - Đợt kiểm ngày 23/12/2026. Giải mù 278/278 câu khớp đáp án; sửa 17 chỗ (chủ yếu do AWS mới thay đổi hoặc diễn đạt thiếu điều kiện).
 > - Đây **không phải kiểm định của con người**: người soạn và người kiểm đều là AI cùng loại, nên có thể cùng sai ở một chỗ.
 > - Nhiều chi tiết **chưa đối chiếu tài liệu**. Trước khi đi thi, tin tài liệu AWS chính thức hơn trang này.
 
@@ -16,7 +16,7 @@ status: done
 - [Đọc kết quả thế nào](#đọc-kết-quả-thế-nào)
 - [Đã sửa](#đã-sửa)
 - [Độ tin cậy theo phần](#độ-tin-cậy-theo-phần)
-- [Chủ đề trong exam guide còn thiếu](#chủ-đề-trong-exam-guide-còn-thiếu)
+- [Chủ đề đã bổ sung sau đợt kiểm đầu](#chủ-đề-đã-bổ-sung-sau-đợt-kiểm-đầu)
 - [Tham khảo](#tham-khảo)
 
 ## Cách đã kiểm
@@ -31,7 +31,7 @@ Chỉ áp dụng cho khoá học tương tác ở mục Certification. Các ghi 
 
 | Điều | Ý nghĩa |
 |---|---|
-| 257/257 khớp | Đáp án nhất quán, không có lỗi gõ nhầm rõ ràng. **Không** chứng minh mọi đáp án đúng. |
+| 278/278 khớp | Đáp án nhất quán, không có lỗi gõ nhầm rõ ràng. **Không** chứng minh mọi đáp án đúng. |
 | "Đã đối chiếu" | Đã mở trang AWS. Công cụ đọc trang trả bản tóm tắt, không phải lúc nào cũng nguyên văn. |
 | "Chưa xác minh" | Viết theo hiểu biết sẵn có. Có thể đúng nhưng chưa ai kiểm bằng tài liệu. |
 | Đơn giá trong ví dụ | Số minh hoạ hoặc giá một Region, không dùng để dự toán. |
@@ -53,6 +53,9 @@ Riêng đề thi thử, chỉ **17/65** câu được mở tài liệu để đ�
 | Bảo mật | App Runner đã đóng với khách mới |
 | S3 | Lời khuyên về đặt tên key và prefix |
 | Storage | Hardware Appliance ngừng bán; EBS Multi-AZ không gắn với một AZ |
+| Analytics và AI/ML | Một câu quiz về Lambda còn mơ hồ; tên hai tính năng Rekognition đã đóng |
+| HA và DR | License Manager: phạm vi theo dõi RDS chỉ gồm Oracle và Db2 |
+| Serverless | AWS Proton đã ngừng hỗ trợ từ 07/10/2026 |
 
 ## Độ tin cậy theo phần
 
@@ -75,12 +78,22 @@ Riêng đề thi thử, chỉ **17/65** câu được mở tài liệu để đ�
 
 Một vài mục dựa một phần vào nguồn thứ cấp hoặc chỉ thấy qua kết quả tìm kiếm: giá S3 Standard và Deep Archive, S3 Files, đổi tên AWS Transform MGN. Hai trang AWS còn mâu thuẫn nhau về giới hạn calculated health check của Route 53 (255 và 256).
 
-## Chủ đề trong exam guide còn thiếu
+## Chủ đề đã bổ sung sau đợt kiểm đầu
 
-Dò bằng từ khoá, chưa đọc đối chiếu từng task statement.
+Đã thêm bài hoặc mục cho các chủ đề trước đó chưa chặng nào đề cập, kèm 21 câu quiz:
 
-- **Được nêu đích danh trong task statement:** S3 Requester Pays, Amazon Comprehend, Amazon Polly.
-- **Có trong danh sách in-scope:** Elastic Beanstalk, ECS/EKS Anywhere, Rekognition, Textract, Transcribe, Translate, Lex, Client VPN, License Manager, Health Dashboard, Service Catalog, Managed Grafana và Prometheus, Data Exchange, Kinesis Video Streams.
+| Chặng | Bổ sung |
+|---|---|
+| Analytics, migration và AI/ML | Comprehend, Polly, Rekognition, Textract, Transcribe, Translate, Lex, SageMaker AI, Data Exchange, Data Pipeline, Device Farm, Kinesis Video Streams |
+| S3 | Requester Pays |
+| Serverless và container | Elastic Beanstalk, Serverless Application Repository, ECS Anywhere, EKS Anywhere, EKS Distro, Proton |
+| VPC | AWS Client VPN |
+| HA, DR và giám sát | AWS Health, Managed Service for Prometheus, Managed Grafana, Service Catalog, License Manager |
+
+> [!warning] Sẽ đổi trong thời gian gần
+> AWS Data Exchange không nhận subscriber mới sau **15/01/2027**. Câu quiz và bài học về dịch vụ này cần xem lại sau mốc đó.
+
+Chưa xác minh bằng tài liệu trong phần mới: chi tiết Polly, Transcribe, Translate, Lex; xác thực của Client VPN; một số chi tiết License Manager và Beanstalk. Việc phủ đủ mới được đối chiếu theo **tên dịch vụ**, chưa theo độ sâu từng task statement.
 
 ## Tham khảo
 

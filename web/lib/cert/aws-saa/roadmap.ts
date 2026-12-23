@@ -68,7 +68,7 @@ export const ROADMAP: RoadmapItem[] = [
   {
     id: 'decoupling',
     title: 'Kiến trúc loose coupling, serverless và container',
-    summary: 'SQS, SNS, EventBridge, Step Functions, API Gateway, Lambda, ECS, EKS, Fargate, event-driven và microservices.',
+    summary: 'SQS, SNS, EventBridge, Step Functions, API Gateway, Lambda, ECS, EKS, Fargate, event-driven, microservices, Elastic Beanstalk, ECS/EKS Anywhere.',
     domains: [2, 3],
     ready: true,
   },
@@ -82,14 +82,14 @@ export const ROADMAP: RoadmapItem[] = [
   {
     id: 'resilience',
     title: 'High availability, disaster recovery và giám sát',
-    summary: 'RPO, RTO, backup and restore, pilot light, warm standby, multi-site active/active, service quota, CloudWatch, X-Ray, CloudFormation.',
+    summary: 'RPO, RTO, backup and restore, pilot light, warm standby, multi-site active/active, service quota, CloudWatch, X-Ray, CloudFormation, AWS Health, Service Catalog, License Manager.',
     domains: [2],
     ready: true,
   },
   {
     id: 'analytics-migration',
-    title: 'Data ingestion, analytics và migration',
-    summary: 'Kinesis, Amazon MSK, Glue, Athena, Lake Formation, EMR, Redshift, Amazon Quick, DMS, Application Migration Service, DataSync.',
+    title: 'Data ingestion, analytics, migration và AI/ML',
+    summary: 'Kinesis, Amazon MSK, Glue, Athena, Lake Formation, EMR, Redshift, Amazon Quick, DMS, Application Migration Service, DataSync, Kinesis Video Streams, Data Exchange, Data Pipeline, Rekognition, Textract, Comprehend, Transcribe, Polly, Translate, Lex, SageMaker AI, Device Farm.',
     domains: [3, 4],
     ready: true,
   },

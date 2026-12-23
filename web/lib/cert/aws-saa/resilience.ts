@@ -30,6 +30,12 @@ export const STAGE: Stage = {
     { id: 'quota', kind: 'guard', label: 'Service Quotas', at: [7.5, 7], info: 'Giới hạn theo account và Region.' },
     { id: 'cw', kind: 'monitor', label: 'CloudWatch', at: [-4.65, 7.5], info: 'Metric, log, alarm, dashboard.' },
     { id: 'xray', kind: 'monitor', label: 'X-Ray', at: [-2.3, 7.5], info: 'Trace request đi qua các service.' },
+    { id: 'health', kind: 'monitor', label: 'Health Dashboard', at: [-6.3, -8.8], info: 'Sự kiện của AWS ảnh hưởng tới account và resource của bạn.' },
+    { id: 'dev', kind: 'user', label: 'Đội phát triển', at: [-8.8, -8.8], info: 'Người vận hành và triển khai hệ thống.' },
+    { id: 'amg', kind: 'monitor', label: 'Managed Grafana', at: [-4.65, 2.8], info: 'Dashboard Grafana được quản lý, đọc từ nhiều nguồn.' },
+    { id: 'amp', kind: 'monitor', label: 'Managed Prometheus', at: [-4.65, 5.2], info: 'Kho metric tương thích Prometheus cho container.' },
+    { id: 'catalog', kind: 'service', label: 'Service Catalog', at: [-4.65, -2.6], info: 'Danh mục sản phẩm hạ tầng đã được phê duyệt.' },
+    { id: 'licman', kind: 'guard', label: 'License Manager', at: [-4.65, 0.2], info: 'Theo dõi và giới hạn việc dùng license phần mềm.' },
   ],
   lessons: [
     {
@@ -521,6 +527,108 @@ CloudWatch alarm gửi SNS cho người trực, gọi Auto Scaling policy, hoặ
         { label: 'Trace request', path: ['ec2-b', 'xray'], ok: true, note: 'Thấy thời gian từng chặng gọi xuống.' },
       ],
     },
+    {
+      id: 'health-grafana',
+      title: '10. AWS Health, Prometheus và Grafana',
+      body: `
+
+## AWS Health Dashboard
+CloudWatch cho biết **ứng dụng của bạn** ra sao. **AWS Health** cho biết **phía AWS** có gì ảnh hưởng tới bạn: sự cố đang diễn ra, bảo trì theo lịch (ví dụ instance sắp phải khởi động lại), thay đổi cần chuẩn bị.
+
+- Dashboard có sẵn cho mọi khách hàng, không phải cấu hình, không phí.
+- Sự kiện đi vào **Amazon EventBridge** (không phí): rule gọi SNS, Lambda hay Systems Manager để báo hoặc tự xử lý.
+- **Organizational view** gom sự kiện của mọi account trong AWS Organizations, có thể uỷ quyền cho một account quản trị; sự kiện giữ tối đa 90 ngày.
+- Gọi **AWS Health API** cần gói support từ Business trở lên (Business Support+, Enterprise, Unified Operations).
+
+## Amazon Managed Service for Prometheus
+Dịch vụ giám sát **tương thích Prometheus** cho metric container: dùng nguyên data model và **PromQL**, không phải tự vận hành máy chủ Prometheus. Tự scale, dữ liệu nhân ra **3 AZ**, giữ mặc định **150 ngày** (tối đa 1.095). Nhận metric từ Amazon EKS và Kubernetes tự quản.
+
+## Amazon Managed Grafana
+Grafana được quản lý: tạo **workspace**, vẽ dashboard cho metric, log, trace từ nhiều nguồn (CloudWatch, Managed Prometheus, OpenSearch, X-Ray, nguồn bên thứ ba). Đăng nhập qua **IAM Identity Center** hoặc **SAML**; tính tiền theo người dùng hoạt động.
+
+Chia vai: **Prometheus lưu và truy vấn metric, Grafana hiển thị**.
+
+## Chọn công cụ nào
+| Đề mô tả | Đáp án |
+|---|---|
+| AWS sắp bảo trì phần cứng máy của tôi | AWS Health |
+| Đã dùng PromQL trên Kubernetes, không muốn tự quản | Managed Service for Prometheus |
+| Một dashboard gộp nhiều nguồn, đăng nhập SSO | Managed Grafana |
+| Alarm trên metric AWS service | CloudWatch |
+| Ai đã gọi API | CloudTrail |
+
+## Ví dụ
+Công ty 30 account muốn biết trước mọi đợt bảo trì: bật organizational view, rule EventBridge bắt sự kiện Health gửi SNS cho đội vận hành. Đội EKS muốn giữ dashboard Grafana cũ: chuyển metric sang Managed Prometheus và mở Managed Grafana.
+
+## Mẹo đề thi
+- "Tự động phản ứng khi AWS lên lịch bảo trì" → AWS Health + EventBridge.
+- "Open-source metrics, ít vận hành" → Managed Prometheus và Managed Grafana.
+
+## Bẫy thường gặp
+- Nghĩ Grafana tự thu metric: nó đọc từ nguồn dữ liệu.
+- Dùng trang trạng thái công khai để biết resource **của mình** bị ảnh hưởng.
+- Poll Health API khi chỉ cần EventBridge.
+`,
+      focus: ['health', 'amp', 'amg', 'cw'],
+      adds: ['health', 'dev', 'amg', 'amp'],
+      flows: [
+        { label: 'Báo bảo trì tới đội vận hành', path: ['health', 'dev'], ok: true, note: 'Qua rule EventBridge gửi SNS.' },
+        { label: 'Metric Prometheus lên dashboard', path: ['ec2-a', 'amp', 'amg'], ok: true, note: 'Kubernetes tự quản đẩy metric vào, Grafana truy vấn bằng PromQL.' },
+        { label: 'Grafana đọc CloudWatch', path: ['cw', 'amg'], ok: true, note: 'CloudWatch là một data source của workspace.' },
+      ],
+    },
+    {
+      id: 'catalog-license',
+      title: '11. Service Catalog và License Manager',
+      body: `
+
+## Service Catalog: tự phục vụ trong khuôn khổ
+Vấn đề: developer cần tự dựng database, web stack, nhưng không nên có quyền rộng trên mọi service. **AWS Service Catalog** cho quản trị viên đăng **product** (thường là CloudFormation template, hoặc Terraform) vào **portfolio**, cấp portfolio cho user, group, role; người dùng tự launch.
+
+| Khái niệm | Nghĩa |
+|---|---|
+| Product | Thứ có thể triển khai, có phiên bản |
+| Portfolio | Nhóm product kèm quyền truy cập |
+| Launch constraint | IAM role mà Service Catalog dùng để tạo resource |
+| Template constraint | Giới hạn giá trị tham số, ví dụ instance type |
+
+**Launch constraint** là điểm hay ra đề: end user chỉ cần quyền dùng Service Catalog, không cần quyền tạo RDS hay EC2. Portfolio chia sẻ được sang account khác và cả Organizations, bản nhập đồng bộ theo bản gốc.
+
+## License Manager: không vượt license
+Phần mềm Microsoft, Oracle, SAP, IBM tính license theo vCPU, core, socket hoặc số máy. **AWS License Manager** cho bạn khai báo luật, gắn vào **AMI**, launch template hoặc CloudFormation, rồi đếm khi instance chạy.
+
+- **Hard limit**: chặn launch khi hết license. **Soft limit**: chỉ cảnh báo.
+- Dùng được cho EC2 (cả Dedicated Hosts) và máy on-premises qua Systems Manager. Với RDS for Oracle/Db2 kiểu BYOL, nó cho theo dõi số vCPU đang dùng license.
+- Gom được nhiều account qua AWS Organizations.
+
+## Dễ nhầm
+| Nhu cầu | Dùng |
+|---|---|
+| Developer tự launch stack đã duyệt | Service Catalog |
+| Triển khai một bộ hạ tầng ra nhiều account | CloudFormation StackSets |
+| Đếm, giới hạn license BYOL | License Manager |
+| Phần cứng riêng để tính license theo socket/core | Dedicated Hosts (kèm License Manager) |
+| Chặn hẳn hành động ở cấp account | SCP |
+
+## Ví dụ
+Có 100 license SQL Server theo vCPU. Đặt hard limit 100 vCPU trên AMI: máy m5.4xlarge (16 vCPU) thứ bảy sẽ đẩy tổng lên 112 và bị từ chối launch.
+
+## Mẹo đề thi
+- "Chuẩn hoá sản phẩm, người dùng tự phục vụ, không cấp quyền rộng" → Service Catalog + launch constraint.
+- "Tránh vi phạm hợp đồng license khi scale" → License Manager hard limit.
+
+## Bẫy thường gặp
+- Tưởng License Manager cấp license hộ cho phần mềm BYOL: bạn vẫn phải mua và khai báo đúng.
+- Cấp PowerUser cho developer để họ dựng theo template mẫu.
+`,
+      focus: ['catalog', 'licman'],
+      adds: ['catalog', 'licman'],
+      flows: [
+        { label: 'Tự launch sản phẩm đã duyệt', path: ['dev', 'catalog', 'cfn'], ok: true, note: 'Service Catalog dùng launch role để CloudFormation tạo resource.' },
+        { label: 'Sản phẩm chưa được cấp', path: ['dev', 'catalog'], ok: false, note: 'Không nằm trong portfolio được cấp nên không launch được.' },
+        { label: 'Hết license: chặn launch', path: ['asg-dr', 'licman'], ok: false, note: 'Hard limit đã đạt. Nhớ tính license cho cả lúc scale ở DR.' },
+      ],
+    },
   ],
   scenarios: [
     {
@@ -773,6 +881,78 @@ CloudWatch alarm gửi SNS cho người trực, gọi Auto Scaling policy, hoặ
         'Đúng: không xoá được trước hạn.',
         'Replication chép cả thao tác phá hoại.',
         'Không bảo vệ backup.',
+      ],
+    },
+    {
+      id: 'resilience-q15',
+      domain: 2,
+      stem: 'Đội vận hành muốn tự động nhận thông báo khi AWS lên lịch bảo trì ảnh hưởng tới EC2 của mình. Cách ít vận hành nhất?',
+      options: [
+        'Rule EventBridge bắt sự kiện AWS Health rồi gửi SNS',
+        'Lambda đọc trang trạng thái công khai của AWS mỗi phút',
+        'CloudWatch alarm trên CPUUtilization của từng instance',
+        'AWS Config rule kiểm tra cấu hình instance mỗi ngày',
+      ],
+      answer: [0],
+      why: [
+        'Đúng: AWS Health đẩy sự kiện của account vào EventBridge.',
+        'Sai: phải tự viết và trang công khai không nói resource nào của bạn.',
+        'Sai: CPU không báo lịch bảo trì.',
+        'Sai: Config theo dõi cấu hình, không biết kế hoạch bảo trì của AWS.',
+      ],
+    },
+    {
+      id: 'resilience-q16',
+      domain: 1,
+      stem: 'Developer cần tự dựng stack RDS theo mẫu đã duyệt nhưng không được có quyền tạo RDS trực tiếp. Chọn gì?',
+      options: [
+        'Gửi CloudFormation template và cấp quyền rds:* cho developer',
+        'Service Catalog product kèm launch constraint dùng IAM role',
+        'CloudFormation StackSets do developer tự chạy khi cần dùng',
+        'SCP cho phép rds:CreateDBInstance trong account của đội',
+      ],
+      answer: [1],
+      why: [
+        'Sai: developer có quyền tạo trực tiếp, ngoài mẫu.',
+        'Đúng: resource được tạo bằng launch role, user chỉ cần quyền dùng catalog.',
+        'Sai: dùng để triển khai nhiều account, không giới hạn quyền kiểu này.',
+        'Sai: SCP không cấp quyền, chỉ đặt trần.',
+      ],
+    },
+    {
+      id: 'resilience-q17',
+      domain: 1,
+      stem: 'Công ty có số license Oracle BYOL giới hạn theo vCPU và phải chặn việc launch vượt số đó. Chọn gì?',
+      options: [
+        'AWS Budgets cảnh báo khi chi phí EC2 vượt ngưỡng đã đặt',
+        'Service Quotas giảm quota vCPU của toàn account xuống',
+        'AWS License Manager với hard limit gắn vào AMI',
+        'AWS Config rule đánh dấu instance dùng AMI Oracle',
+      ],
+      answer: [2],
+      why: [
+        'Sai: theo dõi tiền, không đếm license.',
+        'Sai: chặn cả workload không liên quan tới Oracle.',
+        'Đúng: đếm vCPU của máy chạy từ AMI đó và chặn khi hết.',
+        'Sai: phát hiện sau khi đã launch.',
+      ],
+    },
+    {
+      id: 'resilience-q18',
+      domain: 2,
+      stem: 'Đội chạy Kubernetes đang tự vận hành Prometheus và Grafana, muốn bỏ việc quản máy chủ nhưng giữ PromQL và dashboard. Chọn gì?',
+      options: [
+        'CloudWatch dashboard và viết lại mọi truy vấn metric',
+        'AWS X-Ray làm nơi lưu metric và vẽ dashboard',
+        'Amazon Quick đọc file metric xuất định kỳ ra S3',
+        'Managed Service for Prometheus kết hợp Managed Grafana',
+      ],
+      answer: [3],
+      why: [
+        'Sai: phải bỏ PromQL và làm lại dashboard.',
+        'Sai: X-Ray dành cho trace.',
+        'Sai: công cụ BI, không hợp giám sát vận hành.',
+        'Đúng: giữ nguyên PromQL và Grafana, AWS lo hạ tầng.',
       ],
     },
   ],

@@ -446,6 +446,15 @@ URL tạm thời ký bằng credential của bạn, cho người không có tài
 ## Ví dụ số
 Role của EC2 xoay credential sau vài giờ. Ký URL "hạn 7 ngày" bằng role đó: URL chết sớm khi credential hết hạn. Người dùng upload video 2 GB: backend ký URL, trình duyệt PUT thẳng vào S3, server không phải chuyển 2 GB qua mình.
 
+## Requester Pays
+Bình thường chủ bucket trả cả lưu trữ, request và data transfer. Bật **Requester Pays** thì **người tải trả phí request và phí tải dữ liệu**, chủ bucket vẫn trả **tiền lưu**. Hợp khi chia sẻ dataset lớn (dữ liệu địa lý, tham chiếu) cho account khác mà không muốn gánh phí tải.
+
+- Mọi request phải **xác thực**: truy cập ẩn danh không được phép.
+- Người gọi phải xác nhận chịu phí bằng header x-amz-request-payer (CLI: --request-payer).
+- Assume IAM role rồi gọi thì account sở hữu role đó bị tính tiền.
+- Requester restore object archive chỉ trả phí request, chủ bucket trả phí retrieval.
+- Request bị 403 phát ra từ chính account hoặc organization của chủ bucket thì chủ bucket trả.
+
 ## Mẹo đề thi
 - "Người dùng ngoài tải file riêng tư trong thời gian ngắn" → presigned URL.
 - "Chỉ cho truy cập từ VPC của công ty" → condition aws:SourceVpce trong bucket policy, hoặc access point giới hạn VPC.
@@ -804,6 +813,24 @@ File 20 GB, part 100 MiB cho khoảng 205 part. Đứt mạng ở part 150 chỉ
         'Sai: ACL khó quản hơn và đã là cách cũ.',
         'Sai: vi phạm least privilege.',
         'Đúng: chia policy theo access point, dữ liệu vẫn một bản.',
+      ],
+    },
+    {
+      id: 's3-q15',
+      domain: 4,
+      stem: 'Viện nghiên cứu chia sẻ bộ dữ liệu bản đồ 200 TB trong S3 cho các trường có account AWS riêng. Viện chỉ muốn trả tiền lưu trữ. Làm gì?',
+      options: [
+        'Bật Requester Pays và cấp quyền đọc cho account của các trường',
+        'Phát presigned URL do viện ký cho từng file và gửi cho các trường',
+        'Mở bucket public cho mọi người và bật Requester Pays để họ tự trả',
+        'Replicate toàn bộ dữ liệu sang một bucket riêng cho từng trường',
+      ],
+      answer: [0],
+      why: [
+        'Đúng: người tải trả request và data transfer, viện trả lưu trữ.',
+        'Sai: request ký bằng credential của viện thì viện vẫn là bên chịu phí.',
+        'Sai: bucket Requester Pays không cho truy cập ẩn danh.',
+        'Sai: viện phải trả thêm nhiều bản lưu và phí replication.',
       ],
     },
   ],
