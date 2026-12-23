@@ -29,6 +29,17 @@ const pages = [];
 const assets = {};
 const used = new Set();
 const unique = (s) => { let r = s, i = 2; while (used.has(r)) r = `${s}-${i++}`; used.add(r); return r; };
+const NAMES = {
+  dsa: 'Cấu trúc dữ liệu & giải thuật', git: 'Git', oop: 'OOP', javascript: 'JavaScript', typescript: 'TypeScript', go: 'Go',
+  angular: 'Angular', react: 'React', nextjs: 'Next.js', rxjs: 'RxJS', 'seo-performance': 'SEO & Performance',
+  'state-management': 'State management', interview: 'Phỏng vấn', interview_sql: 'SQL phỏng vấn', nestjs: 'NestJS',
+  nodejs: 'Node.js', auth: 'Authentication', streams: 'Stream', general: 'Tổng quan', sql: 'SQL', mongodb: 'MongoDB',
+  redis: 'Redis', ddd: 'Domain-Driven Design', kafka: 'Kafka', mqtt: 'MQTT', diagram: 'Diagram', docker: 'Docker',
+  kubernetes: 'Kubernetes', nginx: 'Nginx', ftps: 'FTPS', aws: 'AWS', 'kafka-study-pack': 'Kafka chuyên sâu',
+  'postgres-study-pack': 'PostgreSQL chuyên sâu', 'aws-saa-study-pack': 'AWS SAA', sql_practice_queries: 'Bài tập SQL',
+};
+const pretty = (d) => NAMES[d] ?? d.replace(/^\d+[-. ]+/, '').replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
 const collator = new Intl.Collator('vi', { numeric: true });
 
 for (const file of walk(ROOT).sort(collator.compare)) {
@@ -54,8 +65,9 @@ for (const file of walk(ROOT).sort(collator.compare)) {
     body = '```' + path.extname(name).slice(1) + '\n' + raw + '\n```';
   }
   const h1 = isDoc && body.match(/^\s*#\s+(.+)$/m);
-  const title = String(data.title ?? (name.toLowerCase() === 'readme.md' && h1 ? h1[1] : name.replace(isDoc ? DOC : /$^/, '')))
-    .replace(/[*`]/g, '').trim();
+  const fileTitle = name.replace(isDoc ? DOC : /$^/, '');
+  const title = String(data.title ?? (h1 ? h1[1] : fileTitle))
+    .replace(/[*`\\]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim() || fileTitle;
   const parts = rel.replace(DOC, '').split('/');
   const slug = unique(parts.map(slugify).join('/'));
   pages.push({ rel, slug, title, hidden: SKIP.test(name), done: data.status === 'done', body, hasH1: /^\s*#\s/.test(body) });
@@ -67,7 +79,7 @@ for (const p of pages.filter((x) => !x.hidden)) {
   let level = tree;
   dirs.forEach((d, i) => {
     let node = level.find((n) => n.dir === d);
-    if (!node) level.push((node = { dir: d, title: (i === 0 && LABELS[d]) || d, children: [] }));
+    if (!node) level.push((node = { dir: d, title: (i === 0 && LABELS[d]) || pretty(d), children: [] }));
     level = node.children;
   });
   level.push({ title: p.title, slug: p.slug, done: p.done });

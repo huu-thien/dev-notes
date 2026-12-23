@@ -1,4 +1,5 @@
 'use client';
+import { Moon, Sun } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
 
 const subscribe = (cb: () => void) => {
@@ -14,7 +15,7 @@ export function ThemeToggle() {
   const dark = useDarkMode();
   return (
     <button
-      className="btn"
+      className="icon-btn"
       aria-label="Đổi giao diện sáng/tối"
       onClick={() => {
         const next = !dark;
@@ -22,7 +23,7 @@ export function ThemeToggle() {
         localStorage.setItem('theme', next ? 'dark' : 'light');
       }}
     >
-      {dark ? '☀️' : '🌙'}
+      {dark ? <Sun size={18} /> : <Moon size={18} />}
     </button>
   );
 }
