@@ -248,8 +248,14 @@ details[open] > summary.callout-title::after { content: '－'; }
 .pager { justify-content: space-between; margin-top: 1.4rem; }
 .pager .btn, .chips .btn { display: inline-flex; align-items: center; gap: .3rem; }
 .stage-grid { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); }
+.splitter { display: none; }
 @media (min-width: 80rem) {
-  .stage-grid { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .stage-grid { grid-template-columns: minmax(0, var(--split)) 1.5rem minmax(0, var(--rest)); gap: 0; }
+  .splitter { display: flex; justify-content: center; align-self: stretch; cursor: col-resize; touch-action: none; }
+  .splitter::before { content: ''; position: sticky; top: calc(50vh - 2rem); width: 4px; height: 5rem; border-radius: 99px; background: var(--line); transition: background .15s, height .15s; }
+  .splitter:hover::before, .splitter:focus-visible::before, .dragging .splitter::before { background: var(--accent); height: 8rem; }
+  .splitter:focus-visible { outline: none; }
+  .dragging { cursor: col-resize; user-select: none; }
   .stage-scene { position: sticky; top: 4.5rem; align-self: start; max-height: calc(100vh - 5rem); overflow-y: auto; scrollbar-width: thin; }
 }
 .scene-box { position: relative; isolation: isolate; height: min(70vh, 40rem); border: 1px solid var(--line); border-radius: 1rem; overflow: hidden; background: radial-gradient(ellipse at 50% 0, var(--accent-soft), var(--surface) 70%); touch-action: none; }

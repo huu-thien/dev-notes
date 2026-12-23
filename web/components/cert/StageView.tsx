@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import type { Stage } from '@/lib/cert/types';
 import { useProgress } from './progress';
 import Quiz from './Quiz';
+import Splitter from './Splitter';
 
 // WebGL chỉ có ở trình duyệt.
 const Scene3D = dynamic(() => import('./Scene3D'), { ssr: false, loading: () => <p className="scene-wait">Đang dựng sa bàn 3D…</p> });
@@ -61,8 +62,8 @@ export default function StageView({ courseId, stage }: { courseId: string; stage
         ))}
       </div>
 
-      <div className="stage-grid">
-        <div className="stage-scene">
+      <Splitter
+        left={<div className="stage-scene">
           <div className="scene-box">
             <Scene3D key={view} nodes={stage.nodes} visible={visible} playing={playing}
               focus={tab === 'lesson' ? lesson.focus : tab === 'scenario' ? involved : []} failed={tab === 'scenario' ? current?.failed ?? [] : []}
@@ -91,9 +92,8 @@ export default function StageView({ courseId, stage }: { courseId: string; stage
               <p className={flow?.ok ? 'flow-note ok' : 'flow-note no'}>{flow?.note}</p>
             </div>
           )}
-        </div>
-
-        <div className="stage-text">
+        </div>}
+        right={<div className="stage-text">
           {tab === 'lesson' && (
             <>
               <ol className="steps">
@@ -137,8 +137,8 @@ export default function StageView({ courseId, stage }: { courseId: string; stage
             <Quiz courseId={courseId} questions={stage.quiz}
               onDone={(correct, total) => update((p) => ({ ...p, quiz: { ...p.quiz, [stage.id]: { correct, total } } }))} />
           )}
-        </div>
-      </div>
+        </div>}
+      />
     </div>
   );
 }
