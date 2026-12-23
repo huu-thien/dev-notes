@@ -1,0 +1,103 @@
+// Lộ trình học SAA-C03, tự sắp xếp từ exam guide (các Task Statement 1.1 - 4.4), tra ngày 2026-12-23.
+import type { RoadmapItem } from '../types';
+
+export const ROADMAP: RoadmapItem[] = [
+  {
+    id: 'foundations',
+    title: 'Nền tảng: Region, AZ, Well-Architected',
+    summary: 'Region, Availability Zone, edge location, shared responsibility model và cách đọc câu hỏi theo tiêu chí secure, resilient, high-performing, cost-optimized.',
+    domains: [1, 2],
+    ready: false,
+  },
+  {
+    id: 'iam',
+    title: 'IAM và quản trị nhiều account',
+    summary: 'IAM user, group, role, policy, STS, cross-account access, federation, IAM Identity Center, AWS Organizations, SCP, Control Tower, resource policy.',
+    domains: [1],
+    ready: false,
+  },
+  {
+    id: 'vpc',
+    title: 'Mạng: VPC và kết nối',
+    summary: 'CIDR, subnet, route table, Internet Gateway, NAT, security group, NACL, VPC endpoint, peering, Transit Gateway, VPN, Direct Connect, HA và chi phí mạng.',
+    domains: [1, 2, 3, 4],
+    ready: true,
+  },
+  {
+    id: 'compute',
+    title: 'Compute: EC2 và cách mua',
+    summary: 'Instance family và size, AMI, user data, placement group, hibernation, On-Demand, Reserved Instances, Savings Plans, Spot, Outposts.',
+    domains: [3, 4],
+    ready: false,
+  },
+  {
+    id: 'scaling',
+    title: 'Load balancing và Auto Scaling',
+    summary: 'ALB, NLB, Gateway Load Balancer, health check, target group, EC2 Auto Scaling, scaling policy, thiết kế stateless.',
+    domains: [2, 3, 4],
+    ready: false,
+  },
+  {
+    id: 's3',
+    title: 'Object storage: Amazon S3',
+    summary: 'Storage class, lifecycle, versioning, replication, Object Lock, encryption, bucket policy, presigned URL, tối ưu hiệu năng upload và download.',
+    domains: [1, 3, 4],
+    ready: false,
+  },
+  {
+    id: 'storage',
+    title: 'Block, file, hybrid storage và backup',
+    summary: 'EBS volume type, instance store, EFS, Amazon FSx, Storage Gateway, DataSync, Transfer Family, AWS Backup.',
+    domains: [2, 3, 4],
+    ready: false,
+  },
+  {
+    id: 'database',
+    title: 'Database và caching',
+    summary: 'RDS Multi-AZ, read replica, Aurora, Aurora Serverless, RDS Proxy, DynamoDB, DAX, ElastiCache, Redshift và các purpose-built database.',
+    domains: [2, 3, 4],
+    ready: false,
+  },
+  {
+    id: 'edge',
+    title: 'DNS và edge: Route 53, CloudFront, Global Accelerator',
+    summary: 'Routing policy, health check, DNS failover, caching tại edge, origin access control, anycast IP.',
+    domains: [2, 3, 4],
+    ready: false,
+  },
+  {
+    id: 'decoupling',
+    title: 'Kiến trúc loose coupling, serverless và container',
+    summary: 'SQS, SNS, EventBridge, Step Functions, API Gateway, Lambda, ECS, EKS, Fargate, event-driven và microservices.',
+    domains: [2, 3],
+    ready: false,
+  },
+  {
+    id: 'security',
+    title: 'Bảo vệ dữ liệu và ứng dụng',
+    summary: 'KMS, CloudHSM, ACM, Secrets Manager, WAF, Shield, Network Firewall, GuardDuty, Inspector, Macie, Cognito, CloudTrail, Config.',
+    domains: [1],
+    ready: false,
+  },
+  {
+    id: 'resilience',
+    title: 'High availability, disaster recovery và giám sát',
+    summary: 'RPO, RTO, backup and restore, pilot light, warm standby, multi-site active/active, service quota, CloudWatch, X-Ray, CloudFormation.',
+    domains: [2],
+    ready: false,
+  },
+  {
+    id: 'analytics-migration',
+    title: 'Data ingestion, analytics và migration',
+    summary: 'Kinesis, Amazon MSK, Glue, Athena, Lake Formation, EMR, Redshift, Amazon Quick, DMS, Application Migration Service, DataSync.',
+    domains: [3, 4],
+    ready: false,
+  },
+  {
+    id: 'cost-exam',
+    title: 'Tối ưu chi phí và luyện đề',
+    summary: 'Cost Explorer, AWS Budgets, Cost and Usage Report, cost allocation tag, Compute Optimizer, ôn tổng hợp và thi thử 65 câu trong 130 phút.',
+    domains: [4],
+    ready: false,
+  },
+];

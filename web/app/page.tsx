@@ -21,7 +21,7 @@ export default function Home() {
           const first = items.find((p) => p.done) ?? items[0];
           const { icon: Icon, color } = TOPICS[t.dir];
           return (
-            <Link key={t.dir} href={`/notes/${first.slug}/`} className="card" style={{ '--c': color } as CSSProperties}>
+            <Link key={t.dir} href={t.children.find((c: any) => c.href)?.href ?? `/notes/${first.slug}/`} className="card" style={{ '--c': color } as CSSProperties}>
               <span className="card-icon"><Icon size={20} /></span>
               <b>{t.title}</b>
               <small>{t.children.filter((c: any) => c.dir).map((c: any) => c.title).join(' · ')}</small>

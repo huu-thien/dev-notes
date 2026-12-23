@@ -1,0 +1,144 @@
+'use client';
+import { CheckCircle2, ChevronLeft, ChevronRight, Pause, Play, RotateCcw } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { useMemo, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import type { Stage } from '@/lib/cert/types';
+import { useProgress } from './progress';
+import Quiz from './Quiz';
+
+// WebGL chỉ có ở trình duyệt.
+const Scene3D = dynamic(() => import('./Scene3D'), { ssr: false, loading: () => <p className="scene-wait">Đang dựng sa bàn 3D…</p> });
+
+const Md = ({ children }: { children: string }) => (
+  <div className="prose-cert"><ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown></div>
+);
+
+type Tab = 'lesson' | 'scenario' | 'quiz';
+
+export default function StageView({ stage }: { stage: Stage }) {
+  const { progress, update } = useProgress();
+  const [tab, setTab] = useState<Tab>('lesson');
+  const [li, setLi] = useState(0);
+  const [si, setSi] = useState(0);
+  const [step, setStep] = useState(0);
+  const [fi, setFi] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [selected, setSelected] = useState<string>();
+  const [view, setView] = useState(0);
+
+  const lesson = stage.lessons[li];
+  const scenario = stage.scenarios[si];
+  const current = scenario?.steps[step];
+  const flows = tab === 'scenario' ? current?.flows ?? [] : lesson.flows;
+  const flow = tab === 'quiz' ? undefined : flows[fi] ?? flows[0];
+
+  // Sa bàn lớn dần theo bài học; ở kịch bản và câu hỏi thì hiện đầy đủ.
+  const visible = useMemo(() => {
+    const hidden = new Set(tab === 'lesson' ? stage.lessons.slice(li + 1).flatMap((l) => l.adds) : []);
+    return new Set(stage.nodes.map((n) => n.id).filter((id) => !hidden.has(id)));
+  }, [stage, tab, li]);
+
+  // Ở kịch bản chỉ làm nổi những khối có mặt trong kịch bản đang xem.
+  const involved = scenario?.steps.flatMap((s) => [...s.failed, ...s.flows.flatMap((f) => f.path)]) ?? [];
+
+  const picked = stage.nodes.find((n) => n.id === selected && visible.has(n.id));
+  const key = (id: string) => `${stage.id}/${id}`;
+  const go = (next: Tab) => { setTab(next); setFi(0); setStep(0); setSelected(undefined); };
+  const openLesson = (i: number) => { setLi(i); setFi(0); setSelected(undefined); };
+  const finishLesson = () => {
+    update((p) => ({ ...p, lessons: [...new Set([...p.lessons, key(lesson.id)])] }));
+    if (li < stage.lessons.length - 1) openLesson(li + 1);
+    else go('scenario');
+  };
+
+  return (
+    <div className="stage">
+      <div className="stage-tabs" role="tablist">
+        {([['lesson', `Bài học (${stage.lessons.length})`], ['scenario', `Kịch bản (${stage.scenarios.length})`], ['quiz', `Câu hỏi (${stage.quiz.length})`]] as const).map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'btn on' : 'btn'} onClick={() => go(id)}>{label}</button>
+        ))}
+      </div>
+
+      <div className="stage-grid">
+        <div className="stage-scene">
+          <div className="scene-box">
+            <Scene3D key={view} nodes={stage.nodes} visible={visible} playing={playing}
+              focus={tab === 'lesson' ? lesson.focus : tab === 'scenario' ? involved : []} failed={tab === 'scenario' ? current?.failed ?? [] : []}
+              flow={flow} selected={selected} onSelect={setSelected} />
+            <div className="scene-tools">
+              <button className="icon-btn" aria-label={playing ? 'Tạm dừng' : 'Chạy'} onClick={() => setPlaying(!playing)}>
+                {playing ? <Pause size={15} /> : <Play size={15} />}
+              </button>
+              <button className="icon-btn" aria-label="Về góc nhìn ban đầu" onClick={() => setView(view + 1)}><RotateCcw size={15} /></button>
+            </div>
+          </div>
+          <p className="hint">Kéo để xoay, lăn chuột để phóng to, bấm vào khối để xem giải thích.</p>
+          {picked && (
+            <div className="panel info">
+              <h4>{picked.label}</h4>
+              <Md>{picked.info}</Md>
+            </div>
+          )}
+          {tab !== 'quiz' && flows.length > 0 && (
+            <div className="panel">
+              <div className="chips">
+                {flows.map((f, i) => (
+                  <button key={f.label} className={f === flow ? 'btn on' : 'btn'} onClick={() => setFi(i)}>{f.ok ? '✓' : '✕'} {f.label}</button>
+                ))}
+              </div>
+              <p className={flow?.ok ? 'flow-note ok' : 'flow-note no'}>{flow?.note}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="stage-text">
+          {tab === 'lesson' && (
+            <>
+              <ol className="steps">
+                {stage.lessons.map((l, i) => (
+                  <li key={l.id}>
+                    <button className={i === li ? 'step active' : 'step'} onClick={() => openLesson(i)}>
+                      {progress.lessons.includes(key(l.id)) ? <CheckCircle2 size={14} /> : null}
+                      {l.title}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              <h2>{lesson.title}</h2>
+              <Md>{lesson.body}</Md>
+              <div className="pager">
+                <button className="btn" disabled={li === 0} onClick={() => openLesson(li - 1)}><ChevronLeft size={14} /> Bài trước</button>
+                <button className="btn on" onClick={finishLesson}>Đã hiểu, sang tiếp <ChevronRight size={14} /></button>
+              </div>
+            </>
+          )}
+
+          {tab === 'scenario' && scenario && (
+            <>
+              <div className="chips">
+                {stage.scenarios.map((s, i) => (
+                  <button key={s.id} className={i === si ? 'btn on' : 'btn'} onClick={() => { setSi(i); setStep(0); setFi(0); }}>{s.title}</button>
+                ))}
+              </div>
+              <h2>{scenario.title}</h2>
+              <Md>{scenario.question}</Md>
+              <div className="chips">
+                {scenario.steps.map((s, i) => (
+                  <button key={s.label} className={i === step ? 'btn on' : 'btn'} onClick={() => { setStep(i); setFi(0); }}>{i + 1}. {s.label}</button>
+                ))}
+              </div>
+              <div className="panel"><Md>{current.explanation}</Md></div>
+            </>
+          )}
+
+          {tab === 'quiz' && (
+            <Quiz questions={stage.quiz}
+              onDone={(correct, total) => update((p) => ({ ...p, quiz: { ...p.quiz, [stage.id]: { correct, total } } }))} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

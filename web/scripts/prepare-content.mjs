@@ -14,7 +14,7 @@ const ASSET = /\.(png|jpe?g|gif|webp|avif|svg|pdf)$/i;
 const LABELS = {
   '01-fundamentals': 'Nền tảng', '02-languages': 'Ngôn ngữ', '03-frontend': 'Frontend',
   '04-backend': 'Backend', '05-database': 'Database', '06-architecture': 'Kiến trúc',
-  '07-devops-cloud': 'DevOps & Cloud',
+  '07-devops-cloud': 'DevOps & Cloud', '08-certification': 'Certification',
 };
 
 export const slugify = (s) =>
@@ -95,6 +95,9 @@ for (const p of pages.filter((x) => !x.hidden)) {
   });
   level.push({ title: p.title, slug: p.slug, done: p.done });
 }
+
+// Trang học tương tác nằm ngoài content/, gắn vào đầu mục Certification.
+tree.find((n) => n.dir === '08-certification')?.children.unshift({ title: 'Học tương tác AWS SAA', href: '/certification/aws-saa/' });
 
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, 'pages.json'), JSON.stringify(pages));

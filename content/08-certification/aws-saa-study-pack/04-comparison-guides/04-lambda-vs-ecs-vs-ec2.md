@@ -260,8 +260,8 @@ Bị giới hạn bởi concurrency quota, và có thể làm sập database ho�
 
 ## Xem tiếp / Liên kết liên quan
 
-- [Docker concepts](../../docker/01-docker-concepts.md)
-- [Kubernetes](../../kubernetes/01-k8s.md)
+- [Docker concepts](../../../07-devops-cloud/docker/01-docker-concepts.md)
+- [Kubernetes](../../../07-devops-cloud/kubernetes/01-k8s.md)
 - [Cost Optimization](../03-architecture-patterns/05-cost-optimization.md)
 
 ← [SQS vs SNS vs EventBridge](./03-sqs-vs-sns-vs-eventbridge.md) · [CloudFront vs Route 53 vs Global Accelerator](./05-cloudfront-vs-route53-vs-global-accelerator.md) →

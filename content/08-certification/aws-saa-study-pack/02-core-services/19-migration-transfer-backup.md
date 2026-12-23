@@ -70,7 +70,7 @@ Tính năng replicate không cần agent sẽ ngừng hỗ trợ 15/12/2027. Cù
 
 ### Transfer Family
 
-Endpoint được quản lý cho **SFTP, FTPS, FTP, AS2** và web app, dữ liệu nằm ở **S3 hoặc EFS**, xác thực bằng user tự quản, Directory Service hoặc IdP riêng. Đối tác giữ nguyên client. FTP chỉ nên trong VPC vì không mã hoá. Xem [FTPS](../../ftps/01-ftps.md).
+Endpoint được quản lý cho **SFTP, FTPS, FTP, AS2** và web app, dữ liệu nằm ở **S3 hoặc EFS**, xác thực bằng user tự quản, Directory Service hoặc IdP riêng. Đối tác giữ nguyên client. FTP chỉ nên trong VPC vì không mã hoá. Xem [FTPS](../../../07-devops-cloud/ftps/01-ftps.md).
 
 ### Snow Family và Data Transfer Terminal
 

@@ -86,7 +86,7 @@ Task 4.1 đến 4.4 đều yêu cầu biết cost allocation tags, multi-account
 
 ## 7. Ngoài phạm vi
 
-Exam guide liệt kê ngoài phạm vi, ví dụ: AWS CDK, CodeBuild, CodeCommit, CodeDeploy, CloudShell, Lightsail, toàn bộ dịch vụ IoT, Elemental media, Braket, Ground Station. Không cần học cho SAA, nhưng vẫn hữu ích khi làm việc (xem [tổng quan AWS](../../aws/01-aws.md)).
+Exam guide liệt kê ngoài phạm vi, ví dụ: AWS CDK, CodeBuild, CodeCommit, CodeDeploy, CloudShell, Lightsail, toàn bộ dịch vụ IoT, Elemental media, Braket, Ground Station. Không cần học cho SAA, nhưng vẫn hữu ích khi làm việc (xem [tổng quan AWS](../../../07-devops-cloud/aws/01-aws.md)).
 
 Danh sách in-scope là "không đầy đủ và có thể thay đổi". Nó còn chứa tên dịch vụ đã ngừng nhận khách mới hoặc ngừng hỗ trợ: biết nó giải bài toán gì, nhưng đừng đề xuất cho hệ thống mới.
 

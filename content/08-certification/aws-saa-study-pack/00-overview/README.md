@@ -27,7 +27,7 @@ flowchart LR
 Ngay trước ngày thi, đọc lại bài 3 và bài 4.
 
 > [!question]- Mới đi làm, chưa dùng AWS bao giờ, bắt đầu từ đâu?
-> Đọc [tổng quan AWS](../../aws/01-aws.md) để có bức tranh chung, rồi theo lịch 60 ngày trong [roadmap](./00-study-roadmap.md).
+> Đọc [tổng quan AWS](../../../07-devops-cloud/aws/01-aws.md) để có bức tranh chung, rồi theo lịch 60 ngày trong [roadmap](./00-study-roadmap.md).
 
 ## Tham khảo
 
@@ -36,4 +36,4 @@ Ngay trước ngày thi, đọc lại bài 3 và bài 4.
 
 ---
 
-[← Tổng quan AWS](../../aws/01-aws.md) | [Study roadmap →](./00-study-roadmap.md) · [Study pack](../README.md)
+[← Tổng quan AWS](../../../07-devops-cloud/aws/01-aws.md) | [Study roadmap →](./00-study-roadmap.md) · [Study pack](../README.md)

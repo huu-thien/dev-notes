@@ -209,7 +209,7 @@ Timeout thường là firewall hoặc route. `Connection refused` thường là 
 - [VPC CIDR blocks](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-cidr-blocks.html)
 - [Subnet sizing](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html)
 - [RFC 1918](https://www.rfc-editor.org/rfc/rfc1918)
-- [Networking trong repo (Linux, mạng)](../../networking/01-networking.md)
+- [Networking trong repo (Linux, mạng)](../../../07-devops-cloud/networking/01-networking.md)
 
 ---
 

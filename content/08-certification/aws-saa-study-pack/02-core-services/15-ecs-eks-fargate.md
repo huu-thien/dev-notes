@@ -41,7 +41,7 @@ flowchart LR
     EKS --> HY[Hybrid Nodes tại chỗ]
 ```
 
-Kiến thức Docker và Kubernetes nền: [Docker](../../docker/01-docker-concepts.md), [Kubernetes](../../kubernetes/01-k8s.md).
+Kiến thức Docker và Kubernetes nền: [Docker](../../../07-devops-cloud/docker/01-docker-concepts.md), [Kubernetes](../../../07-devops-cloud/kubernetes/01-k8s.md).
 
 ## 2. Amazon ECR
 

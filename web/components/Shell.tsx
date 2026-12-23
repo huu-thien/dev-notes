@@ -8,18 +8,19 @@ import Search from './Search';
 import { ThemeToggle } from './theme';
 import { TOPICS } from './topics';
 
-type Node = { title: string; dir?: string; slug?: string; done?: boolean; children?: Node[] };
+type Node = { title: string; dir?: string; slug?: string; href?: string; done?: boolean; children?: Node[] };
 
 const contains = (node: Node, path: string): boolean =>
-  node.slug ? path === `/notes/${node.slug}/` : !!node.children?.some((c) => contains(c, path));
+  node.href ? path.startsWith(node.href)
+    : node.slug ? path === `/notes/${node.slug}/` : !!node.children?.some((c) => contains(c, path));
 
 function Tree({ nodes, path, onPick }: { nodes: Node[]; path: string; onPick: () => void }) {
   return (
     <ul>
       {nodes.map((n) =>
-        n.slug ? (
-          <li key={n.slug}>
-            <Link href={`/notes/${n.slug}/`} onClick={onPick} className={contains(n, path) ? 'nav-link active' : 'nav-link'}>
+        n.slug || n.href ? (
+          <li key={n.slug ?? n.href}>
+            <Link href={n.href ?? `/notes/${n.slug}/`} onClick={onPick} className={contains(n, path) ? 'nav-link active' : 'nav-link'}>
               <span>{n.title}</span>
               {n.done && <span className="dot" title="Đã viết lại" />}
             </Link>

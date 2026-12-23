@@ -54,23 +54,23 @@ flowchart TD
 - **Availability Zone (AZ)**: một hoặc nhiều data center tách biệt về điện và mạng trong Region, nối với nhau bằng đường độ trễ thấp. Chạy từ 2 AZ trở lên để chịu được sự cố một AZ.
 - **Edge location**: điểm gần người dùng cho CloudFront, Route 53, Global Accelerator.
 
-Chi tiết: [global infrastructure](../aws-saa-study-pack/01-foundation/01-global-infrastructure.md).
+Chi tiết: [global infrastructure](../../08-certification/aws-saa-study-pack/01-foundation/01-global-infrastructure.md).
 
 ## 3. Bản đồ dịch vụ chính
 
 | Nhóm | Dịch vụ | Dùng để | Bài sâu |
 |---|---|---|---|
-| Compute | EC2 | Máy chủ ảo, chọn OS và instance type | [EC2](../aws-saa-study-pack/02-core-services/01-ec2.md) |
-| Compute | Lambda | Chạy code theo sự kiện, không quản lý server | [Lambda](../aws-saa-study-pack/02-core-services/09-lambda.md) |
-| Container | ECS, EKS, Fargate, ECR | Chạy và lưu image Docker | [Containers](../aws-saa-study-pack/02-core-services/15-ecs-eks-fargate.md) |
-| Storage | S3, EBS, EFS | Object, ổ đĩa, file share | [S3](../aws-saa-study-pack/02-core-services/03-s3.md), [EBS/EFS](../aws-saa-study-pack/02-core-services/02-ebs-efs-fsx.md) |
-| Database | RDS, Aurora, DynamoDB, ElastiCache | Quan hệ, key-value, cache | [RDS](../aws-saa-study-pack/02-core-services/04-rds-aurora.md), [DynamoDB](../aws-saa-study-pack/02-core-services/05-dynamodb.md) |
-| Network | VPC, Route 53, ELB, CloudFront | Mạng riêng, DNS, cân bằng tải, CDN | [VPC](../aws-saa-study-pack/02-core-services/06-vpc.md), [CloudFront](../aws-saa-study-pack/02-core-services/12-cloudfront.md) |
-| Messaging | SQS, SNS, EventBridge | Tách rời các thành phần | [Messaging](../aws-saa-study-pack/02-core-services/11-sqs-sns-eventbridge.md) |
-| Bảo mật | IAM, KMS, WAF, Shield | Quyền, khoá mã hoá, lọc web, chống DDoS | [Security](../aws-saa-study-pack/02-core-services/17-security-identity-services.md) |
-| Vận hành | CloudWatch, CloudTrail, Config | Metric/log, audit API, lịch sử cấu hình | [Monitoring](../aws-saa-study-pack/02-core-services/13-cloudwatch-cloudtrail-config.md) |
+| Compute | EC2 | Máy chủ ảo, chọn OS và instance type | [EC2](../../08-certification/aws-saa-study-pack/02-core-services/01-ec2.md) |
+| Compute | Lambda | Chạy code theo sự kiện, không quản lý server | [Lambda](../../08-certification/aws-saa-study-pack/02-core-services/09-lambda.md) |
+| Container | ECS, EKS, Fargate, ECR | Chạy và lưu image Docker | [Containers](../../08-certification/aws-saa-study-pack/02-core-services/15-ecs-eks-fargate.md) |
+| Storage | S3, EBS, EFS | Object, ổ đĩa, file share | [S3](../../08-certification/aws-saa-study-pack/02-core-services/03-s3.md), [EBS/EFS](../../08-certification/aws-saa-study-pack/02-core-services/02-ebs-efs-fsx.md) |
+| Database | RDS, Aurora, DynamoDB, ElastiCache | Quan hệ, key-value, cache | [RDS](../../08-certification/aws-saa-study-pack/02-core-services/04-rds-aurora.md), [DynamoDB](../../08-certification/aws-saa-study-pack/02-core-services/05-dynamodb.md) |
+| Network | VPC, Route 53, ELB, CloudFront | Mạng riêng, DNS, cân bằng tải, CDN | [VPC](../../08-certification/aws-saa-study-pack/02-core-services/06-vpc.md), [CloudFront](../../08-certification/aws-saa-study-pack/02-core-services/12-cloudfront.md) |
+| Messaging | SQS, SNS, EventBridge | Tách rời các thành phần | [Messaging](../../08-certification/aws-saa-study-pack/02-core-services/11-sqs-sns-eventbridge.md) |
+| Bảo mật | IAM, KMS, WAF, Shield | Quyền, khoá mã hoá, lọc web, chống DDoS | [Security](../../08-certification/aws-saa-study-pack/02-core-services/17-security-identity-services.md) |
+| Vận hành | CloudWatch, CloudTrail, Config | Metric/log, audit API, lịch sử cấu hình | [Monitoring](../../08-certification/aws-saa-study-pack/02-core-services/13-cloudwatch-cloudtrail-config.md) |
 
-**Auto Scaling** tăng giảm số instance theo metric (CPU, số request...). **Elastic Load Balancing** chia request tới các target khoẻ. Hai thứ này đi cặp: xem [ELB và Auto Scaling](../aws-saa-study-pack/02-core-services/08-elb-and-auto-scaling.md).
+**Auto Scaling** tăng giảm số instance theo metric (CPU, số request...). **Elastic Load Balancing** chia request tới các target khoẻ. Hai thứ này đi cặp: xem [ELB và Auto Scaling](../../08-certification/aws-saa-study-pack/02-core-services/08-elb-and-auto-scaling.md).
 
 ### Một web app điển hình
 
@@ -108,7 +108,7 @@ flowchart LR
 }
 ```
 
-Cơ chế đánh giá policy: [IAM](../aws-saa-study-pack/01-foundation/02-iam-basics.md).
+Cơ chế đánh giá policy: [IAM](../../08-certification/aws-saa-study-pack/01-foundation/02-iam-basics.md).
 
 **Shared responsibility**: AWS bảo vệ data center, phần cứng, hạ tầng dịch vụ. Bạn bảo vệ dữ liệu, quyền, cấu hình mạng, mã hoá, và với EC2 là cả việc vá OS.
 
@@ -223,13 +223,13 @@ Log ứng dụng nên có cấu trúc và correlation id: xem [logging ở backe
 | Savings Plans, Reserved Instances | Dùng ổn định, cam kết 1 hoặc 3 năm |
 | Spot | Chịu được bị thu hồi, được báo trước 2 phút |
 
-Công cụ: **Pricing Calculator** (ước tính trước), **Cost Explorer** (phân tích), **Budgets** (cảnh báo), cost allocation tags (chia theo team). Khách hàng lớn có thể có thoả thuận giá riêng. Người mới nhận Free Tier dạng credit, xem [pricing](../aws-saa-study-pack/01-foundation/04-pricing-and-billing-basics.md).
+Công cụ: **Pricing Calculator** (ước tính trước), **Cost Explorer** (phân tích), **Budgets** (cảnh báo), cost allocation tags (chia theo team). Khách hàng lớn có thể có thoả thuận giá riêng. Người mới nhận Free Tier dạng credit, xem [pricing](../../08-certification/aws-saa-study-pack/01-foundation/04-pricing-and-billing-basics.md).
 
 Ba khoản hay gây bất ngờ: NAT gateway, data transfer ra ngoài hoặc giữa AZ, tài nguyên quên xoá.
 
 ## 11. Well-Architected
 
-Sáu pillar: Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability. Dùng như checklist review thiết kế, có công cụ Well-Architected Tool. Xem [bài riêng](../aws-saa-study-pack/01-foundation/05-well-architected-framework.md).
+Sáu pillar: Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability. Dùng như checklist review thiết kế, có công cụ Well-Architected Tool. Xem [bài riêng](../../08-certification/aws-saa-study-pack/01-foundation/05-well-architected-framework.md).
 
 ## 12. Lỗi thường gặp
 
@@ -249,7 +249,7 @@ Sáu pillar: Operational Excellence, Security, Reliability, Performance Efficien
 > Role cấp credential tạm thời, SDK tự lấy và làm mới, không có secret nằm trong code hay file, thu hồi và audit được.
 
 > [!question]- Khi nào chọn Lambda, khi nào container?
-> Lambda cho tải theo sự kiện, không đều, mỗi lần chạy ngắn và muốn ít vận hành. Container cho tiến trình chạy lâu, tải ổn định, cần kiểm soát runtime. Xem [so sánh](../aws-saa-study-pack/04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
+> Lambda cho tải theo sự kiện, không đều, mỗi lần chạy ngắn và muốn ít vận hành. Container cho tiến trình chạy lâu, tải ổn định, cần kiểm soát runtime. Xem [so sánh](../../08-certification/aws-saa-study-pack/04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
 
 > [!question]- Shared responsibility với RDS khác EC2 thế nào?
 > Với RDS, AWS vá OS và engine, lo backup tự động và failover nếu bạn bật. Bạn vẫn lo quyền, mạng, mã hoá, schema, query và chọn cửa sổ bảo trì.
@@ -265,4 +265,4 @@ Sáu pillar: Operational Excellence, Security, Reliability, Performance Efficien
 
 ---
 
-[← Monitoring](../monitoring/01-monitoring.md) | [Study pack SAA-C03 →](../aws-saa-study-pack/00-overview/00-study-roadmap.md)
+[← Monitoring](../monitoring/01-monitoring.md) | [Study pack SAA-C03 →](../../08-certification/aws-saa-study-pack/00-overview/00-study-roadmap.md)

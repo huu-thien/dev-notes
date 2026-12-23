@@ -97,7 +97,7 @@ Lưu lượng SSE-KMS lớn có thể chạm quota KMS, bật **S3 Bucket Key** 
 |---|---|
 | Online, lịch, kiểm tra toàn vẹn | DataSync |
 | On-premises truy cập liên tục | Storage Gateway: S3 File, Volume (cached, stored), Tape |
-| Đối tác đẩy file qua SFTP | Transfer Family ([FTPS](../../ftps/01-ftps.md)) |
+| Đối tác đẩy file qua SFTP | Transfer Family ([FTPS](../../../07-devops-cloud/ftps/01-ftps.md)) |
 | Offline | Data Transfer Terminal (Snow Family không nhận khách mới) |
 
 ## Chọn nhanh

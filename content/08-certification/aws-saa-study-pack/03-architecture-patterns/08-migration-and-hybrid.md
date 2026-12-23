@@ -107,7 +107,7 @@ sequenceDiagram
 | S3 Replication | Giữa các bucket S3 |
 | AWS Data Transfer Terminal | Mang thiết bị tới địa điểm của AWS để upload tốc độ cao |
 
-Giao thức FTPS ở mức máy chủ: xem [FTPS](../../ftps/01-ftps.md).
+Giao thức FTPS ở mức máy chủ: xem [FTPS](../../../07-devops-cloud/ftps/01-ftps.md).
 
 ### Storage Gateway: lai lâu dài
 
@@ -210,7 +210,7 @@ Nối nhiều VPC: VPC peering không bắc cầu, số lượng lớn thì dùn
 ✅ Data validation, diễn tập, kế hoạch rollback.
 
 ❌ CIDR của VPC trùng on-premises.
-✅ Lập kế hoạch địa chỉ trước. Xem [networking](../../networking/01-networking.md).
+✅ Lập kế hoạch địa chỉ trước. Xem [networking](../../../07-devops-cloud/networking/01-networking.md).
 
 ## Exam focus
 

@@ -259,6 +259,6 @@ Không lưu gì cả, mọi request đều tới origin.
 
 - [High Availability](../03-architecture-patterns/01-high-availability.md)
 - [Network Cheatsheet](../07-cheatsheets/06-network-cheatsheet.md)
-- [Nginx](../../nginx/01-nginx.md)
+- [Nginx](../../../07-devops-cloud/nginx/01-nginx.md)
 
 ← [Lambda vs ECS vs EC2](./04-lambda-vs-ecs-vs-ec2.md) · [Secrets Manager vs Parameter Store](./06-secrets-manager-vs-parameter-store.md) →

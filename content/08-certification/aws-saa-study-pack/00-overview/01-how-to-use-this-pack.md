@@ -75,7 +75,7 @@ Sau mỗi lab, rà những thứ hay bị quên:
 - ❌ NAT gateway, load balancer, interface endpoint còn chạy (tính tiền theo giờ).
 - ❌ Public IPv4, EBS volume và snapshot mồ côi.
 - ❌ RDS đã stop: RDS tự khởi động lại sau 7 ngày.
-- ✅ Xoá bằng chính công cụ đã tạo (CloudFormation hoặc [Terraform](../../terraform/01-terraform.md)) để không sót.
+- ✅ Xoá bằng chính công cụ đã tạo (CloudFormation hoặc [Terraform](../../../07-devops-cloud/terraform/01-terraform.md)) để không sót.
 
 Lab gợi ý, chi phí thấp nếu xoá ngay: S3 static website sau CloudFront với OAC. VPC hai AZ với public và private subnet. API Gateway + Lambda + DynamoDB. SQS có dead-letter queue kích Lambda.
 

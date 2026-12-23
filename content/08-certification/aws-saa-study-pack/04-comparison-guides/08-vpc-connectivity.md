@@ -259,7 +259,7 @@ Không được. Dùng S3 interface endpoint hoặc DX public VIF.
 ## Xem tiếp / Liên kết liên quan
 
 - [Migration và Hybrid](../03-architecture-patterns/08-migration-and-hybrid.md)
-- [Networking](../../networking/01-networking.md)
+- [Networking](../../../07-devops-cloud/networking/01-networking.md)
 - [Network Cheatsheet](../07-cheatsheets/06-network-cheatsheet.md)
 
 ← [ALB vs NLB vs GWLB vs API Gateway](./07-alb-vs-nlb-vs-gwlb-vs-api-gateway.md) · [05 Exam Drills](../05-exam-drills/README.md) →

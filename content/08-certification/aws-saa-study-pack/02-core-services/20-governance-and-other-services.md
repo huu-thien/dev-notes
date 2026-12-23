@@ -80,7 +80,7 @@ Outputs:
     Value: !Ref Assets
 ```
 
-- **AWS CDK** sinh ra CloudFormation, nằm **ngoài phạm vi đề**. Terraform: [terraform](../../terraform/01-terraform.md).
+- **AWS CDK** sinh ra CloudFormation, nằm **ngoài phạm vi đề**. Terraform: [terraform](../../../07-devops-cloud/terraform/01-terraform.md).
 - **Service Catalog**: danh mục sản phẩm (template) đã duyệt để người dùng tự triển khai với quyền hạn chế.
 - **AWS Proton**: nền tảng template cho platform team, **đã ngừng hỗ trợ ngày 07/10/2026** dù exam guide còn liệt kê.
 
