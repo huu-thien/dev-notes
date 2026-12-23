@@ -444,7 +444,7 @@ IPsec **qua internet**. Phía bạn: customer gateway device (khai báo bằng r
 - Mỗi connection có **2 tunnel** để dự phòng.
 - Mỗi tunnel chuẩn tới **1,25 Gbps**; tunnel băng thông lớn tới **5 Gbps** (chỉ với Transit Gateway hoặc Cloud WAN).
 - Tăng tổng băng thông: nhiều connection/tunnel trên TGW với **ECMP** (cần BGP). Virtual private gateway không cộng băng thông kiểu này.
-- Dựng trong vài phút đến vài giờ. Phí theo giờ (ví dụ tunnel chuẩn khoảng 0,05 USD/giờ) + data transfer out.
+- Dựng trong vài phút đến vài giờ. Phí theo giờ (ví dụ connection dùng tunnel chuẩn khoảng 0,05 USD/giờ) + data transfer out.
 - **Accelerated VPN** dùng Global Accelerator để vào mạng AWS sớm hơn.
 
 ## AWS Direct Connect (DX)

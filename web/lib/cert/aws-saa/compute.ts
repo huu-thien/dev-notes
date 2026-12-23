@@ -116,7 +116,7 @@ Script hoặc cloud-init đưa vào lúc launch.
 | Kết hợp | Nhanh vừa | AMI chứa phần nặng, user data chỉ cấu hình |
 
 ## Instance metadata (IMDS)
-Gọi 169.254.169.254 từ trong instance để lấy instance ID, AZ, credential của role... **IMDSv2** bắt buộc lấy session token bằng PUT trước (TTL tối đa 6 giờ), giúp chống tấn công SSRF. Hop limit của phản hồi token mặc định là 1; container chạy trong instance có thể cần tăng lên.
+Gọi 169.254.169.254 từ trong instance để lấy instance ID, AZ, credential của role... **IMDSv2** bắt buộc lấy session token bằng PUT trước (TTL tối đa 6 giờ), giúp chống tấn công SSRF. Hop limit của phản hồi token thường mặc định là 1, nhưng là 2 nếu AMI đặt sẵn IMDSv2 (ví dụ Amazon Linux 2023) hoặc account cấu hình như vậy; container chạy trong instance cần giá trị 2.
 
 ## Instance profile
 Cho ứng dụng quyền gọi AWS API bằng IAM role. Credential là tạm thời và tự xoay vòng.
@@ -411,6 +411,8 @@ Một số tải phải chạy **tại chỗ**: điều khiển dây chuyền c�
 | Phù hợp | Data center | Chi nhánh, cửa hàng ít chỗ |
 | EC2, ECS | Có | Có |
 | EBS, RDS, EKS node, ALB, S3 on Outposts | Có | **Không** |
+
+AWS đã **ngừng bán Outposts server** (1U và 2U) cho khách mới và hỗ trợ khách bị ảnh hưởng chuyển sang Outposts rack. Đề và tài liệu cũ vẫn có thể nhắc tới cả hai dạng.
 
 ## Chọn giữa các phương án gần người dùng
 | Phương án | Hạ tầng ở đâu | Khi nào |

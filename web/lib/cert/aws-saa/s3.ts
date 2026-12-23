@@ -471,7 +471,7 @@ Role của EC2 xoay credential sau vài giờ. Ký URL "hạn 7 ngày" bằng ro
 ## Tốc độ request
 S3 tự scale tới tối thiểu **3.500** PUT/COPY/POST/DELETE và **11.000** GET/HEAD mỗi giây **cho mỗi prefix đã được phân vùng**. Việc scale diễn ra dần, trong lúc đó có thể gặp **503 Slow Down**: retry với exponential backoff.
 
-Cần cao hơn thì **chia tải ra nhiều prefix** và đọc ghi song song. Ví dụ 4 prefix cho khoảng 44.000 GET/giây khi S3 đã phân vùng theo chúng. Không cần băm ngẫu nhiên tên key như lời khuyên cũ.
+Cần cao hơn thì **chia tải ra nhiều prefix** và đọc ghi song song. Ví dụ 4 prefix cho khoảng 44.000 GET/giây khi S3 đã phân vùng theo chúng. Prefix là phần đầu của tên key (dấu / không có ý nghĩa đặc biệt), nên đặt tên sao cho tải trải đều trên một nhóm prefix ổn định, ví dụ thêm một ký tự băm của tên vào đầu key.
 
 ## Upload file lớn
 **Multipart upload**: nên dùng từ 100 MB.

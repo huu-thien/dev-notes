@@ -290,7 +290,7 @@ Cấp secretsmanager:GetSecretValue đúng ARN của secret cần dùng, không 
 | DNS Firewall | DNS | Phân giải domain độc |
 
 ## WAF gắn được vào
-CloudFront, **ALB**, API Gateway **REST** API, AppSync, Cognito user pool, App Runner, Verified Access, Amplify... **Không** gắn vào NLB hay EC2 trực tiếp. Web ACL cho CloudFront tạo ở us-east-1.
+CloudFront, **ALB**, API Gateway **REST** API, AppSync, Cognito user pool, App Runner (đã đóng với khách mới), Verified Access, Amplify... **Không** gắn vào NLB hay EC2 trực tiếp. Web ACL cho CloudFront tạo ở us-east-1.
 
 **Rate-based rule** chặn IP gửi quá ngưỡng. **Managed rule group** cho sẵn bộ rule phổ biến.
 

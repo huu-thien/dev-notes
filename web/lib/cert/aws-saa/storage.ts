@@ -7,7 +7,7 @@ export const STAGE: Stage = {
   title: 'Block, file, hybrid storage và backup',
   summary: 'Gắn ổ cho một EC2, rồi thêm file system dùng chung, đường nối với on-premises và lớp backup bảo vệ tất cả.',
   nodes: [
-    { id: 'region', kind: 'region', label: 'Region A', at: [1, 0], size: [14, 14], info: 'Nơi chạy các dịch vụ storage. Nhiều dịch vụ tự trải trên nhiều AZ, riêng EBS và instance store gắn với một AZ.' },
+    { id: 'region', kind: 'region', label: 'Region A', at: [1, 0], size: [14, 14], info: 'Nơi chạy các dịch vụ storage. Nhiều dịch vụ tự trải trên nhiều AZ, riêng instance store và EBS volume loại thường (không phải Multi-AZ) gắn với một AZ.' },
     { id: 'az-a', kind: 'az', label: 'AZ a', at: [-2.4, 0], size: [4, 9], info: 'EBS volume thường nằm trong đúng một AZ.' },
     { id: 'az-b', kind: 'az', label: 'AZ b', at: [2, 0], size: [4, 9], info: 'AZ thứ hai để chịu sự cố.' },
     { id: 'ec2-a', kind: 'ec2', label: 'EC2 ở AZ a', at: [-2.5, -2], info: 'Máy chạy ứng dụng.' },
@@ -287,7 +287,7 @@ Hỏi theo thứ tự: client nói giao thức gì, có cần Active Directory k
       title: '6. AWS Storage Gateway',
       body: `
 ## Hybrid: giữ giao thức cũ, dữ liệu lên cloud
-Storage Gateway chạy dạng máy ảo (VMware, Hyper-V, KVM, Nutanix), thiết bị phần cứng hoặc EC2. Ứng dụng tại chỗ nói giao thức quen thuộc; gateway lưu lên AWS và **cache** dữ liệu nóng.
+Storage Gateway chạy dạng máy ảo (VMware, Hyper-V, KVM, Nutanix) hoặc trên EC2; thiết bị phần cứng (Hardware Appliance) đã ngừng bán từ 12/05/2025. Ứng dụng tại chỗ nói giao thức quen thuộc; gateway lưu lên AWS và **cache** dữ liệu nóng.
 
 | Loại | Ứng dụng thấy | Dữ liệu nằm ở | Dùng khi |
 |---|---|---|---|

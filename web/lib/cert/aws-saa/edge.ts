@@ -339,7 +339,7 @@ CloudFront Functions có thể đọc cấu hình từ **KeyValueStore**.
 ## Origin failover
 Tạo **origin group**: primary và secondary.
 
-- Chuyển khi origin trả mã bạn chọn (500, 502, 503, 504, 403, 404...), không nối được, hoặc timeout.
+- Chuyển khi origin trả mã bạn chọn (500, 502, 503, 504, 403, 404...). Không nối được origin chỉ kích hoạt nếu bạn chọn 503, origin phản hồi quá chậm thì cần chọn 504.
 - Chỉ áp dụng cho **GET, HEAD, OPTIONS**. POST hay PUT **không** failover.
 - Mặc định thử kết nối 3 lần × 10 giây trước khi đổi; giảm được để chuyển nhanh hơn.
 - Mỗi request vẫn thử primary trước, nên không có trạng thái "đã chuyển".

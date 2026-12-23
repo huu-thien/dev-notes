@@ -295,7 +295,7 @@ Cách AWS khuyến nghị cho **workforce** vào nhiều account.
 - Nguồn danh tính: thư mục riêng của Identity Center, **Active Directory** (AWS Managed Microsoft AD hoặc AD Connector), hoặc IdP ngoài qua **SAML 2.0**, đồng bộ user bằng SCIM.
 - **Permission set**: bộ quyền chuẩn, gán cho group trên một hay nhiều account. Identity Center tạo role tương ứng ở từng account.
 - **Organization instance** quản lý truy cập account; **account instance** chỉ phục vụ ứng dụng trong một account.
-- Replicate được sang thêm Region.
+- Replicate được sang thêm Region (organization instance dùng IdP ngoài hoặc thư mục riêng, mã hoá bằng KMS customer managed key multi-Region; không hỗ trợ khi nguồn là Active Directory).
 
 Ví dụ: 30 account, 3 nhóm. Tự làm SAML cho từng account phải dựng 30 provider và tới 90 role. Với Identity Center: nối IdP một lần, 3 permission set, gán theo nhóm.
 
@@ -311,7 +311,7 @@ Ví dụ: 30 account, 3 nhóm. Tự làm SAML cho từng account phải dựng 3
 |---|---|
 | AWS Managed Microsoft AD | AD thật do AWS quản lý, tạo trust được với AD on-premises |
 | AD Connector | Proxy chuyển xác thực về AD on-premises, không lưu user trên AWS |
-| Simple AD | Thư mục nhỏ tương thích, không hỗ trợ trust |
+| Simple AD | Thư mục nhỏ tương thích, không hỗ trợ trust (đã đóng với khách hàng mới) |
 
 ## MFA đặt ở đâu
 Khi dùng IdP ngoài, MFA do IdP ép. Khi dùng thư mục của Identity Center hoặc AD qua Identity Center, bật MFA ngay trong Identity Center. Người dùng CLI đăng nhập bằng aws sso login để lấy credential tạm, không cần lưu access key trên laptop.

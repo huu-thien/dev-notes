@@ -253,7 +253,7 @@ Dữ liệu chảy **liên tục** sang Region DR, bất đồng bộ:
 
 | Dữ liệu | Công cụ |
 |---|---|
-| Aurora | **Aurora Global Database**: độ trễ thường dưới 1 giây, promote trong dưới 1 phút |
+| Aurora | **Aurora Global Database**: độ trễ thường dưới 1 giây, RTO cỡ phút (AWS quảng bá promote dưới 1 phút) |
 | RDS | Cross-Region read replica (promote mất vài phút, có reboot) |
 | DynamoDB | Global tables |
 | S3 | Cross-Region Replication (RTC nếu cần cam kết thời gian) |

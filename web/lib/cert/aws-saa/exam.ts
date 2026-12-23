@@ -713,14 +713,14 @@ export const EXAM: Question[] = [
     stem: 'Nhiều EC2 Linux ở nhiều AZ cần cùng đọc ghi một file system, dung lượng tự co giãn.',
     options: [
       'Instance store trên mỗi máy kèm rsync định kỳ',
-      'Amazon S3 mount làm ổ đĩa POSIX đầy đủ tính năng',
+      'Mount S3 bucket bằng Mountpoint for Amazon S3 trên mỗi máy',
       'Một EBS gp3 volume gắn lần lượt cho các instance',
       'Amazon EFS với mount target ở mỗi AZ',
     ],
     answer: [3],
     why: [
       'Không nhất quán và mất dữ liệu khi máy dừng.',
-      'S3 là object storage, không cho ngữ nghĩa file system đầy đủ như yêu cầu này.',
+      'Mountpoint không sửa được file đã có và không hỗ trợ file lock, không phải file system dùng chung để đọc ghi.',
       'EBS gắn trong một AZ, không phải file system dùng chung.',
       'File system NFS dùng chung, Regional và tự co giãn.',
     ],
@@ -750,7 +750,7 @@ export const EXAM: Question[] = [
     options: [
       'Chuyển sang DynamoDB on-demand',
       'RDS MySQL Multi-AZ instance lớn chạy liên tục',
-      'Aurora Serverless v2 tương thích MySQL',
+      'Aurora serverless (v2) tương thích MySQL',
       'Amazon Redshift cluster nhỏ',
     ],
     answer: [2],
