@@ -1,119 +1,162 @@
+---
+title: "Architecture Cheatsheet"
+status: done
+---
+
 # Architecture Cheatsheet
 
-Tóm tắt siêu nhanh các architecture pattern trọng tâm: High Availability, Fault Tolerance, Scalability, Performance Efficiency, Cost Optimization, Disaster Recovery, Migration/Hybrid. Xem [../03-architecture-patterns/README.md](../03-architecture-patterns/README.md) để đào sâu.
+HA, Fault Tolerance, DR, scaling, caching, cost, migration.
 
-## Mục tiêu sử dụng cheatsheet
-
-- Rà nhanh sự khác biệt giữa HA / Fault Tolerance / DR trước khi làm đề.
-- Nhớ lại đúng 4 DR pattern và khi nào chọn cái nào theo RTO/RPO.
-- Nhắc lại các trade-off cost/performance/operational excellence.
+> [!summary] Tóm tắt 30 giây
+> - **HA** chấp nhận gián đoạn ngắn. **FT** không gián đoạn. **DR** khôi phục sau sự cố lớn theo RTO, RPO.
+> - DR từ rẻ tới đắt: Backup and Restore, Pilot Light, Warm Standby, Multi-site Active/Active.
+> - Chọn phương án **rẻ nhất đạt RTO, RPO**.
 
 ## Mục lục
 
-- [HA vs Fault Tolerance vs DR](#ha-vs-fault-tolerance-vs-dr)
-- [DR pattern: 4 lựa chọn theo RTO/RPO](#dr-pattern-4-lựa-chọn-theo-rtorpo)
-- [Scalability: scale up vs scale out](#scalability-scale-up-vs-scale-out)
-- [Performance Efficiency: cache layer mindset](#performance-efficiency-cache-layer-mindset)
+- [HA, FT, DR](#ha-ft-dr)
+- [Bốn chiến lược DR](#bốn-chiến-lược-dr)
+- [Công cụ DR theo dữ liệu](#công-cụ-dr-theo-dữ-liệu)
+- [Scaling](#scaling)
+- [Decoupling](#decoupling)
+- [Caching](#caching)
 - [Cost Optimization](#cost-optimization)
-- [Migration / Hybrid](#migration--hybrid)
-- [Must remember](#must-remember)
-- [Common traps / easy confusion](#common-traps--easy-confusion)
-- [Exam keywords](#exam-keywords)
-- [Quick decision hints](#quick-decision-hints)
-- [Checklist tự rà soát](#checklist-tự-rà-soát)
+- [Migration](#migration)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## HA vs Fault Tolerance vs DR
+## HA, FT, DR
 
-| Khái niệm | Mục tiêu | Phạm vi sự cố | Mức đảm bảo |
-|---|---|---|---|
-| [High Availability](../03-architecture-patterns/01-high-availability.md) | Giảm downtime, tự động phục hồi | Instance/AZ lỗi | Chấp nhận gián đoạn ngắn khi failover |
-| [Fault Tolerance](../03-architecture-patterns/02-fault-tolerance.md) | Không gián đoạn dù có lỗi | Instance/component lỗi | Cao hơn HA — không mất request đang xử lý, chi phí/độ phức tạp cao hơn |
-| [Disaster Recovery](../03-architecture-patterns/07-disaster-recovery.md) | Khôi phục sau sự cố diện rộng | Mất cả Region/data center | Có RTO/RPO cụ thể, không đòi hỏi zero downtime tuyệt đối |
-
-## DR pattern: 4 lựa chọn theo RTO/RPO
-
-| Pattern | RTO | RPO | Chi phí | Khi nào chọn |
-|---|---|---|---|---|
-| Backup & Restore | Giờ | Giờ | Thấp nhất | Ngân sách hạn chế, chấp nhận downtime dài |
-| Pilot Light | Vài chục phút | Vài phút | Thấp-trung bình | Core service chạy tối thiểu ở Region phụ, scale khi cần |
-| Warm Standby | Vài phút - vài chục phút | Vài phút | Trung bình-cao | Cần RTO nhanh hơn Pilot Light, hệ thống chạy sẵn ở scale nhỏ |
-| Multi-site Active/Active | Gần như 0 | Gần như 0 | Cao nhất | RTO/RPO cực thấp, ngân sách không phải ràng buộc chính |
-
-> Quick rule: RTO càng ngắn thì chi phí càng cao. Không chọn pattern "an toàn nhất" nếu đề chỉ yêu cầu RTO/RPO ở mức vừa phải — đó là over-engineering, không phải best answer.
-
-## Scalability: scale up vs scale out
-
-| | Scale up (vertical) | Scale out (horizontal) |
+| Khái niệm | Mục tiêu | Ví dụ |
 |---|---|---|
-| Cách làm | Tăng cấu hình 1 instance | Thêm nhiều instance |
-| Giới hạn | Có trần phần cứng | Gần như không giới hạn |
-| Phù hợp với | Workload không chia nhỏ được (một số DB truyền thống) | Web tier, stateless app, Auto Scaling |
-| Exam bias | Ít khi là best answer khi có Auto Scaling khả dụng | Thường là best answer cho web/app tier |
+| [High Availability](../03-architecture-patterns/01-high-availability.md) | Tự phục hồi, downtime ngắn | ALB + ASG đa AZ, RDS Multi-AZ |
+| [Fault Tolerance](../03-architecture-patterns/02-fault-tolerance.md) | Lỗi mà người dùng không thấy | Dư capacity sẵn ở nhiều AZ, S3, DynamoDB |
+| [Disaster Recovery](../03-architecture-patterns/07-disaster-recovery.md) | Khôi phục sau mất Region hoặc hỏng dữ liệu | Cross-Region, backup |
 
-## Performance Efficiency: cache layer mindset
+- **RTO**: được phép ngừng bao lâu. **RPO**: được phép mất dữ liệu bao lâu.
+- **Static stability**: cần 4 instance khi mất 1 trong 3 AZ thì chạy sẵn 6 (mỗi AZ 2), không chờ scale.
 
-- Cache gần người dùng nhất có thể: CloudFront (edge) → ElastiCache/DAX (application/data layer) → read replica (database layer).
-- Chọn đúng loại cache theo vấn đề: nội dung tĩnh toàn cầu → CloudFront; query lặp lại nhiều → ElastiCache; đọc nhiều trên DynamoDB → DAX.
-- Đừng thêm cache nếu đề không có dấu hiệu "đọc lặp lại nhiều" hoặc "latency cao do truy vấn lặp" — thêm cache không cần thiết làm tăng độ phức tạp.
+## Bốn chiến lược DR
+
+| Chiến lược | Đang chạy ở Region phụ | RPO, RTO | Chi phí |
+|---|---|---|---|
+| Backup and Restore | Chỉ backup | Giờ | Thấp nhất |
+| Pilot Light | Data replicate, app server tắt hoặc chưa dựng | Chục phút | Thấp |
+| Warm Standby | Bản thu nhỏ đang chạy, nhận được traffic ngay | Phút | Trung bình |
+| Multi-site Active/Active | Full, đang phục vụ | Gần 0 | Cao nhất |
+
+```mermaid
+flowchart LR
+  br["Backup and Restore"] --> pl["Pilot Light"] --> ws["Warm Standby"] --> aa["Active Active"]
+```
+
+Mũi tên: chi phí tăng, RTO giảm.
+
+- Pilot Light khác Warm Standby: Pilot Light **chưa xử lý được request** nếu không bật thêm; Warm Standby chỉ cần scale.
+- **Elastic Disaster Recovery**: replicate block-level server, theo mô hình pilot light.
+- Replication không chống hỏng dữ liệu hay xoá nhầm: cần backup point-in-time.
+
+## Công cụ DR theo dữ liệu
+
+| Dữ liệu | Cơ chế cross-Region |
+|---|---|
+| S3 | Cross-Region Replication (cần versioning), RTC khi cần cam kết thời gian |
+| Aurora | Global Database |
+| RDS | Cross-Region read replica, snapshot copy |
+| DynamoDB | Global tables |
+| EBS, EC2 | Snapshot, AMI copy, Data Lifecycle Manager, AWS Backup |
+| Traffic | Route 53 failover, Global Accelerator, ARC |
+
+## Scaling
+
+| | Scale up | Scale out |
+|---|---|---|
+| Cách | Máy to hơn | Thêm máy |
+| Giới hạn | Trần phần cứng, thường phải restart | Cần stateless |
+
+| ASG policy | Dùng khi |
+|---|---|
+| Target tracking | Giữ một metric ở mức đích (mặc định nên chọn) |
+| Step | Phản ứng theo mức độ vượt ngưỡng |
+| Scheduled | Biết trước giờ cao điểm |
+| Predictive | Tải có chu kỳ |
+
+Xem [Scalability](../03-architecture-patterns/03-scalability.md).
+
+## Decoupling
+
+| Vấn đề | Giải pháp |
+|---|---|
+| Tải đột biến làm sập backend | SQS |
+| Một sự kiện, nhiều bên | SNS + SQS, EventBridge |
+| Workflow có bù trừ, retry | Step Functions |
+| Gọi lại sinh tác dụng phụ | Idempotency key |
+
+## Caching
+
+| Vị trí | Công cụ |
+|---|---|
+| Edge | CloudFront |
+| API | API Gateway cache (REST API) |
+| Application | ElastiCache |
+| DynamoDB | DAX |
+| Đọc database | Read Replica (không phải cache nhưng giảm tải) |
+
+| Chiến lược | Đặc điểm |
+|---|---|
+| Lazy loading (cache-aside) | Chỉ cache cái được đọc, có thể cũ |
+| Write-through | Luôn mới hơn, ghi tốn thêm |
+| TTL | Giới hạn độ cũ |
 
 ## Cost Optimization
 
-- Ưu tiên theo mức độ dự đoán được của workload: ổn định dài hạn → Reserved/Savings Plans; linh hoạt chịu gián đoạn → Spot; không dự đoán được → On-Demand.
-- S3 Lifecycle rule để tự động chuyển storage class theo tần suất truy cập, tránh quản lý thủ công.
-- Managed service thường rẻ hơn về operational cost (dù giá thuê có thể cao hơn) — đề thi ưu tiên managed service khi so sánh tổng chi phí (bao gồm ops).
-
-## Migration / Hybrid
-
-| Nhu cầu | Công cụ |
+| Tình huống | Chọn |
 |---|---|
-| Chuyển lượng lớn dữ liệu tĩnh, băng thông hạn chế | Snow Family (Snowball/Snowcone) |
-| Migrate database, cần downtime tối thiểu | DMS với continuous replication (CDC) |
-| Kết nối hybrid ổn định, băng thông cao, lâu dài | Direct Connect |
-| Kết nối hybrid nhanh, tạm thời hoặc backup | Site-to-Site VPN |
+| Compute ổn định, muốn linh hoạt | Compute Savings Plans |
+| Ổn định đúng một instance family | EC2 Instance Savings Plans, Reserved Instances |
+| Database ổn định | Database Savings Plans hoặc Reserved |
+| Chịu gián đoạn | Spot |
+| Dev, test ngoài giờ | Scheduled scaling, stop instance |
+| S3 không rõ pattern | Intelligent-Tiering |
+| NAT tốn vì S3, DynamoDB | Gateway endpoint |
 
-Xem chi tiết: [../03-architecture-patterns/08-migration-and-hybrid.md](../03-architecture-patterns/08-migration-and-hybrid.md).
+Xem [Cost Optimization](../03-architecture-patterns/05-cost-optimization.md).
 
-## Must remember
+## Migration
 
-- HA ≠ Fault Tolerance ≠ DR — đây là bộ 3 khái niệm bị nhầm nhiều nhất trong đề thi.
-- Chọn DR pattern theo đúng RTO/RPO đề bài, không chọn "an toàn nhất" mặc định.
-- Managed service bias: khi 2 phương án khả thi, AWS thường kỳ vọng chọn phương án giảm operational overhead.
-- Cost optimization không đồng nghĩa với "rẻ nhất ngay lúc này" — cần nhìn theo mức độ dự đoán được của workload.
+| Cần | Dùng |
+|---|---|
+| Rehost server | Application Migration Service (MGN) |
+| Database, downtime thấp | DMS với CDC; khác engine thêm DMS Schema Conversion hoặc SCT |
+| Copy file, object qua mạng | DataSync |
+| SFTP, FTPS, FTP, AS2 managed | Transfer Family |
+| Mang ổ đĩa tới điểm truyền của AWS | Data Transfer Terminal |
+| Đánh giá, hiện đại hoá | AWS Transform |
 
-## Common traps / easy confusion
+**Snow Family không còn nhận khách mới.** Đề cũ "hàng trăm TB, băng thông hạn chế" vẫn hướng tới Snowball.
 
-- Multi-AZ (RDS) giải quyết HA trong 1 Region — không phải DR cross-Region.
-- "Backup có" không có nghĩa là "đã có DR" — backup chỉ là 1 phần của DR strategy.
-- Pilot Light có thể có RTO lâu hơn Warm Standby nếu cần scale nhiều từ mức tối thiểu — không nên mặc định Pilot Light luôn nhanh hơn.
-- Vertical scaling (scale up) có giới hạn phần cứng — không phải giải pháp dài hạn cho traffic tăng liên tục.
+7R: Retire, Retain, Rehost, Relocate, Repurchase, Replatform, Refactor. Xem [Migration và Hybrid](../03-architecture-patterns/08-migration-and-hybrid.md).
 
-## Exam keywords
+## Lỗi thường gặp
 
-- "gần như zero downtime, RPO gần bằng 0" → Multi-site Active/Active
-- "RTO vài phút, ngân sách trung bình" → Warm Standby
-- "ngân sách hạn chế, chấp nhận downtime dài" → Backup & Restore
-- "không mất request đang xử lý dở" → Fault Tolerance
-- "tự động phục hồi khi AZ lỗi" → High Availability
-- "băng thông hạn chế, dữ liệu lớn" → Snow Family
-- "downtime tối thiểu khi migrate DB" → DMS + CDC
+- ❌ Gọi Multi-AZ là DR cross-Region. ✅ Multi-AZ là HA trong một Region.
+- ❌ Chọn Active/Active khi đề cho RTO 4 giờ. ✅ Backup and Restore hoặc Pilot Light.
+- ❌ Failover dựa vào thao tác control plane trong sự cố. ✅ Ưu tiên data plane (health check, ARC) và capacity dựng sẵn.
+- ❌ Có backup nhưng chưa bao giờ restore thử. ✅ Diễn tập định kỳ và đo RTO thật.
 
-## Quick decision hints
+## Câu hỏi phỏng vấn
 
-- Đề nhắc "mất cả Region" → đang hỏi về DR, không phải HA.
-- Đề nhắc con số RTO/RPO cụ thể → map thẳng vào bảng 4 DR pattern.
-- Đề nhắc "traffic tăng liên tục, không giới hạn" → scale out, không phải scale up.
-- Đề nhắc "chi phí thấp nhất chấp nhận được" + không có ràng buộc RTO chặt → Backup & Restore hoặc Spot Instances.
+> [!question]- Chọn chiến lược DR thế nào?
+> Hỏi business RTO, RPO và chi phí mỗi giờ ngừng, rồi chọn mức rẻ nhất đạt được. Mỗi hệ thống có thể khác mức.
 
-## Checklist tự rà soát
+> [!question]- Vì sao stateless dễ scale out?
+> Request nào vào instance nào cũng được, thêm bớt instance không mất dữ liệu người dùng.
 
-- [ ] Tôi phân biệt được HA vs Fault Tolerance vs DR chỉ bằng 1 câu.
-- [ ] Tôi nhớ đúng thứ tự RTO/RPO của 4 DR pattern.
-- [ ] Tôi biết khi nào scale out tốt hơn scale up.
-- [ ] Tôi biết chọn đúng công cụ migration/hybrid theo tình huống.
+## Tham khảo
 
-## Xem tiếp / Liên kết liên quan
+- [DR whitepaper](https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html)
+- [Database Savings Plans](https://aws.amazon.com/savingsplans/database-pricing)
+- [Well-Architected](https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html)
 
-- [01-service-cheatsheet.md](./01-service-cheatsheet.md)
-- [03-security-cheatsheet.md](./03-security-cheatsheet.md)
-- [../05-exam-drills/03-decision-trees.md](../05-exam-drills/03-decision-trees.md)
-- [README.md](./README.md)
+← [Service Cheatsheet](./01-service-cheatsheet.md) · [Security Cheatsheet](./03-security-cheatsheet.md) →

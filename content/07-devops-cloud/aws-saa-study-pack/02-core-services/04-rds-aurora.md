@@ -1,195 +1,301 @@
-# Amazon RDS and Aurora
+---
+title: Amazon RDS và Amazon Aurora
+status: done
+---
 
-Managed relational database service (RDS) và Amazon Aurora — nền tảng cho workload cần dữ liệu có cấu trúc, quan hệ, và giao dịch (transaction) chặt chẽ.
+# Amazon RDS và Amazon Aurora
+
+> [!summary] Tóm tắt 30 giây
+> - **RDS** là database quan hệ managed: AWS lo hạ tầng, patch, backup, failover; bạn lo schema, query, tuning.
+> - **Multi-AZ = HA** (đồng bộ, failover tự động). **Read Replica = scale đọc** (bất đồng bộ, promote thủ công). **Backup = khôi phục dữ liệu**, không phải HA.
+> - **Multi-AZ DB cluster** (1 writer + 2 standby đọc được) khác **Multi-AZ DB instance** (1 standby không đọc được).
+> - **Aurora** tách compute và storage: 6 bản sao trên 3 AZ, tối đa 256 TiB, tối đa 15 replica, có Serverless (scale tới 0 ACU) và Global Database (tối đa 10 Region phụ).
+> - Nhiều kết nối ngắn (Lambda) → **RDS Proxy**. Cần scale ghi gần như không giới hạn theo key → xem [DynamoDB](./05-dynamodb.md).
 
 ## Mục lục
 
 - [Mục tiêu học](#mục-tiêu-học)
-- [Practical understanding](#practical-understanding)
-- [Decision logic](#decision-logic)
+- [RDS là gì](#rds-là-gì)
+- [Backup và khôi phục](#backup-và-khôi-phục)
+- [Multi-AZ: hai kiểu triển khai](#multi-az-hai-kiểu-triển-khai)
+- [Read Replica](#read-replica)
+- [RDS Proxy](#rds-proxy)
+- [Bảo mật, mã hoá và vận hành](#bảo-mật-mã-hoá-và-vận-hành)
+- [Aurora](#aurora)
+- [Aurora Serverless](#aurora-serverless)
+- [Aurora Global Database và DSQL](#aurora-global-database-và-dsql)
+- [Chọn cái nào](#chọn-cái-nào)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
 - [Exam focus](#exam-focus)
-- [Use cases](#use-cases)
-- [Khi nào nên dùng / không nên dùng](#khi-nào-nên-dùng--không-nên-dùng)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
-- [Common traps](#common-traps)
 - [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 - [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
 
 ## Mục tiêu học
 
-- Hiểu managed relational database mindset và các cơ chế backup/HA của RDS.
-- Phân biệt rõ Multi-AZ và Read Replica — hai khái niệm dễ nhầm nhất của RDS.
-- Hiểu Aurora khác gì so với RDS "classic" và khi nào nên chọn Aurora.
+- Phân biệt rõ Multi-AZ, Read Replica, backup theo mục đích.
+- Biết Aurora khác RDS "classic" ở kiến trúc nào và hệ quả thực tế.
+- Chọn đúng giải pháp cho HA, scale đọc, DR cross-Region, kết nối từ serverless.
 
-## Practical understanding
+## RDS là gì
 
-### RDS là gì — managed relational database mindset
+**Amazon RDS** chạy database engine trên hạ tầng AWS quản lý. Engine hiện có: MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, Db2, và Aurora (MySQL/PostgreSQL-compatible).
 
-**Amazon RDS** quản lý phần lớn công việc vận hành database quan hệ (provisioning, patching OS/engine, backup, failover) — bạn chỉ tập trung vào schema, query, và dữ liệu, thay vì tự cài đặt/vá lỗi database engine như khi chạy trên EC2.
-
-### Engines (mức đủ scope SAA-C03)
-
-RDS hỗ trợ nhiều engine quan hệ phổ biến: MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, và Amazon Aurora (engine riêng của AWS). SAA-C03 không yêu cầu biết chi tiết khác biệt SQL syntax giữa các engine — chỉ cần biết RDS là managed service chung cho các engine quan hệ này.
-
-### Backup, Automated Backup, Snapshots
-
-- **Automated Backup**: RDS tự động backup hàng ngày + lưu transaction log, cho phép **point-in-time recovery** trong khoảng thời gian retention đã cấu hình (thường 1-35 ngày).
-- **Manual Snapshot**: bản backup thủ công do người dùng chủ động tạo, giữ lại **vô thời hạn** cho tới khi bị xoá thủ công (khác với automated backup bị xoá khi hết retention hoặc khi xoá instance nếu không cấu hình giữ lại).
-
-Backup/snapshot phục vụ mục đích **khôi phục dữ liệu (Durability)**, không phải cơ chế đảm bảo **High Availability** — khôi phục từ snapshot luôn tạo ra instance mới và tốn thời gian, không phải failover tức thời.
-
-### Multi-AZ
-
-Khi bật Multi-AZ, RDS tự động duy trì một bản sao đồng bộ (synchronous replica) ở một AZ khác trong cùng Region. Khi instance chính gặp sự cố, RDS tự động **failover** sang bản sao này (thông qua đổi DNS endpoint), không cần can thiệp thủ công. Mục đích chính: **High Availability** và **Fault Tolerance**, không phải để tăng khả năng đọc.
-
-✅ Dùng Multi-AZ khi: đề nhấn "tự động phục hồi khi AZ lỗi", "giảm downtime", "không cần can thiệp thủ công".
-❌ Không dùng Multi-AZ khi: mục tiêu là giảm tải đọc (đó là vai trò của Read Replica) hoặc cần failover cross-Region (Multi-AZ chỉ hoạt động trong cùng Region).
-
-### Read Replica
-
-Bản sao **bất đồng bộ (asynchronous)** của database, dùng để **tăng read throughput** bằng cách phân tải các truy vấn đọc sang replica, giảm tải cho instance chính (vốn dùng cho ghi). Read Replica có thể đặt cùng Region hoặc khác Region (cross-Region), và có thể **promote** thành instance độc lập nếu cần, nhưng đây là thao tác thủ công, không tự động như Multi-AZ failover.
-
-✅ Dùng Read Replica khi: đề nhấn "giảm tải truy vấn đọc/báo cáo", "tách read traffic khỏi write traffic", "cần bản sao ở Region khác cho DR (kèm bước promote thủ công/tự động hoá riêng)".
-❌ Không dùng Read Replica khi: mục tiêu là tự động failover ngay khi primary lỗi — Read Replica không tự làm việc này.
-
-🧠 **Write-heavy vs read-heavy signal:**
-
-| Tín hiệu trong đề | Hướng giải quyết |
-|---|---|
-| "Nhiều truy vấn SELECT/báo cáo, ghi ổn định" (read-heavy) | Thêm Read Replica |
-| "Ghi tăng liên tục, cần scale ghi theo chiều ngang" (write-heavy, vượt khả năng 1 writer instance) | Cân nhắc chuyển 1 phần dữ liệu sang DynamoDB, hoặc Aurora (viết vẫn qua 1 writer nhưng storage layer mạnh hơn) — RDS/Aurora không tự scale ghi theo chiều ngang như DynamoDB |
-| "Cần cả 2: tự động phục hồi khi lỗi VÀ giảm tải đọc" | Bật Multi-AZ **và** thêm Read Replica — đây là 2 nhu cầu độc lập, không thể dùng 1 cơ chế giải quyết cả 2 |
-
-### Failover reasoning — điều gì thực sự xảy ra
-
-Khi Multi-AZ failover, RDS **không tạo instance mới** — nó chuyển đổi vai trò primary sang standby đã tồn tại sẵn (đã đồng bộ dữ liệu) và cập nhật DNS endpoint để trỏ sang instance mới đó. Đây là lý do failover Multi-AZ nhanh (thường 60-120 giây) so với khôi phục từ snapshot (tạo instance hoàn toàn mới, phải restore dữ liệu — có thể mất nhiều phút tới hàng giờ tùy kích thước).
-
-
-
-### Aurora — khác gì so với RDS "classic"
-
-**Amazon Aurora** là database engine riêng của AWS, tương thích API với MySQL/PostgreSQL nhưng có kiến trúc storage khác biệt: dữ liệu được lưu trên **storage layer phân tán, tự động nhân bản 6 bản sao trên 3 AZ**, tách rời khỏi compute layer. Điều này giúp Aurora có:
-- **Failover nhanh hơn** RDS Multi-AZ thông thường (thường vài chục giây).
-- **Aurora Replica**: tối đa 15 replica (nhiều hơn giới hạn Read Replica của RDS thông thường), có thể tự động trở thành writer mới khi failover mà không cần tạo instance mới từ đầu.
-- **Aurora Serverless**: phiên bản tự động co giãn capacity theo tải, phù hợp workload không liên tục/khó dự đoán.
-
-> Cần verify lại theo AWS official docs mới nhất — số lượng bản sao storage, giới hạn số replica, và thời gian failover cụ thể có thể thay đổi.
-
-🧠 **Aurora khác RDS classic ở đâu — theo đúng mức exam cần:** đề thi hiếm khi hỏi chi tiết kiến trúc storage của Aurora; thứ đề thi thực sự test là liệu bạn có nhận ra **tín hiệu** "cần relational nhưng hiệu năng/HA cao hơn RDS chuẩn" để chọn Aurora thay vì mặc định RDS. Nếu đề không có tín hiệu đó (workload nhỏ, ngân sách hạn chế, không nhấn hiệu năng), RDS chuẩn vẫn là lựa chọn hợp lý và rẻ hơn — Aurora không phải lựa chọn "luôn luôn tốt hơn mặc định".
-
-### Relational workload signals — khi nào bài toán "chắc chắn là relational"
-
-- Đề nhắc "transaction", "ACID", "JOIN nhiều bảng", "ràng buộc khoá ngoại (foreign key)", "báo cáo tổng hợp phức tạp".
-- Dữ liệu có cấu trúc rõ ràng, quan hệ giữa các entity ổn định theo thời gian (không đổi schema liên tục).
-- Ứng dụng ngân hàng, ERP, hệ thống đặt vé/đặt chỗ (cần đảm bảo không đặt trùng).
-
-## Decision logic
-
-| Câu hỏi cần trả lời | Chỉ báo trong đề | Hướng quyết định |
+| Việc | Tự cài trên EC2 | RDS |
 |---|---|---|
-| Có cần transaction ACID/JOIN không? | "transaction", "quan hệ", "ràng buộc dữ liệu" | Có → RDS/Aurora. Không, chỉ cần key-value → cân nhắc [DynamoDB](./05-dynamodb.md) |
-| Cần tự động phục hồi khi AZ lỗi? | "tự động", "không downtime đáng kể", "failover" | Có → Multi-AZ (RDS) hoặc Aurora |
-| Cần giảm tải đọc/báo cáo? | "nhiều truy vấn đọc", "báo cáo", "analytics" | Có → Read Replica (không phải Multi-AZ) |
-| Cần hiệu năng/HA cao hơn RDS chuẩn, vẫn tương thích MySQL/PostgreSQL? | "cao cấp hơn", "hiệu năng doanh nghiệp", "mission-critical" | Có → Aurora. Không có tín hiệu này → RDS chuẩn vẫn đủ |
-| Traffic khó dự đoán, tải không liên tục? | "tải không đều", "tối ưu chi phí khi idle" | Có → Aurora Serverless |
+| Phần cứng, OS, patch engine | Bạn | AWS (theo maintenance window) |
+| Backup, point-in-time recovery | Tự dựng | Có sẵn |
+| Failover HA | Tự dựng | Bật Multi-AZ |
+| Truy cập OS (SSH) | Có | Không |
+| Schema, index, query tuning | Bạn | Bạn |
+
+Cần truy cập OS để cài phần mềm đi kèm database → dùng EC2, hoặc **RDS Custom** cho SQL Server.
+
+> RDS Custom for Oracle ngừng hỗ trợ ngày 31/03/2027 (AWS khuyến nghị chuyển sang EC2). RDS for Oracle và RDS Custom for SQL Server không bị ảnh hưởng.
+
+**Storage** của RDS dùng EBS: General Purpose SSD (gp3 là lựa chọn mặc định hợp lý) và Provisioned IOPS (io2/io1) cho workload I/O cao và ổn định. **Storage Auto Scaling** tự tăng dung lượng khi sắp đầy (dung lượng đã cấp không tự giảm được).
+
+## Backup và khôi phục
+
+| | Automated backup | Manual snapshot |
+|---|---|---|
+| Ai tạo | RDS, hằng ngày + transaction log | Bạn |
+| Giữ bao lâu | 0–35 ngày (0 = tắt) | Đến khi bạn xoá |
+| Point-in-time recovery | Có | Không, chỉ đúng thời điểm chụp |
+| Copy sang Region/account khác | Được (qua replicate backup hoặc copy) | Được |
+
+- Retention mặc định: **7 ngày khi tạo bằng console, 1 ngày khi tạo bằng API/CLI**.
+- Instance đang có read replica thì không đặt retention = 0 được. Multi-AZ DB cluster: 1–35 ngày.
+- Đổi retention giữa 0 và khác 0 gây outage.
+- **Restore luôn tạo instance mới với endpoint mới** — không ghi đè instance cũ.
+
+```bash
+# Khôi phục về thời điểm ngay trước khi ai đó DELETE nhầm
+aws rds restore-db-instance-to-point-in-time \
+  --source-db-instance-identifier orders-prod \
+  --target-db-instance-identifier orders-restore \
+  --restore-time 2026-12-20T03:14:00Z
+```
+
+## Multi-AZ: hai kiểu triển khai
+
+```mermaid
+flowchart LR
+  subgraph I["Multi-AZ DB instance"]
+    P1["Primary (AZ a)"] -->|sync storage| S1["Standby (AZ b) - khong doc"]
+  end
+  subgraph C["Multi-AZ DB cluster"]
+    W["Writer (AZ a)"] -->|semi-sync| R1["Reader (AZ b)"]
+    W -->|semi-sync| R2["Reader (AZ c)"]
+  end
+```
+
+| Tiêu chí | Multi-AZ DB instance | Multi-AZ DB cluster |
+|---|---|---|
+| Số standby | 1 | 2 (đọc được) |
+| Replication | Đồng bộ | Semi-synchronous (cần ack từ ít nhất 1 reader) |
+| Phục vụ đọc | Không | Có (reader endpoint) |
+| Thời gian failover điển hình | Khoảng 60–120 giây | Thường dưới 35 giây, phụ thuộc replica lag |
+| Engine | MySQL, PostgreSQL, MariaDB, Oracle, SQL Server... | Chỉ MySQL và PostgreSQL |
+
+**Failover làm gì:** RDS không tạo instance mới. Nó nâng standby lên primary và đổi bản ghi DNS của endpoint. Ứng dụng phải:
+
+- Kết nối bằng **endpoint DNS**, không hardcode IP.
+- Không cache DNS quá lâu (chú ý JVM).
+- Có retry và reconnect, vì connection đang mở sẽ đứt.
+
+Trigger failover: AZ lỗi, instance lỗi, lỗi mạng tới primary, đổi instance class, patch OS; hoặc bạn chủ động `reboot --force-failover` để diễn tập.
+
+## Read Replica
+
+Bản sao **bất đồng bộ** dùng engine-native replication, chỉ đọc, có endpoint riêng.
+
+- Tối đa 15 replica mỗi instance với MySQL, MariaDB, PostgreSQL (Oracle và SQL Server ít hơn).
+- Cùng AZ, khác AZ, hoặc **cross-Region**. Data transfer replication trong cùng Region không tính phí.
+- **Promote** thành instance độc lập là thao tác thủ công, một chiều (replication dừng hẳn).
+- RDS **không auto scale** số replica (Aurora thì có Aurora Auto Scaling).
+- Replica lag → đọc ngay sau khi ghi có thể thấy dữ liệu cũ. Đọc "read-your-own-write" thì gửi vào primary.
+
+> [!tip] Multi-AZ và Read Replica dùng cùng lúc được
+> Yêu cầu "tự phục hồi khi mất AZ **và** báo cáo nặng không ảnh hưởng ghi" = Multi-AZ **cộng** Read Replica. Read Replica cũng có thể bật Multi-AZ riêng.
+
+## RDS Proxy
+
+Connection pool managed đặt giữa ứng dụng và database.
+
+```mermaid
+flowchart LR
+  L1["Lambda x 1000"] --> PX["RDS Proxy"]
+  L2["ECS tasks"] --> PX
+  PX -->|"it ket noi, tai su dung"| DB[("RDS / Aurora writer")]
+  PX -.->|"xac thuc"| SM["IAM / Secrets Manager"]
+```
+
+- Giải quyết **connection storm**: Lambda scale lên hàng trăm execution environment, mỗi cái mở 1 connection sẽ làm cạn `max_connections`.
+- Giảm gián đoạn khi failover: proxy giữ connection phía client và tự nối sang standby.
+- Hỗ trợ IAM authentication, lấy credential từ Secrets Manager.
+- Phải cùng VPC với database, **không public**.
+- **Pinning**: session state (biến session, statement text > 16 KB...) khiến proxy ghim client vào 1 connection, mất lợi ích pooling.
+
+## Bảo mật, mã hoá và vận hành
+
+- Đặt trong private subnet, `PubliclyAccessible = false`, security group chỉ cho phép SG của tầng app (xem [VPC](./06-vpc.md)).
+- **Encryption at rest** bằng KMS (bao gồm storage, backup, snapshot, replica). Instance chưa mã hoá: copy snapshot có bật mã hoá → restore thành instance mới → chuyển ứng dụng sang.
+- **In transit**: TLS. **IAM database authentication** cho MySQL/PostgreSQL/MariaDB dùng token ngắn hạn thay password. Password master nên để RDS quản lý trong Secrets Manager (xem [KMS và Secrets](./14-kms-secrets-manager-parameter-store.md)).
+- **Blue/Green Deployments**: tạo môi trường green sao chép production, nâng major version hoặc đổi schema tương thích trên green, rồi switchover nhanh và an toàn hơn in-place upgrade.
+- **RDS Extended Support**: tiếp tục chạy major version đã hết hạn cộng đồng, có tính phí thêm.
+- **CloudWatch Database Insights** (kế thừa Performance Insights) để tìm query gây tải.
+
+## Aurora
+
+Aurora giữ giao thức MySQL/PostgreSQL nhưng thay toàn bộ tầng storage.
+
+```mermaid
+flowchart TB
+  W["Writer instance"] -->|"redo log"| V[("Cluster volume: 6 ban sao tren 3 AZ")]
+  R1["Reader 1"] --> V
+  R2["Reader 2 ... 15"] --> V
+  CE["Cluster endpoint"] --> W
+  RE["Reader endpoint"] --> R1
+  RE --> R2
+```
+
+- Cluster volume **tự tăng tới 256 TiB** (tuỳ engine version), độc lập với compute.
+- 6 bản sao trên 3 AZ; vẫn ghi được khi mất 2 bản, vẫn đọc được khi mất 3 bản.
+- Tối đa **15 Aurora Replica** dùng chung volume, replica lag thường rất nhỏ; replica đồng thời là failover target (chọn theo promotion tier 0–15). Failover thường khoảng 30 giây, có replica sẵn thì nhanh hơn việc tạo instance mới rất nhiều.
+- **Endpoint**: cluster (ghi), reader (load balance kết nối đọc), custom (nhóm instance riêng, ví dụ cho analytics), instance.
+- **Fast clone**: copy-on-write, tạo bản test từ production trong vài phút, chỉ tốn thêm storage cho phần khác biệt.
+- **Backtrack** (chỉ Aurora MySQL): tua cluster ngược về thời điểm trước mà không restore.
+- **Aurora I/O-Optimized**: không tính phí theo I/O, đổi lại giá instance và storage cao hơn. Hợp khi chi phí I/O chiếm phần lớn hoá đơn (AWS gợi ý ngưỡng khoảng 25%).
+
+## Aurora Serverless
+
+Tên hiện tại là **Aurora serverless** (trước đây gọi Serverless v2). Serverless **v1 đã bị deprecated** — tài liệu cũ nói v1 "pause khi idle, không có replica" thì bỏ qua.
+
+- Đơn vị **ACU** ≈ 2 GiB RAM kèm CPU và network tương ứng.
+- Dải capacity tới **0–384 ACU** (tuỳ engine version và platform version).
+- Đặt min = **0 ACU** → tự **auto-pause** khi không có kết nối, lúc resume có độ trễ.
+- Scale theo bước nhỏ từ 0.5 ACU, không cắt kết nối hay transaction đang chạy.
+- Có reader, Multi-AZ, Global Database; trộn được writer provisioned với reader serverless (mixed cluster).
+
+Hợp với: tải thất thường, môi trường dev/test, ứng dụng multi-tenant, sản phẩm mới chưa biết tải. Tải cao và đều 24/7 thì provisioned + Reserved Instance / Database Savings Plan thường rẻ hơn.
+
+## Aurora Global Database và DSQL
+
+**Aurora Global Database:** 1 Region primary (ghi) + tối đa **10 Region phụ** chỉ đọc, replicate ở tầng storage, độ trễ thường dưới 1 giây.
+
+| Thao tác | Dùng khi | Mất dữ liệu |
+|---|---|---|
+| **Switchover** | Chủ động đổi Region (diễn tập, xoay Region) | Không |
+| **Failover** | Region primary sự cố | Có thể mất phần chưa replicate (RPO > 0) |
+
+- **Global writer endpoint** luôn trỏ vào writer hiện tại, ứng dụng không phải đổi connection string.
+- **Write forwarding**: secondary nhận lệnh ghi và chuyển về primary.
+
+**Aurora DSQL** là dịch vụ khác: SQL phân tán serverless, tương thích một phần PostgreSQL, active-active đa Region với strong consistency. Đây không phải "Aurora Serverless", và hiện không nằm trong danh sách in-scope được liệt kê của đề SAA.
+
+## Chọn cái nào
+
+| Tín hiệu trong đề | Chọn |
+|---|---|
+| Transaction, JOIN, foreign key | RDS / Aurora |
+| Tự failover khi mất AZ | Multi-AZ (hoặc Aurora có replica) |
+| Vừa HA vừa đọc được standby, engine MySQL/PostgreSQL | Multi-AZ DB cluster |
+| Báo cáo nặng ảnh hưởng ghi | Read Replica |
+| DR cross-Region, RPO thấp, RTO vài phút | Aurora Global Database (RDS thường: cross-Region read replica) |
+| Lambda làm cạn connection | RDS Proxy |
+| Tải thất thường, idle nhiều | Aurora serverless |
+| Cần OS access cho Oracle/SQL Server | EC2 (hoặc RDS Custom for SQL Server) |
+| Key-value, scale ghi rất lớn | [DynamoDB](./05-dynamodb.md) |
+| Giảm tải đọc lặp lại, latency dưới mili giây | [ElastiCache](./16-elasticache-and-purpose-built-databases.md) |
+
+## Lỗi thường gặp
+
+❌ Thêm Read Replica để đáp ứng yêu cầu High Availability.
+✅ Read Replica không tự failover. Dùng Multi-AZ.
+
+❌ Coi snapshot hằng đêm là giải pháp availability.
+✅ Restore tạo instance mới, mất nhiều phút đến hàng giờ. Đó là recovery, không phải HA.
+
+❌ Nghĩ standby của Multi-AZ DB instance chia tải đọc được.
+✅ Chỉ Multi-AZ DB **cluster** hoặc Read Replica mới đọc được.
+
+❌ Database ở public subnet để "debug cho tiện".
+✅ Private subnet, truy cập qua Systems Manager Session Manager port forwarding hoặc VPN.
+
+❌ Lambda mở connection mới mỗi lần invoke.
+✅ Khởi tạo client ngoài handler và dùng RDS Proxy.
+
+❌ Luôn chọn Aurora vì "tốt hơn".
+✅ Workload nhỏ, ổn định, ràng buộc chi phí: RDS thường vẫn là đáp án đúng.
+
+❌ Scale up instance mãi để chịu ghi.
+✅ Có trần phần cứng. Xem lại data model: tách read, cache, queue hoá ghi (SQS), hoặc chuyển phần key-value sang DynamoDB.
 
 ## Exam focus
 
 ### Must know for exam
 
-- **Multi-AZ ≠ Read Replica**: Multi-AZ = đồng bộ, mục đích HA/failover tự động; Read Replica = bất đồng bộ, mục đích tăng read throughput.
-- **Backup/Snapshot ≠ High Availability**: khôi phục từ snapshot tạo instance mới, mất thời gian — không phải cơ chế failover tức thời.
-- Aurora có failover nhanh hơn và replica linh hoạt hơn RDS thông thường — chọn Aurora khi đề nhấn mạnh hiệu năng/khả năng phục hồi cao cho workload quan hệ.
-- Read Replica giải quyết **scaling đọc**; để scaling ghi, cần thiết kế lại kiến trúc (sharding, chuyển sang NoSQL) — RDS/Aurora không tự động scale ghi theo chiều ngang.
+- Multi-AZ (sync, HA) khác Read Replica (async, scale đọc) khác Backup (recovery).
+- Multi-AZ chỉ trong một Region; cross-Region cần replica hoặc Global Database.
+- Aurora: 6 bản / 3 AZ, 15 replica, reader endpoint, Global Database, serverless.
+- RDS Proxy cho serverless và failover nhanh hơn.
 
 ### Important
 
-- Read Replica có thể promote thành instance độc lập (dùng trong DR cross-Region), nhưng là thao tác thủ công.
-- Aurora Serverless phù hợp workload có tải không liên tục, giảm chi phí khi idle.
+- Retention tối đa 35 ngày; cần giữ lâu hơn → manual snapshot hoặc AWS Backup.
+- Mã hoá instance chưa mã hoá phải đi qua snapshot copy.
 
 ### Nice to know
 
-- Chi tiết cấu hình parameter group, option group theo từng engine — không cần thuộc lòng cho kỳ thi.
-
-## Use cases
-
-- Ứng dụng thương mại điện tử cần transaction ACID chặt chẽ (đơn hàng, thanh toán).
-- Hệ thống cần tăng khả năng đọc báo cáo mà không ảnh hưởng hiệu năng ghi (Read Replica).
-- Ứng dụng cần độ sẵn sàng cao, failover tự động khi AZ gặp sự cố (Multi-AZ hoặc Aurora).
-- Workload tải không đều, khó dự đoán (Aurora Serverless).
-
-## Khi nào nên dùng / không nên dùng
-
-| Nhu cầu | Nên dùng | Không nên dùng |
-|---|---|---|
-| Dữ liệu có quan hệ, cần transaction ACID | RDS/Aurora | DynamoDB (không tối ưu cho join phức tạp) |
-| Cần failover tự động khi 1 AZ lỗi | Multi-AZ (RDS) hoặc Aurora (failover nhanh hơn) | Chỉ dùng snapshot backup (không tự động, chậm) |
-| Cần giảm tải đọc cho báo cáo/analytics | Read Replica | Multi-AZ đơn thuần (không tối ưu cho mục đích đọc) |
-| Cần scale ghi theo chiều ngang, dữ liệu không quan hệ chặt | Cân nhắc DynamoDB (xem [05-dynamodb.md](./05-dynamodb.md)) | RDS/Aurora (giới hạn scale ghi theo instance) |
-| Tải không liên tục, khó dự đoán capacity | Aurora Serverless | RDS instance cố định (lãng phí khi idle) |
-
-## Anti-patterns / lựa chọn sai thường gặp
-
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Thêm Read Replica để giải quyết yêu cầu High Availability | Read Replica "nghe giống" một bản sao dự phòng có thể dùng khi lỗi | Read Replica là bất đồng bộ và **không tự động failover** — cần promote thủ công/tự động hóa runbook riêng; nếu đề cần failover tự động, đáp án đúng là Multi-AZ |
-| ❌ Dùng automated backup/snapshot làm giải pháp availability | Có backup thì "yên tâm dữ liệu không mất, hệ thống vẫn ổn" | Backup chỉ đảm bảo Durability — khôi phục từ snapshot luôn tạo instance mới, mất thời gian đáng kể, không phải cơ chế giảm downtime |
-| ❌ Chọn DynamoDB khi bài toán vẫn cần JOIN/transaction đa bảng phức tạp | DynamoDB "nghe hiện đại, scale tốt hơn" nên mặc định chọn cho mọi bài toán mới | DynamoDB không tối ưu cho quan hệ dữ liệu phức tạp/join nhiều bảng — ép dữ liệu quan hệ vào DynamoDB làm tăng độ phức tạp ứng dụng, mất đi lợi ích ACID/JOIN sẵn có của RDS/Aurora |
-| ❌ Luôn chọn Aurora vì "tốt hơn RDS" bất kể ngân sách | Aurora được quảng bá hiệu năng cao hơn nên mặc định là lựa chọn "an toàn" | Nếu đề không có tín hiệu cần hiệu năng/HA cao hơn và có ràng buộc chi phí, RDS chuẩn vẫn là best answer — Aurora tốn kém hơn không cần thiết |
-
-## Common traps
-
-### ⚠️ Trap: Multi-AZ vs Read Replica
-Đề hỏi "tăng tính sẵn sàng khi AZ lỗi" → Multi-AZ. Đề hỏi "giảm tải truy vấn đọc" → Read Replica. Nhầm lẫn hai khái niệm này là lỗi phổ biến nhất của Domain 2/3.
-
-### ⚠️ Trap: nghĩ backup/snapshot là giải pháp HA
-Backup chỉ giải quyết **Durability** (không mất dữ liệu) — khôi phục từ snapshot tạo instance mới và mất thời gian đáng kể, không phải cơ chế failover nhanh như Multi-AZ.
-
-### ⚠️ Trap: nghĩ Read Replica tự động failover như Multi-AZ
-Read Replica là bất đồng bộ và cần promote thủ công để trở thành writer — không tự động thay thế instance chính khi lỗi như Multi-AZ.
-
-### ⚠️ Trap: dùng RDS/Aurora cho workload cần scale ghi cực lớn, không cần quan hệ chặt
-Khi đề nhấn mạnh "massive write throughput", "flexible schema", "key-value access pattern" — đáp án đúng thường là DynamoDB, không phải cố scale RDS/Aurora theo chiều ngang.
+- Parameter group, option group, Blue/Green, Backtrack, I/O-Optimized.
 
 ## Mini scenarios
 
-🧪 **Scenario 1 — Kết hợp Multi-AZ và Read Replica**
+**Tình huống:** Hệ thống tài chính có báo cáo đọc nặng hằng ngày, không được ảnh hưởng ghi, và phải tự failover khi mất AZ.
+**Đáp án đúng:** Multi-AZ cho primary, thêm Read Replica cho báo cáo.
+**Vì sao:** Hai yêu cầu độc lập, mỗi cơ chế giải quyết một yêu cầu.
 
-**Tình huống:** Ứng dụng báo cáo tài chính cần chạy nhiều truy vấn đọc nặng mỗi ngày mà không được ảnh hưởng tới hiệu năng ghi giao dịch của hệ thống chính, đồng thời hệ thống chính cũng cần tự động failover nếu AZ gặp sự cố.
-**Đáp án đúng:** Bật Multi-AZ cho database chính để đảm bảo failover tự động, đồng thời tạo Read Replica riêng phục vụ truy vấn báo cáo.
-**Vì sao:** Đây là 2 yêu cầu độc lập — Multi-AZ giải quyết HA/failover, Read Replica giải quyết tách tải đọc; không thể dùng 1 cơ chế để giải quyết cả hai.
+**Tình huống:** SaaS dùng PostgreSQL cần chuyển sang Region khác trong vài phút khi Region chính chết, mất dữ liệu tối đa vài giây.
+**Đáp án đúng:** Aurora PostgreSQL với Global Database.
+**Vì sao:** Replication ở tầng storage có lag thấp và có managed failover; restore từ snapshot không đạt RTO/RPO này.
 
-🧪 **Scenario 2 — Aurora Global Database cho DR cross-Region**
+**Tình huống:** API chạy Lambda, giờ cao điểm database báo `too many connections`.
+**Đáp án đúng:** Thêm RDS Proxy.
+**Vì sao:** Pool và tái sử dụng connection, không phải tăng instance size để tăng `max_connections`.
 
-**Tình huống:** Một ứng dụng SaaS quan trọng cần: (1) hiệu năng ghi/đọc cao trong Region chính, (2) khả năng chuyển sang Region khác trong vài phút nếu Region chính gặp sự cố nghiêm trọng, (3) dữ liệu tương thích PostgreSQL.
-**Đáp án đúng:** Dùng Aurora (PostgreSQL-compatible) với Aurora Global Database, có secondary Region sẵn sàng promote nhanh khi cần.
-**Vì sao:** Aurora đáp ứng cả yêu cầu hiệu năng cao trong 1 Region lẫn khả năng mở rộng DR cross-Region nhanh hơn so với thiết lập Read Replica cross-Region thủ công trên RDS chuẩn.
+## Câu hỏi phỏng vấn
 
-🧪 **Scenario 3 — Anti-pattern: chọn sai công cụ cho scale ghi**
+> [!question]- Vì sao failover Multi-AZ không cần đổi connection string nhưng ứng dụng vẫn lỗi trong chốc lát?
+> Endpoint giữ nguyên, chỉ DNS trỏ sang instance mới. Connection TCP đang mở bị đứt và transaction dở dang mất, nên ứng dụng phải reconnect, retry, và không cache DNS lâu.
 
-**Tình huống:** Một startup dùng RDS MySQL cho hệ thống ghi log sự kiện người dùng, traffic ghi tăng gấp 50 lần sau 6 tháng, đội kỹ thuật đề xuất "nâng cấp instance RDS lên loại lớn nhất có thể" để chịu tải ghi.
-**Đáp án đúng (nên cân nhắc):** Đánh giá lại data model — nếu log sự kiện không cần JOIN/transaction phức tạp, chuyển sang DynamoDB (scale ghi theo chiều ngang gần như không giới hạn) thay vì tiếp tục scale up RDS.
-**Vì sao đây là anti-pattern cần tránh:** Scale up (vertical) RDS có trần phần cứng — đến 1 lúc nào đó sẽ không nâng cấp được nữa dù trả bao nhiêu tiền; đây là dấu hiệu kinh điển cho thấy bài toán đã "vượt khỏi vùng phù hợp" của relational database và cần đánh giá lại kiến trúc, không phải tiếp tục đổ tiền vào 1 hướng không bền vững.
+> [!question]- Aurora khác RDS MySQL Multi-AZ ở đâu?
+> RDS dựa vào EBS và replication giữa các instance. Aurora dùng cluster volume phân tán chia sẻ cho mọi instance: chỉ gửi redo log xuống storage, replica không phải giữ bản dữ liệu riêng, nên lag thấp, thêm replica nhanh, failover nhanh.
 
-## Key takeaways
+> [!question]- Khi nào read replica làm hệ thống sai?
+> Khi nghiệp vụ cần đọc ngay dữ liệu vừa ghi (số dư, tồn kho). Async replication có lag; phải đọc từ writer cho các luồng đó và theo dõi metric `ReplicaLag`.
 
-- Multi-AZ = đồng bộ, mục đích HA/failover tự động; Read Replica = bất đồng bộ, mục đích scale đọc.
-- Backup/Snapshot giải quyết Durability, không phải High Availability.
-- Aurora cải thiện failover time và replica flexibility so với RDS thông thường, dùng storage layer phân tán riêng.
-- RDS/Aurora phù hợp dữ liệu quan hệ, transaction chặt; không phù hợp khi cần scale ghi cực lớn hoặc schema linh hoạt (nên cân nhắc DynamoDB).
+> [!question]- RPO và RTO của restore từ automated backup?
+> Point-in-time recovery cho phép về thời điểm gần đây (transaction log được đẩy lên định kỳ, khoảng 5 phút), còn RTO phụ thuộc kích thước dữ liệu vì phải tạo instance mới.
 
 ## Checklist tự ôn
 
-- [ ] Tôi phân biệt rõ Multi-AZ và Read Replica theo mục đích sử dụng.
-- [ ] Tôi giải thích được vì sao backup/snapshot không phải là giải pháp HA.
-- [ ] Tôi biết Aurora khác RDS thông thường ở điểm nào (storage, failover, replica).
-- [ ] Tôi biết khi nào nên cân nhắc DynamoDB thay vì RDS/Aurora.
+- [ ] Tôi nói được mục đích của Multi-AZ, Read Replica, backup.
+- [ ] Tôi phân biệt Multi-AZ DB instance và DB cluster.
+- [ ] Tôi biết Aurora khác RDS ở storage, replica, failover.
+- [ ] Tôi biết khi nào dùng RDS Proxy, Aurora serverless, Global Database.
 
-## Xem tiếp / Liên kết liên quan
+## Tham khảo
 
-- [05-dynamodb.md](./05-dynamodb.md)
-- [06-vpc.md](./06-vpc.md)
-- [../03-architecture-patterns/01-high-availability.md](../03-architecture-patterns/01-high-availability.md)
-- [../03-architecture-patterns/07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md)
-- [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md)
+- [Amazon RDS User Guide — Multi-AZ](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html)
+- [Working with read replicas](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ReadRepl.html)
+- [Backup retention period](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.BackupRetention.html)
+- [Amazon RDS Proxy](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/rds-proxy.html)
+- [What is Amazon Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/CHAP_AuroraOverview.html)
+- [Aurora serverless](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-serverless-v2.how-it-works.html)
+- [Aurora Global Database](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html)
+
+---
+
+← [S3](./03-s3.md) · [DynamoDB](./05-dynamodb.md) → · Liên quan: [RDS vs Aurora vs DynamoDB](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md) · [Disaster Recovery](../03-architecture-patterns/07-disaster-recovery.md)

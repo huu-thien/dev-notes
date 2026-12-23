@@ -12,7 +12,7 @@ Kho kiến thức lập trình, xem dạng website (`web/`) hoặc mở trực t
 | `04-backend` | Node.js, NestJS, authentication, streams |
 | `05-database` | SQL, PostgreSQL, MongoDB, Redis |
 | `06-architecture` | DDD, Kafka, MQTT, diagram |
-| `07-devops-cloud` | Docker, Kubernetes, Nginx, AWS |
+| `07-devops-cloud` | Linux, networking, Docker, Kubernetes, Nginx, FTPS, CI/CD, Terraform, monitoring, AWS |
 
 ## Chạy website
 

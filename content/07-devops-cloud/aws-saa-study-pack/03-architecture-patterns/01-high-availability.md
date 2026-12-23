@@ -1,167 +1,344 @@
+---
+title: "High Availability"
+status: done
+---
+
 # High Availability
 
-Pattern giúp hệ thống luôn sẵn sàng phục vụ, giảm thiểu downtime bằng cách loại bỏ single point of failure.
+> [!summary] Tóm tắt 30 giây
+> - **High Availability (HA)** là thiết kế để hệ thống vẫn phục vụ được, hoặc phục hồi nhanh và tự động, khi một thành phần hay cả một Availability Zone (AZ) lỗi.
+> - Công thức nền trên AWS: **không còn single point of failure** = ít nhất 2 AZ ở mọi tầng + health check + tự thay thế + state nằm ngoài instance.
+> - Bộ khung hay gặp: ALB + Auto Scaling Group nhiều AZ + database Multi-AZ + session ở ElastiCache hoặc DynamoDB.
+> - HA **chấp nhận gián đoạn ngắn**. Không chấp nhận gián đoạn là bài toán [Fault Tolerance](./02-fault-tolerance.md). Mất cả Region là bài toán [Disaster Recovery](./07-disaster-recovery.md).
 
 ## Mục lục
 
 - [Mục tiêu học](#mục-tiêu-học)
 - [Practical understanding](#practical-understanding)
-- [Exam focus](#exam-focus)
-- [Decision mindset / decision framework](#decision-mindset--decision-framework)
-- [Service mapping](#service-mapping)
 - [Trade-offs](#trade-offs)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Exam focus](#exam-focus)
 - [Common traps](#common-traps)
-- [Mini scenarios](#mini-scenarios)
+- [Mini scenario](#mini-scenario)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 - [Key takeaways](#key-takeaways)
 - [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
 ## Mục tiêu học
 
-- Hiểu **High Availability (HA)** là gì và cách các service AWS phối hợp để đạt HA.
-- Biết mindset Multi-AZ áp dụng cho cả compute và database tier.
-- Phân biệt rõ HA và **Fault Tolerance (FT)** — hai khái niệm gần nhau nhưng không đồng nhất.
+- Đo được availability và hiểu vì sao thêm thành phần nối tiếp làm nó giảm.
+- Thiết kế HA cho từng tầng: DNS, load balancer, compute, database, cache, storage, network đi ra.
+- Biết thời gian failover điển hình của RDS và Aurora, và ứng dụng phải làm gì khi failover.
+- Phân biệt HA, Fault Tolerance, Disaster Recovery, backup.
 
 ## Practical understanding
 
-### High Availability là gì
+### Đo availability
 
-**High Availability (HA)** — đã định nghĩa ở [`99-glossary.md`](../99-glossary.md) — là khả năng hệ thống luôn sẵn sàng phục vụ với thời gian downtime tối thiểu. HA **không** có nghĩa là không bao giờ gián đoạn — nó chấp nhận một khoảng gián đoạn ngắn (failover time) miễn là hệ thống tự phục hồi nhanh và không cần can thiệp thủ công.
+Availability thường ghi bằng "số chín". Đây là downtime tối đa tương ứng, tính trên một năm 365 ngày:
 
-🧠 **Exam mindset:** HA giải quyết bài toán "**khi 1 phần hạ tầng chết, hệ thống tự đứng dậy nhanh**" — mục tiêu thực tế là **giảm downtime xuống mức chấp nhận được**, không phải loại bỏ hoàn toàn gián đoạn (đó là mức Fault Tolerance, xem [`02-fault-tolerance.md`](./02-fault-tolerance.md)). Tín hiệu trong đề dẫn tới HA: "tự động phục hồi khi 1 AZ lỗi", "giảm downtime", "không cần can thiệp thủ công khi có sự cố".
-
-### Multi-AZ mindset
-
-Ý tưởng cốt lõi của HA trên AWS là loại bỏ phụ thuộc vào **1 Availability Zone (AZ) duy nhất**. Nếu toàn bộ tài nguyên chỉ nằm trong 1 AZ, một sự cố ở AZ đó (mất điện, mất kết nối mạng...) làm sập toàn bộ hệ thống. Trải tài nguyên qua ít nhất 2 AZ trong cùng Region là nền tảng của mọi kiến trúc HA trên AWS.
-
-### ELB + Auto Scaling + Multi-AZ
-
-Bộ ba kết hợp chuẩn cho compute tier HA:
-
-- **Application Load Balancer / Network Load Balancer** (xem [`08-elb-and-auto-scaling.md`](../02-core-services/08-elb-and-auto-scaling.md)) phân phối traffic tới các target khỏe mạnh, tự động ngừng gửi traffic tới target lỗi (health check).
-- **Auto Scaling Group** trải instance qua nhiều AZ, tự động thay thế instance lỗi và scale theo tải.
-- Kết hợp cả hai: nếu 1 AZ gặp sự cố, ELB tự động định tuyến toàn bộ traffic sang instance ở AZ còn lại, Auto Scaling Group bù đắp capacity bị mất.
-
-### Stateless app tier
-
-Để failover mượt mà, **application tier nên stateless** — không lưu session/state cục bộ trên 1 instance cụ thể. Nếu một instance chết, request có thể được route sang instance khác mà không mất dữ liệu phiên làm việc. Session state nên đẩy ra ngoài (VD: DynamoDB, ElastiCache) thay vì lưu trong bộ nhớ instance.
-
-⚠️ **Bẫy hay gặp:** nếu app lưu session trên local disk/memory của instance (ví dụ file session trên EBS gắn instance đó), thì dù ELB + ASG có failover instance mới, người dùng vẫn bị **mất phiên đăng nhập/giỏ hàng** — HA về hạ tầng không đồng nghĩa HA về trải nghiệm người dùng nếu state không được tách ra ngoài.
-
-### Database HA ở mức pattern
-
-- **RDS Multi-AZ** (xem [`04-rds-aurora.md`](../02-core-services/04-rds-aurora.md)): bản sao đồng bộ ở AZ khác, tự động failover khi instance chính gặp sự cố — đây là ví dụ điển hình của HA ở tầng database.
-- **Aurora**: kiến trúc lưu trữ phân tán nhiều AZ theo mặc định, failover thường nhanh hơn RDS "classic".
-- **DynamoDB**: được replicate nhiều AZ tự động, HA là đặc tính có sẵn của service, không cần cấu hình thủ công.
-
-## Exam focus
-
-### Must know for exam
-
-- HA = giảm downtime bằng cách loại bỏ single point of failure, chủ yếu qua Multi-AZ + Auto Scaling + ELB.
-- HA **không đồng nghĩa** Fault Tolerance — xem chi tiết ở [`02-fault-tolerance.md`](./02-fault-tolerance.md).
-- Stateless app tier là điều kiện cần để failover không làm mất dữ liệu phiên làm việc.
-- RDS Multi-AZ phục vụ mục đích HA, không phải để tăng read throughput (đó là vai trò của Read Replica).
-
-### Important
-
-- Auto Scaling Group nên được cấu hình trải đều qua ít nhất 2 AZ để đạt HA thực sự, không chỉ đơn thuần bật Auto Scaling trong 1 AZ.
-- Health check ở ELB là cơ chế phát hiện lỗi bắt buộc để HA hoạt động đúng — nếu health check không chính xác, ELB vẫn gửi traffic tới target đã lỗi.
-
-### Nice to know
-
-- Chi tiết thời gian failover chính xác của RDS Multi-AZ hay Aurora tùy thuộc cấu hình và engine cụ thể.
-
-> Cần verify lại theo AWS official docs mới nhất.
-
-## Decision mindset / decision framework
-
-Khi đề bài yêu cầu "giảm downtime", "đảm bảo sẵn sàng phục vụ", hoặc "tránh single point of failure", hãy đặt câu hỏi theo thứ tự:
-
-1. Compute tier có trải qua nhiều AZ chưa? → cần Auto Scaling Group + ELB multi-AZ.
-2. App tier có lưu state cục bộ không? → nếu có, cần tách state ra ngoài trước khi HA có ý nghĩa.
-3. Database có Multi-AZ chưa? → nếu chưa, đó thường là single point of failure còn sót lại.
-4. Yêu cầu có phải "không được gián đoạn dù chỉ 1 giây" không? → nếu có, đây là bài toán Fault Tolerance, không chỉ HA.
-
-## Service mapping
-
-| Vai trò | Service chính | Vai trò hỗ trợ |
+| Availability | Downtime mỗi năm | Downtime mỗi tháng 30 ngày |
 |---|---|---|
-| Phân phối traffic tới target khoẻ mạnh | ALB / NLB | Health check quyết định target nhận traffic |
-| Duy trì số lượng instance đúng, tự thay thế instance lỗi | Auto Scaling Group | Cần trải ≥ 2 AZ mới có ý nghĩa HA |
-| HA cho relational database | RDS Multi-AZ / Aurora (multi-AZ storage mặc định) | Không nhầm với Read Replica (mục đích khác) |
-| HA cho NoSQL database | DynamoDB (multi-AZ mặc định, không cần cấu hình) | — |
-| Đẩy session/state ra khỏi instance | ElastiCache / DynamoDB | Điều kiện để failover không mất trải nghiệm người dùng |
+| 99% | 3,65 ngày | 7,2 giờ |
+| 99,9% | 8,76 giờ | 43,2 phút |
+| 99,95% | 4,38 giờ | 21,6 phút |
+| 99,99% | 52,6 phút | 4,3 phút |
+| 99,999% | 5,3 phút | 26 giây |
 
-🧠 **Combination phổ biến trong đề:** ALB + ASG (multi-AZ) + RDS Multi-AZ + session ở ElastiCache/DynamoDB là "bộ 4 chuẩn" cho HA 3-tier — nếu đề thiếu 1 trong 4 mảnh này, đáp án thường chưa hoàn chỉnh.
+Hai quy tắc tính nhanh (giả định các lỗi độc lập với nhau):
+
+- **Nối tiếp** (request phải đi qua cả A và B): nhân lại. `0,999 × 0,999 = 0,998`. Càng nhiều phụ thuộc bắt buộc, availability càng thấp.
+- **Song song** (A hoặc B phục vụ được là đủ): `1 - (1 - a) × (1 - b)`. Hai bản sao 99% cho `1 - 0,01 × 0,01 = 99,99%`.
+
+Giả định "độc lập" là lý do phải tách AZ. Hai instance cùng một AZ cùng chết khi AZ đó lỗi, nên phép tính song song không còn đúng.
+
+### Availability Zone là đơn vị chịu lỗi
+
+Một Region có nhiều AZ, mỗi AZ gồm một hoặc nhiều data center có nguồn điện, làm mát và mạng tách biệt. Xem [01-global-infrastructure.md](../01-foundation/01-global-infrastructure.md). HA trong một Region nghĩa là mọi tầng đều chịu được việc mất một AZ.
+
+```mermaid
+flowchart TB
+    U["Người dùng"] --> R53["Route 53"]
+    R53 --> ALB["Application Load Balancer"]
+    subgraph AZA["AZ a"]
+        A1["App instance"]
+        NA["NAT gateway"]
+        DB1[("RDS primary")]
+    end
+    subgraph AZB["AZ b"]
+        B1["App instance"]
+        NB["NAT gateway"]
+        DB2[("RDS standby")]
+    end
+    ALB --> A1
+    ALB --> B1
+    A1 --> DB1
+    B1 --> DB1
+    DB1 -->|"sao chép đồng bộ"| DB2
+    A1 --> S[("Session trong DynamoDB hoặc ElastiCache")]
+    B1 --> S
+```
+
+### Tầng traffic: Route 53 và Elastic Load Balancing
+
+- **ALB** bắt buộc bật ít nhất hai AZ. Mỗi AZ có một node của load balancer.
+- **Cross-zone load balancing** (chia đều cho target ở mọi AZ): ALB luôn bật ở cấp load balancer (có thể tắt ở cấp target group). NLB và Gateway Load Balancer **tắt mặc định**.
+- Khi NLB tắt cross-zone và số target mỗi AZ lệch nhau, target ở AZ ít instance phải nhận nhiều traffic hơn.
+- **Health check** quyết định target nào nhận traffic. Check quá nông (chỉ TCP) bỏ sót app treo. Check quá sâu (gọi cả database) khiến một lỗi database làm **mọi** target bị đánh unhealthy cùng lúc.
+
+❌ `/health` trả 200 cố định, hoặc ping toàn bộ dependency.
+✅ `/health` kiểm tra bản thân process phục vụ được request. Trạng thái dependency theo dõi bằng metric và alarm riêng.
+
+```js
+// Express: health check nông cho load balancer, tách khỏi kiểm tra dependency
+import express from "express";
+
+const app = express();
+let shuttingDown = false;
+
+app.get("/health", (req, res) => {
+  // Báo 503 khi đang tắt để load balancer ngừng gửi request mới
+  res.status(shuttingDown ? 503 : 200).json({ ok: !shuttingDown });
+});
+
+const server = app.listen(3000);
+
+process.on("SIGTERM", () => {
+  shuttingDown = true;
+  server.close(() => process.exit(0));
+});
+```
+
+Kết hợp với **deregistration delay** (connection draining) của target group, instance bị rút ra sẽ hoàn thành request đang xử lý trước khi tắt.
+
+### Tầng compute: Auto Scaling Group
+
+Một **Auto Scaling Group (ASG)** trải nhiều subnet ở nhiều AZ sẽ giữ đúng số instance mong muốn và cân bằng giữa các AZ.
+
+Điểm hay bị bỏ sót:
+
+- Mặc định ASG chỉ coi instance hỏng theo **EC2 status check**. Muốn thay instance khi app trả lỗi, phải **bật ELB health check** cho ASG.
+- **Health check grace period** cho app thời gian khởi động: mặc định 300 giây khi tạo ASG bằng console, 0 giây khi tạo bằng CLI hoặc SDK.
+- `min` phải đủ để chịu mất một AZ. ASG `min=1` trải hai AZ tự phục hồi được, nhưng vẫn gián đoạn trong lúc dựng instance mới.
+
+```yaml
+# CloudFormation: phần quan trọng cho HA
+WebAsg:
+  Type: AWS::AutoScaling::AutoScalingGroup
+  Properties:
+    VPCZoneIdentifier: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+    MinSize: "2"
+    MaxSize: "6"
+    HealthCheckType: ELB
+    HealthCheckGracePeriod: 120
+    TargetGroupARNs: [!Ref WebTargetGroup]
+    LaunchTemplate:
+      LaunchTemplateId: !Ref WebLaunchTemplate
+      Version: !GetAtt WebLaunchTemplate.LatestVersionNumber
+```
+
+Dùng **launch template**. Launch configuration là cơ chế cũ, không dùng cho thiết kế mới.
+
+Với container và serverless: ECS service trải task qua nhiều AZ đứng sau ALB, Fargate bỏ việc quản lý instance. Lambda, API Gateway đã chạy trên nhiều AZ sẵn. Lambda gắn vào VPC thì vẫn nên khai báo subnet ở ít nhất hai AZ.
+
+### Tầng ứng dụng phải stateless
+
+Instance bất kỳ phải phục vụ được request bất kỳ.
+
+| State | Đừng để ở | Đẩy sang |
+|---|---|---|
+| Session đăng nhập | RAM của process | ElastiCache (có replica), DynamoDB, hoặc token ký sẵn |
+| File upload | Ổ đĩa instance | S3 |
+| File dùng chung | EBS của một instance | EFS hoặc FSx |
+| Job đang chờ | Mảng trong RAM | SQS |
+| Cron duy nhất | `setInterval` trên một máy | EventBridge Scheduler |
+
+Sticky session ở ALB chỉ giữ người dùng ở cùng target. Instance chết thì session trong RAM vẫn mất.
+
+### Tầng database
+
+| Lựa chọn | Sao chép | Standby đọc được | Failover điển hình |
+|---|---|---|---|
+| RDS Multi-AZ DB **instance** | Đồng bộ, 1 standby | Không | 60-120 giây |
+| RDS Multi-AZ DB **cluster** (MySQL, PostgreSQL) | Bán đồng bộ, 2 reader | Có | Thường dưới 35 giây |
+| Aurora có replica ở AZ khác | Storage chung 6 bản trên 3 AZ | Có | Dưới 60 giây, thường dưới 30 |
+| Aurora chỉ có một instance | Storage vẫn 3 AZ | Không có reader | Thường dưới 10 phút |
+| DynamoDB | Tự động nhiều AZ | Không áp dụng | Không có bước failover để quản lý |
+
+Ghi chú:
+
+- Thời gian trên là giá trị điển hình trong tài liệu AWS, không phải cam kết. Transaction lớn hoặc replica lag làm failover lâu hơn.
+- Aurora chép dữ liệu thành 6 bản trên 3 AZ, ghi cần quorum 4/6. Dữ liệu an toàn **không** đồng nghĩa compute sẵn sàng: muốn failover nhanh phải có ít nhất một replica ở AZ khác (tối đa 15).
+- RDS Multi-AZ phục vụ HA. **Read Replica** phục vụ scale đọc, sao chép bất đồng bộ.
+
+### Ứng dụng khi database failover
+
+Failover của RDS và Aurora đổi **DNS** của endpoint sang máy mới. Connection cũ bị đứt. Ứng dụng phải:
+
+1. Kết nối bằng endpoint DNS, không bằng IP.
+2. Không cache DNS quá lâu (với JVM, AWS khuyến nghị TTL không quá 60 giây).
+3. Bỏ connection hỏng khỏi pool và retry có backoff.
+4. Chỉ retry thao tác **idempotent**, hoặc có idempotency key.
+
+**RDS Proxy** giữ connection từ phía app và tự chuyển sang instance mới, không phụ thuộc DNS cache. Tài liệu Aurora nêu mức giảm thời gian failover tới 66% cho Aurora Multi-AZ.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Proxy as RDS Proxy
+    participant P as Primary
+    participant S as Replica
+    App->>Proxy: Query
+    Proxy->>P: Query
+    P--xProxy: Primary lỗi
+    Note over Proxy,S: Aurora nâng replica thành writer
+    App->>Proxy: Retry query
+    Proxy->>S: Query
+    S-->>Proxy: Kết quả
+    Proxy-->>App: Kết quả
+```
+
+### Cache, storage và đường đi ra
+
+- **ElastiCache** (Valkey, Redis OSS): bật replica và Multi-AZ automatic failover. **Memcached không sao chép**, node chết là mất phần cache đó.
+- **S3** (trừ One Zone) và **EFS Regional** lưu dữ liệu trên nhiều AZ sẵn. **EBS volume nằm trong một AZ**, muốn sang AZ khác phải tạo từ snapshot.
+- **NAT gateway** kiểu zonal chỉ sống trong một AZ. Cách kinh điển: mỗi AZ một NAT gateway và route table private của AZ nào trỏ về NAT của AZ đó.
+- Từ 11/2025 có thêm **regional NAT gateway**: một NAT gateway tự mở rộng theo các AZ có workload. Việc mở rộng sang AZ mới không tức thời, và loại này không hỗ trợ private NAT. Đề thi có thể vẫn theo mô hình "một NAT mỗi AZ".
+
+### Zonal shift
+
+Khi một AZ bị suy giảm kiểu "nửa sống nửa chết" (health check vẫn qua nhưng latency cao), **zonal shift** của Amazon Application Recovery Controller cho phép rút load balancer khỏi AZ đó bằng một thao tác. **Zonal autoshift** để AWS tự làm khi phát hiện vấn đề. Cả hai chỉ an toàn nếu các AZ còn lại đủ capacity.
 
 ## Trade-offs
 
 | Yếu tố | Đánh đổi khi tăng HA |
 |---|---|
-| Chi phí | Chạy tài nguyên dự phòng ở nhiều AZ tốn thêm chi phí (VD: RDS Multi-AZ gần như gấp đôi chi phí instance) |
-| Độ phức tạp | Cần thiết kế stateless, cần health check đúng, cần kiểm thử failover |
-| Độ trễ | Đồng bộ dữ liệu Multi-AZ có thể ảnh hưởng nhẹ tới write latency (đặc biệt RDS Multi-AZ đồng bộ) |
+| Chi phí | Thêm instance dự phòng, standby database, NAT mỗi AZ |
+| Latency ghi | Sao chép đồng bộ phải chờ bản ở AZ khác xác nhận |
+| Traffic liên AZ | Có phí data transfer ở một số đường |
+| Độ phức tạp | Phải stateless, phải chỉnh health check, phải tập failover |
 
-## Anti-patterns / lựa chọn sai thường gặp
+## Lỗi thường gặp
 
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Chạy 2 instance nhưng đặt cùng 1 Availability Zone | "Có 2 instance rồi" nghe như đã redundant | Nếu AZ đó gặp sự cố, cả 2 instance cùng chết — vẫn là single point of failure ở cấp AZ, HA thật sự yêu cầu trải ≥ 2 AZ khác nhau |
-| ❌ Coi snapshot/backup định kỳ là giải pháp HA | Backup cũng "bảo vệ dữ liệu khỏi mất mát" nên nghe như đủ an toàn | Backup chỉ phục vụ khôi phục dữ liệu sau sự cố (cần thao tác thủ công, tốn thời gian) — không cung cấp failover tự động gần như tức thời như Multi-AZ |
-| ❌ Chỉ làm HA ở tầng compute, bỏ qua database | ELB + ASG multi-AZ đã "nhìn có vẻ đầy đủ" | Nếu database vẫn Single-AZ, đó là single point of failure còn sót lại — toàn bộ ứng dụng vẫn sập nếu AZ chứa database gặp sự cố |
-| ❌ Lưu session/state trên local disk của instance rồi tin failover vẫn mượt | Failover hạ tầng (ASG thay instance mới) vẫn "hoạt động" về mặt kỹ thuật | Người dùng bị mất session/giỏ hàng vì state không được đẩy ra ngoài (ElastiCache/DynamoDB) — HA hạ tầng không đồng nghĩa trải nghiệm liền mạch cho người dùng |
+❌ Hai instance cùng một subnet rồi gọi là HA.
+✅ Hai subnet ở hai AZ, cùng đăng ký vào một target group.
+
+❌ ASG đứng sau ALB nhưng vẫn để health check type là EC2.
+✅ Bật ELB health check để app treo cũng bị thay.
+
+❌ Compute Multi-AZ, database Single-AZ.
+✅ HA phải xét **toàn bộ đường đi** của request.
+
+❌ Chưa bao giờ thử failover.
+✅ Chủ động failover (`Reboot with failover` với RDS) trong môi trường test, đo thời gian app hồi phục. **AWS Fault Injection Service** dùng để tiêm lỗi có kiểm soát.
+
+## Exam focus
+
+### Must know for exam
+
+- HA = loại single point of failure, chủ yếu bằng Multi-AZ + ELB + Auto Scaling.
+- RDS Multi-AZ (instance) để HA, standby không nhận đọc. Read Replica để scale đọc.
+- Multi-AZ DB cluster có 2 standby đọc được.
+- DynamoDB, S3, SQS, Lambda đã nhiều AZ sẵn, không có nút "bật Multi-AZ".
+- NAT gateway zonal cần mỗi AZ một cái.
+
+### Important
+
+- ASG phải bật ELB health check mới thay instance lỗi ứng dụng.
+- Cross-zone load balancing: ALB bật, NLB tắt mặc định.
+- RDS Proxy giúp failover êm hơn và gom connection.
+- ALB không có IP tĩnh, NLB có một IP tĩnh mỗi AZ.
+
+### Nice to know
+
+- Zonal shift, zonal autoshift.
+- Regional NAT gateway.
+
+> Cần verify lại theo AWS official docs mới nhất: thời gian failover và giá trị mặc định thay đổi theo engine, phiên bản.
+
+### Decision framework
+
+1. Tầng nào đang là single point of failure?
+2. Yêu cầu là "tự phục hồi nhanh" (HA), "không gián đoạn" (FT) hay "mất cả Region" (DR)?
+3. App có giữ state cục bộ không?
+4. Có service managed đã nhiều AZ sẵn để đỡ phải tự làm không?
 
 ## Common traps
 
-### ⚠️ Trap: HA vs Fault Tolerance
-Đề thi hay dùng "high availability" và "fault tolerant" như thể giống nhau. HA chấp nhận gián đoạn ngắn trong lúc failover; FT yêu cầu không gián đoạn. Xem [`02-fault-tolerance.md`](./02-fault-tolerance.md) để phân biệt kỹ.
+### Trap: HA và Fault Tolerance
 
-### ⚠️ Trap: nghĩ backup là đủ để đạt HA
-Backup (snapshot) phục vụ khôi phục dữ liệu sau sự cố (thuộc phạm trù Disaster Recovery), không tự động cung cấp khả năng failover tức thời như Multi-AZ. Backup ≠ HA ≠ DR — ba khái niệm liên quan nhưng khác mục đích.
+"Highly available" cho phép gián đoạn ngắn. "Fault tolerant" hoặc "without any interruption" đòi đủ tài nguyên chạy sẵn.
 
-### ⚠️ Trap: chỉ scale compute mà quên database
-Một kiến trúc có Auto Scaling Group + ELB đầy đủ nhưng database chỉ chạy Single-AZ vẫn còn single point of failure — HA phải áp dụng xuyên suốt các tầng.
+### Trap: backup là HA
 
-## Mini scenarios
+Snapshot giúp khôi phục dữ liệu, phải dựng lại và mất nhiều phút tới nhiều giờ. Nó không tự failover.
 
-🧪 **Scenario 1 — HA 3 tier chuẩn**
+### Trap: Multi-AZ chống được mọi thứ
 
-**Tình huống:** Ứng dụng web 3 tier đang chạy toàn bộ trong 1 AZ. Yêu cầu: nếu AZ đó gặp sự cố, hệ thống vẫn tiếp tục phục vụ với thời gian gián đoạn tối thiểu, chi phí hợp lý.
-**Đáp án đúng:** Auto Scaling Group trải qua ≥ 2 AZ đứng sau ALB, app tier stateless (session lưu ở ElastiCache/DynamoDB), RDS bật Multi-AZ.
-**Vì sao:** Đây là bộ pattern HA chuẩn — loại bỏ single point of failure ở cả 3 tầng (compute, session, database) với chi phí chấp nhận được, không cần tới mức Fault Tolerance/Multi-Region.
+Xóa nhầm bảng được sao chép ngay sang standby. Cần backup và point-in-time recovery. Lỗi cả Region cần DR.
 
-🧪 **Scenario 2 — HA cho hệ thống NoSQL đọc/ghi liên tục**
+### Trap: Elastic IP chuyển tay
 
-**Tình huống:** Một ứng dụng dùng DynamoDB làm database chính, đội kỹ thuật hỏi có cần cấu hình gì thêm để đạt HA cho tầng dữ liệu không.
-**Đáp án đúng:** Không cần cấu hình Multi-AZ thủ công — DynamoDB tự động replicate dữ liệu qua nhiều AZ trong Region theo mặc định, HA là đặc tính có sẵn của service.
-**Vì sao:** Đây là điểm khác biệt quan trọng so với RDS "classic" — best answer ở đây là "không cần làm gì thêm" thay vì cố tìm một cấu hình Multi-AZ tương tự RDS, vì DynamoDB đã tích hợp sẵn tính năng này.
+Script chuyển Elastic IP sang máy dự phòng là HA tự chế cho một instance. Nếu đề cho phép, ALB hoặc NLB + ASG là đáp án ít vận hành hơn.
 
-🧪 **Scenario 3 — Anti-pattern: 2 instance cùng 1 AZ tưởng là HA**
+## Mini scenario
 
-**Tình huống:** Đội vận hành chạy 2 EC2 instance đứng sau ALB để "đảm bảo HA", nhưng cả 2 instance đều được đặt trong cùng 1 subnet thuộc cùng 1 Availability Zone.
-**Đáp án đúng:** Cấu hình lại để 2 instance (hoặc nhiều hơn) nằm ở ít nhất 2 Availability Zone khác nhau, mỗi AZ có subnet riêng đăng ký vào cùng target group của ALB.
-**Vì sao đây là anti-pattern cần tránh:** Có nhiều instance chỉ giải quyết được vấn đề tải/hiệu năng, không giải quyết được vấn đề HA nếu tất cả instance cùng phụ thuộc vào 1 AZ — khi AZ đó mất điện/kết nối, toàn bộ instance cùng ngừng hoạt động đồng thời.
+**Tình huống:** Web 3 tầng đang chạy trong một AZ (EC2 lưu session trên đĩa, MySQL tự cài trên EC2). Cần chịu được mất một AZ, ít vận hành nhất.
+**Đáp án đúng:** ALB + ASG hai AZ trở lên, session chuyển sang DynamoDB hoặc ElastiCache Multi-AZ, database chuyển sang RDS hoặc Aurora Multi-AZ.
+**Vì sao:** Loại single point of failure ở cả ba tầng, dùng managed service thay vì tự dựng replication.
+
+**Tình huống:** Hai EC2 sau ALB, mỗi AZ một máy. App thỉnh thoảng treo, ALB ngừng gửi traffic nhưng instance treo vẫn nằm đó.
+**Đáp án đúng:** Bật ELB health check cho Auto Scaling Group.
+**Vì sao:** ALB chỉ ngừng định tuyến. ASG mới là bên thay instance, và mặc định nó chỉ nhìn EC2 status check.
+
+**Tình huống:** Sau khi RDS Multi-AZ failover, database đã sẵn sàng nhưng app vẫn lỗi kết nối nhiều phút.
+**Đáp án đúng:** Sửa việc cache DNS và pool connection, hoặc đặt RDS Proxy phía trước.
+**Vì sao:** Failover đổi DNS của endpoint. App giữ IP cũ hoặc connection chết sẽ không tự hồi phục.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Vì sao ba phụ thuộc 99,9% nối tiếp không cho 99,9%?
+> Request cần cả ba cùng sống, nên nhân lại: khoảng 99,7%. Cách cải thiện: bớt phụ thuộc đồng bộ, thêm dự phòng song song, hoặc cho phép chạy suy giảm khi phụ thuộc phụ lỗi.
+
+> [!question]- Health check nên kiểm tra database không?
+> Với health check của load balancer thường là không: database lỗi sẽ làm toàn bộ target unhealthy và ASG thay hàng loạt instance vô ích. Nên có endpoint kiểm tra nông cho load balancer, còn độ sâu theo dõi bằng metric và alarm.
+
+> [!question]- RDS Multi-AZ instance khác Multi-AZ cluster thế nào?
+> Instance: một standby đồng bộ, không đọc được, failover khoảng 60-120 giây. Cluster: hai reader ở hai AZ khác, sao chép bán đồng bộ, đọc được, failover thường dưới 35 giây, chỉ cho MySQL và PostgreSQL.
+
+> [!question]- Làm sao biết kiến trúc thật sự HA?
+> Thử. Tắt instance, chặn một AZ, ép database failover trong môi trường giống production, đo tỷ lệ lỗi và thời gian hồi phục, so với SLO.
 
 ## Key takeaways
 
-- HA = giảm downtime qua Multi-AZ, không loại bỏ hoàn toàn gián đoạn.
-- Bộ ba ELB + Auto Scaling Group + Multi-AZ là pattern chuẩn cho compute tier.
-- App tier phải stateless để failover không mất dữ liệu phiên.
-- HA phải áp dụng cho cả compute và database, không chỉ 1 tầng.
-- HA ≠ Fault Tolerance ≠ Backup/DR — ba khái niệm khác mục đích.
+- HA = không single point of failure, lỗi thì tự phục hồi nhanh.
+- Mọi tầng đều cần hai AZ: traffic, compute, database, cache, NAT.
+- Health check đúng và app stateless quan trọng ngang với việc thêm instance.
+- Failover database đứt connection: app phải biết kết nối lại.
+- HA khác Fault Tolerance, khác backup, khác DR.
 
 ## Checklist tự ôn
 
-- [ ] Tôi giải thích được vì sao stateless app tier cần thiết cho HA.
-- [ ] Tôi phân biệt được RDS Multi-AZ và Read Replica về mục đích sử dụng.
-- [ ] Tôi phân biệt được HA và Fault Tolerance bằng ví dụ cụ thể.
-- [ ] Tôi biết backup không phải là giải pháp HA.
+- [ ] Tôi tính được availability của hai thành phần nối tiếp và song song.
+- [ ] Tôi phân biệt được Multi-AZ instance, Multi-AZ cluster, Aurora replica và Read Replica.
+- [ ] Tôi biết vì sao phải bật ELB health check cho ASG.
+- [ ] Tôi liệt kê được việc app phải làm khi database failover.
+- [ ] Tôi giải thích được NAT zonal và regional khác nhau thế nào.
+
+## Tham khảo
+
+- [Failing over a Multi-AZ DB instance](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.Failover.html)
+- [Multi-AZ DB cluster deployments](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html)
+- [High availability for Amazon Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraHighAvailability.html)
+- [How Elastic Load Balancing works](https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/how-elastic-load-balancing-works.html)
+- [Health check grace period](https://docs.aws.amazon.com/autoscaling/ec2/userguide/health-check-grace-period.html)
+- [Regional NAT gateways](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateways-regional.html)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [02-fault-tolerance.md](./02-fault-tolerance.md)
+- **Bài trước:** [README.md](./README.md) · **Bài sau:** [02-fault-tolerance.md](./02-fault-tolerance.md)
 - [07-disaster-recovery.md](./07-disaster-recovery.md)
-- [../02-core-services/08-elb-and-auto-scaling.md](../02-core-services/08-elb-and-auto-scaling.md)
-- [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md)
-- [../04-comparison-guides/README.md](../04-comparison-guides/README.md)
+- [ELB và Auto Scaling](../02-core-services/08-elb-and-auto-scaling.md)
+- [RDS và Aurora](../02-core-services/04-rds-aurora.md)

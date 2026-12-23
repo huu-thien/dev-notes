@@ -1,102 +1,136 @@
+---
+title: "Storage Cheatsheet"
+status: done
+---
+
 # Storage Cheatsheet
 
-Tóm tắt siêu nhanh S3 vs EBS vs EFS vs FSx: object vs block vs file, shared vs single-instance, storage class. Xem [../02-core-services/02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md) và [../02-core-services/03-s3.md](../02-core-services/03-s3.md) để đào sâu.
+Số và bảng cần tra nhanh. Cách chọn: [bài so sánh storage](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
 
-## Mục tiêu sử dụng cheatsheet
-
-- Rà nhanh 4 loại storage chỉ bằng 1 câu keyword.
-- Nhớ lại storage class của S3 và khi nào lifecycle rule phù hợp.
-- Tránh các bẫy kinh điển: "S3 như file system", "EBS chia sẻ nhiều instance", "EFS cho Windows".
+> [!summary] Tóm tắt 30 giây
+> - S3 object, EBS block theo AZ, EFS file Linux, FSx file chuyên dụng.
+> - S3 durability thiết kế 11 số 9 ở mọi class; **availability và độ trễ** mới khác nhau.
+> - Object tối đa **50 TB**, single PUT 5 GB.
 
 ## Mục lục
 
-- [Bảng so sánh nhanh](#bảng-so-sánh-nhanh)
-- [Object vs Block vs File](#object-vs-block-vs-file)
-- [Persistent vs Ephemeral](#persistent-vs-ephemeral)
-- [S3 storage class mindset](#s3-storage-class-mindset)
-- [Snapshot / Lifecycle / Replication keywords](#snapshot--lifecycle--replication-keywords)
-- [Must remember](#must-remember)
-- [Common traps / easy confusion](#common-traps--easy-confusion)
-- [Exam keywords](#exam-keywords)
-- [Quick decision hints](#quick-decision-hints)
-- [Checklist tự rà soát](#checklist-tự-rà-soát)
+- [S3 storage class](#s3-storage-class)
+- [S3 tính năng](#s3-tính-năng)
+- [EBS](#ebs)
+- [EFS và FSx](#efs-và-fsx)
+- [Chuyển dữ liệu](#chuyển-dữ-liệu)
+- [Chọn nhanh](#chọn-nhanh)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Bảng so sánh nhanh
+## S3 storage class
 
-| Tiêu chí | S3 | EBS | EFS | FSx |
+| Class | Availability thiết kế, số AZ | Tối thiểu | Lấy dữ liệu | Dùng cho |
 |---|---|---|---|---|
-| Loại | Object | Block | File (NFS) | File (SMB/Lustre) |
-| Gắn với | Truy cập qua API/HTTP | 1 EC2 instance (trừ Multi-Attach) | Nhiều instance Linux đồng thời | Windows server hoặc HPC workload |
-| Độ bền | Rất cao (11 nines) | Theo AZ, cần snapshot để bền hơn | Cao, multi-AZ | Theo cấu hình |
-| Use case chính | Object storage, static site, backup, data lake | Boot volume, DB disk | Shared file storage Linux | Windows file server / HPC |
+| Standard | 99.99%, từ 3 | Không | ms | Dùng thường xuyên |
+| Express One Zone | 99.95%, 1 | Không | ms một chữ số | Độ trễ rất thấp |
+| Intelligent-Tiering | 99.9%, từ 3 | Không | ms (trừ tier archive) | Pattern không rõ |
+| Standard-IA | 99.9%, từ 3 | 30 ngày | ms, phí retrieval | Ít đọc, cần ngay |
+| One Zone-IA | 99.5%, 1 | 30 ngày | ms, phí retrieval | Dữ liệu tái tạo được |
+| Glacier Instant Retrieval | 99.9%, từ 3 | 90 ngày | ms | Đọc khoảng mỗi quý |
+| Glacier Flexible Retrieval | 99.99% sau restore, từ 3 | 90 ngày | Phút tới giờ | Archive |
+| Glacier Deep Archive | 99.99% sau restore, từ 3 | 180 ngày | Giờ | Lưu tuân thủ, rẻ nhất |
 
-## Object vs Block vs File
+- Standard-IA, One Zone-IA, Glacier IR tính tối thiểu 128 KB mỗi object.
+- Intelligent-Tiering: 30 ngày không đọc xuống Infrequent, 90 ngày xuống Archive Instant. Object dưới 128 KB không được monitor.
 
-- **Object (S3):** lưu file hoàn chỉnh kèm metadata, truy cập qua API, không có khái niệm path/folder thật sự (chỉ giả lập qua key prefix).
-- **Block (EBS):** chia thành block nhỏ, hoạt động như ổ đĩa gắn trực tiếp vào 1 instance, cần OS quản lý file system ở trên.
-- **File (EFS/FSx):** hệ thống file có cấu trúc thư mục thật, hỗ trợ nhiều client cùng truy cập qua giao thức mạng (NFS/SMB).
+| Restore | Flexible Retrieval | Deep Archive |
+|---|---|---|
+| Expedited | 1 tới 5 phút | Không có |
+| Standard | 3 tới 5 giờ | Trong 12 giờ |
+| Bulk | 5 tới 12 giờ | Trong 48 giờ |
 
-## Persistent vs Ephemeral
+## S3 tính năng
 
-- EBS, EFS, FSx, S3: persistent — dữ liệu vẫn còn sau khi dừng/terminate instance (trừ khi chủ động xóa).
-- Instance Store: ephemeral — dữ liệu mất khi instance dừng/terminate, chỉ dùng cho dữ liệu tạm/cache tốc độ cao, không dùng cho dữ liệu cần giữ lại.
-
-## S3 storage class mindset
-
-| Storage class | Khi dùng |
+| Tính năng | Ghi nhớ |
 |---|---|
-| Standard | Truy cập thường xuyên |
-| Standard-IA / One Zone-IA | Truy cập không thường xuyên nhưng cần lấy nhanh khi cần |
-| Intelligent-Tiering | Không rõ pattern truy cập, để AWS tự động tối ưu |
-| Glacier / Glacier Deep Archive | Gần như không bao giờ truy cập, cần giữ vì tuân thủ pháp lý |
+| Consistency | Strong read-after-write |
+| Versioning | Bật rồi chỉ suspend được |
+| Lifecycle | Chuyển class, xoá version cũ, huỷ multipart dở dang |
+| Replication | CRR, SRR, cần versioning; object có sẵn dùng Batch Replication |
+| Object Lock | WORM |
+| Event notification | Lambda, SQS, SNS, EventBridge |
+| Request rate | Ít nhất 3.500 ghi và 11.000 GET/HEAD mỗi giây mỗi partitioned prefix (số cũ: 5.500) |
+| Multipart | Nên dùng từ 100 MB, bắt buộc trên 5 GB |
+| Transfer Acceleration | Upload xa qua edge |
+| Mã hoá mặc định | SSE-S3 |
 
-- Lifecycle rule tự động chuyển giữa các class theo thời gian — dùng khi không có nhân sự quản lý thủ công.
+Lưu lượng SSE-KMS lớn có thể chạm quota KMS, bật **S3 Bucket Key** để giảm.
 
-## Snapshot / Lifecycle / Replication keywords
+## EBS
 
-- **Snapshot (EBS):** bản sao point-in-time, lưu trên S3, dùng để backup/khôi phục hoặc tạo volume mới.
-- **Lifecycle (S3):** tự động chuyển storage class hoặc xóa object theo rule định sẵn.
-- **Replication (S3):** sao chép object sang bucket khác (cùng hoặc khác Region) cho DR/compliance.
+| Volume | Size | IOPS, throughput tối đa |
+|---|---|---|
+| gp3 | 1 GiB tới 64 TiB | 80.000, 2.000 MiB/s |
+| gp2 | 1 GiB tới 16 TiB | 16.000, 250 MiB/s |
+| io2 | 4 GiB tới 64 TiB | 256.000, 4.000 MiB/s |
+| st1 | 125 GiB tới 16 TiB | 500, 500 MiB/s |
+| sc1 | 125 GiB tới 16 TiB | 250, 250 MiB/s |
 
-## Must remember
+- st1, sc1 không boot được.
+- Snapshot incremental, có Snapshot Archive và Recycle Bin, Fast Snapshot Restore.
+- Multi-Attach: io1, io2; cùng AZ; 16 instance.
+- Multi-AZ volume (mới): gp3, io2; failover thủ công qua API.
 
-- S3 = object, không phải file system truyền thống.
-- EBS mặc định gắn 1 instance; Multi-Attach chỉ áp dụng cho một số volume type đặc thù và cần filesystem cluster-aware, không phải cách dùng chuẩn.
-- EFS cho Linux, FSx cho Windows (SMB) hoặc HPC (Lustre).
-- Instance Store mất dữ liệu khi dừng/terminate — không dùng cho dữ liệu cần giữ.
+## EFS và FSx
 
-## Common traps / easy confusion
+| | Ghi nhớ |
+|---|---|
+| EFS class | Standard, IA, Archive |
+| EFS type | Regional, One Zone |
+| EFS throughput | Elastic (khuyên dùng), Provisioned, Bursting |
+| EFS port | TCP 2049 |
+| FSx Windows | SMB, Active Directory, Multi-AZ |
+| FSx Lustre | HPC, liên kết S3, scratch hoặc persistent |
+| FSx ONTAP | NFS, SMB, iSCSI |
+| FSx OpenZFS | NFS, snapshot, clone |
 
-- "S3 như file system" — S3 không hỗ trợ mount trực tiếp kiểu file system thật, cần qua gateway/API.
-- "EBS chia sẻ nhiều instance" — sai với cách dùng mặc định; cần use case đặc thù (Multi-Attach) mới đúng, và ngay cả vậy vẫn không phải shared file system tổng quát.
-- "EFS cho Windows" — sai, EFS chỉ hỗ trợ Linux (NFS); Windows cần FSx.
-- "Xóa dữ liệu cold để tiết kiệm" — thường sai nếu đề yêu cầu tuân thủ pháp lý phải giữ dữ liệu; đáp án đúng thường là chuyển storage class rẻ hơn (Glacier), không phải xóa.
+## Chuyển dữ liệu
 
-## Exam keywords
+| Cần | Dùng |
+|---|---|
+| Online, lịch, kiểm tra toàn vẹn | DataSync |
+| On-premises truy cập liên tục | Storage Gateway: S3 File, Volume (cached, stored), Tape |
+| Đối tác đẩy file qua SFTP | Transfer Family ([FTPS](../../ftps/01-ftps.md)) |
+| Offline | Data Transfer Terminal (Snow Family không nhận khách mới) |
 
-- "độ bền dữ liệu cao, truy cập qua HTTP" → S3
-- "boot volume", "gắn 1 instance" → EBS
-- "nhiều EC2 Linux truy cập đồng thời" → EFS
-- "Windows file server", "SMB" → FSx
-- "dữ liệu tạm, mất khi restart" → Instance Store
-- "tuân thủ pháp lý, gần như không truy cập" → S3 Glacier / Glacier Deep Archive
+## Chọn nhanh
 
-## Quick decision hints
+```mermaid
+flowchart TD
+  a{"Biết trước tần suất đọc?"} -->|"Không"| it["Intelligent-Tiering"]
+  a -->|"Có"| b{"Cần đọc ngay trong ms?"}
+  b -->|"Có, đọc thường"| s["Standard"]
+  b -->|"Có, đọc hiếm"| ia["Standard-IA hoặc Glacier IR"]
+  b -->|"Không"| g["Flexible Retrieval hoặc Deep Archive"]
+```
 
-- Thấy "object", "API", "static website" → S3.
-- Thấy "1 instance", "OS disk" → EBS.
-- Thấy "shared" + "Linux" → EFS. Thấy "shared" + "Windows" → FSx.
-- Thấy "tối ưu chi phí lưu trữ theo thời gian truy cập" → S3 Lifecycle rule.
+## Lỗi thường gặp
 
-## Checklist tự rà soát
+- ❌ Đưa log giữ 7 ngày vào Glacier. ✅ Bị tính tối thiểu 90 ngày, giữ Standard rồi expire.
+- ❌ Bật versioning, không có lifecycle, chi phí phình. ✅ Thêm rule xoá noncurrent version.
+- ❌ Terminate instance và mất dữ liệu quan trọng. ✅ Kiểm tra `DeleteOnTermination`, chụp snapshot.
 
-- [ ] Tôi phân biệt được ngay object vs block vs file storage.
-- [ ] Tôi nhớ đúng use case của từng S3 storage class.
-- [ ] Tôi tránh được bẫy "EBS chia sẻ nhiều instance" và "EFS cho Windows".
-- [ ] Tôi phân biệt được persistent vs ephemeral (instance store).
+## Câu hỏi phỏng vấn
 
-## Xem tiếp / Liên kết liên quan
+> [!question]- Durability và availability khác gì?
+> Durability là khả năng không mất dữ liệu. Availability là khả năng truy cập được tại một thời điểm.
 
-- [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md)
-- [05-database-cheatsheet.md](./05-database-cheatsheet.md)
-- [README.md](./README.md)
+> [!question]- Upload file lớn từ browser an toàn thế nào?
+> Backend cấp presigned URL (hoặc presigned cho từng part của multipart), browser đẩy thẳng lên S3.
+
+## Tham khảo
+
+- [S3 storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html)
+- [S3 restore options](https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects-retrieval-options.html)
+- [S3 performance](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html)
+- [S3 upload limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/upload-objects.html)
+- [EBS volume types](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html)
+
+← [Security Cheatsheet](./03-security-cheatsheet.md) · [Database Cheatsheet](./05-database-cheatsheet.md) →

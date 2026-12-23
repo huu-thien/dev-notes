@@ -1,173 +1,319 @@
+---
+title: "Cost Optimization"
+status: done
+---
+
 # Cost Optimization
 
-Pattern giúp tối ưu chi phí kiến trúc mà không hy sinh yêu cầu nghiệp vụ — trọng tâm là right-sizing, purchasing option, storage lifecycle, và cân bằng managed service với self-managed.
+> [!summary] Tóm tắt 30 giây
+> - `MOST cost-effective` = **đạt đủ yêu cầu** rồi mới chọn rẻ nhất, không phải rẻ tuyệt đối.
+> - Bốn đòn bẩy: **tắt và thu nhỏ** thứ thừa, **đổi mô hình mua** (Savings Plans, Reserved, Spot), **đổi lớp lưu trữ**, **cắt chi phí mạng** (NAT, liên AZ, internet).
+> - Spot giảm tới 90% nhưng bị thu hồi với báo trước 2 phút.
+> - Savings Plans là cam kết **tiền mỗi giờ**, không giữ chỗ capacity.
 
 ## Mục lục
 
 - [Mục tiêu học](#mục-tiêu-học)
 - [Practical understanding](#practical-understanding)
-- [Exam focus](#exam-focus)
-- [Decision mindset / decision framework](#decision-mindset--decision-framework)
-- [Service mapping](#service-mapping)
 - [Trade-offs](#trade-offs)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Exam focus](#exam-focus)
 - [Common traps](#common-traps)
-- [Mini scenarios](#mini-scenarios)
+- [Mini scenario](#mini-scenario)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 - [Key takeaways](#key-takeaways)
 - [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
 ## Mục tiêu học
 
-- Hiểu right-sizing ở góc nhìn tối ưu chi phí (không chỉ hiệu năng).
-- Biết áp dụng đúng purchasing option (Spot/Reserved/Savings Plans) theo đặc điểm workload.
-- Hiểu trade-off giữa managed service và self-managed khi tối ưu chi phí.
-- Nắm nguyên tắc: cost optimization không đồng nghĩa chọn phương án rẻ nhất.
+- Chọn mô hình mua theo đặc điểm tải.
+- Chọn S3 storage class và viết lifecycle đúng ràng buộc.
+- Nhận ra chi phí mạng và tài nguyên nhàn rỗi.
+- Biết công cụ nào trả lời câu hỏi chi phí nào.
 
 ## Practical understanding
 
-### Right-sizing (góc nhìn chi phí)
+### Thứ tự làm
 
-Right-sizing — đã nhắc ở [`04-performance-efficiency.md`](./04-performance-efficiency.md) — cũng là kỹ thuật cost optimization quan trọng nhất: loại bỏ tài nguyên dư thừa (over-provisioned) đang chạy nhưng không cần thiết. Cần dựa vào CloudWatch metrics để xác định instance/database class nào đang được cấp phát quá mức so với tải thực tế.
+```mermaid
+flowchart LR
+    A["Nhìn thấy chi phí: tag, Cost Explorer"] --> B["Bỏ thứ không dùng"]
+    B --> C["Right-size"]
+    C --> D["Scale theo nhu cầu, tắt ngoài giờ"]
+    D --> E["Cam kết mua phần ổn định"]
+    E --> F["Theo dõi: Budgets, Anomaly Detection"]
+    F --> A
+```
 
-### Purchasing option ở mức kiến trúc
+Right-size **trước** khi cam kết. Cam kết trên tài nguyên thừa là khóa luôn lãng phí.
 
-Đã giới thiệu chi tiết ở [`01-ec2.md`](../02-core-services/01-ec2.md), ở đây nhấn mạnh góc nhìn kiến trúc — chọn đúng purchasing option theo đặc điểm workload:
+### Mô hình mua compute
 
-| Purchasing option | Phù hợp workload nào |
+| Lựa chọn | Giảm so với On-Demand | Cam kết | Ghi chú |
+|---|---|---|---|
+| On-Demand | 0 | Không | Tải ngắn, khó đoán |
+| Compute Savings Plans | Tới 66% | $/giờ, 1 hoặc 3 năm | EC2 mọi family, Region, cùng Fargate và Lambda |
+| EC2 Instance Savings Plans | Tới 72% | $/giờ, 1 hoặc 3 năm | Một family ở một Region |
+| Reserved Instances | Tới khoảng 72% | 1 hoặc 3 năm | Standard và Convertible, cũng có cho RDS, ElastiCache, OpenSearch, Redshift |
+| Database Savings Plans | Tới 35% | $/giờ, 1 năm | Aurora, RDS và một số database khác |
+| SageMaker AI Savings Plans | Tới 64% | $/giờ, 1 hoặc 3 năm | Workload ML |
+| Spot | Tới 90% | Không | Có thể bị thu hồi |
+| Dedicated Host | Theo giá host | Tùy | License theo socket, core, hoặc yêu cầu phần cứng riêng |
+
+Giữ chỗ capacity là chuyện khác với giảm giá:
+
+- **Zonal Reserved Instance** giảm giá và giữ chỗ trong một AZ. **Regional RI** chỉ giảm giá.
+- **Savings Plans không giữ chỗ**. Cần bảo đảm có máy thì dùng **On-Demand Capacity Reservation**, có thể kết hợp Savings Plans để giảm giá.
+
+Ví dụ phối hợp: web cần ít nhất 4 instance cả ngày, đỉnh 12, batch ban đêm chạy lại được.
+
+| Phần tải | Cách mua |
 |---|---|
-| **On-Demand** | Workload ngắn hạn, không dự đoán trước, thử nghiệm |
-| **Reserved Instances / Savings Plans** | Workload chạy ổn định, dự đoán được dài hạn (production baseline) |
-| **Spot Instances** | Workload chịu được gián đoạn, có thể chạy lại (batch processing, xử lý dữ liệu song song, CI/CD build) |
+| Nền 4 instance | Savings Plans |
+| Đỉnh từ 4 tới 12 | On-Demand qua Auto Scaling |
+| Batch ban đêm | Spot |
 
-Kiến trúc chi phí tối ưu thường **kết hợp cả ba**: Reserved/Savings Plans cho baseline capacity ổn định, Spot cho phần tải biến động chịu được gián đoạn, On-Demand cho phần còn lại cần linh hoạt.
+### Spot đúng cách
 
-🧠 **Exam mindset:** "cost-effective" ≠ "cheapest" — đề thi luôn ngầm định đáp án phải **đáp ứng đủ yêu cầu nghiệp vụ trước**, rồi mới xét tới chi phí thấp nhất trong số các đáp án còn lại. Một đáp án rẻ hơn nhưng không đáp ứng SLA/availability yêu cầu luôn là sai, dù giá thấp hơn.
+- Báo thu hồi trước **2 phút** (instance metadata, EventBridge). **Rebalance recommendation** có thể đến sớm hơn khi rủi ro tăng.
+- Đa dạng hóa nhiều instance type và AZ, dùng chiến lược `price-capacity-optimized`.
+- ASG mixed instances policy: đặt phần nền On-Demand, phần còn lại Spot.
+- Công việc phải checkpoint hoặc làm lại được.
 
-### S3 lifecycle / storage class optimization
+```yaml
+MixedInstancesPolicy:
+  InstancesDistribution:
+    OnDemandBaseCapacity: 2
+    OnDemandPercentageAboveBaseCapacity: 0
+    SpotAllocationStrategy: price-capacity-optimized
+  LaunchTemplate:
+    LaunchTemplateSpecification:
+      LaunchTemplateId: !Ref WorkerTemplate
+      Version: !GetAtt WorkerTemplate.LatestVersionNumber
+    Overrides:
+      - InstanceType: m7i.large
+      - InstanceType: m6i.large
+      - InstanceType: m7a.large
+```
 
-Đã giới thiệu ở [`03-s3.md`](../02-core-services/03-s3.md) — ở góc nhìn kiến trúc, **lifecycle policy** tự động chuyển dữ liệu ít truy cập sang storage class rẻ hơn theo thời gian (VD: Standard → Standard-IA → Glacier) là kỹ thuật cost optimization cho storage gần như "miễn phí công sức vận hành" sau khi cấu hình.
+### S3 storage class
 
-### Managed service vs self-managed trade-off
+| Class | Dùng khi | Lưu tối thiểu | Lấy dữ liệu |
+|---|---|---|---|
+| Standard | Truy cập thường | Không | Mili giây, không phí retrieval |
+| Intelligent-Tiering | Không biết kiểu truy cập | Không | Mili giây (trừ archive tier tùy chọn), không phí retrieval |
+| Standard-IA | Ít đọc, cần ngay | 30 ngày | Mili giây, có phí retrieval |
+| One Zone-IA | Ít đọc, tạo lại được | 30 ngày | Như trên, chỉ một AZ |
+| Glacier Instant Retrieval | Đọc khoảng mỗi quý | 90 ngày | Mili giây, phí retrieval cao hơn |
+| Glacier Flexible Retrieval | Lưu trữ, chờ được | 90 ngày | Phải restore, phút tới giờ |
+| Glacier Deep Archive | Gần như không đọc | 180 ngày | Phải restore, hàng giờ |
 
-Managed service (RDS, DynamoDB, Lambda...) thường có chi phí trên mỗi đơn vị cao hơn tự vận hành trên EC2, nhưng **giảm chi phí vận hành** (patching, backup, scaling thủ công) — chi phí thực sự phải tính cả effort vận hành, không chỉ giá dịch vụ theo giờ.
+Chi tiết hay bị bỏ qua:
 
-✅ Ưu tiên managed service khi: đội ngũ nhỏ, cần giảm rủi ro vận hành, cần time-to-market nhanh.
-❌ Cân nhắc self-managed khi: cần tuỳ biến sâu (custom engine/config) mà managed service không hỗ trợ, hoặc chi phí ở quy mô cực lớn khiến chênh lệch giá theo giờ trở nên đáng kể hơn effort vận hành.
+- Standard-IA, One Zone-IA, Glacier IR tính tối thiểu **128 KB** mỗi object.
+- Lifecycle mặc định **không chuyển** object dưới 128 KB.
+- Glacier Flexible và Deep Archive tính thêm khoảng 40 KB metadata mỗi object. Hàng triệu file nhỏ nên gộp lại trước khi archive.
+- Intelligent-Tiering có phí giám sát mỗi object; object dưới 128 KB luôn ở tier truy cập thường.
+- Xóa trước hạn tối thiểu vẫn trả đủ phần còn lại.
 
-### Chi phí ẩn hay bị bỏ qua
+```json
+{
+  "Rules": [
+    {
+      "ID": "logs",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "logs/" },
+      "Transitions": [
+        { "Days": 30, "StorageClass": "STANDARD_IA" },
+        { "Days": 90, "StorageClass": "GLACIER" },
+        { "Days": 365, "StorageClass": "DEEP_ARCHIVE" }
+      ],
+      "Expiration": { "Days": 1825 },
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 30 },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+    }
+  ]
+}
+```
 
-⚠️ **Bẫy hay gặp:** khi tính tổng chi phí kiến trúc, người học thường chỉ nhìn giá compute/storage mà quên các khoản phát sinh: **data transfer** (đặc biệt cross-AZ/cross-Region), **NAT Gateway** (tính phí theo giờ + theo GB xử lý), và **idle resource** (EBS volume không attach, EIP không gắn instance, snapshot cũ không xoá) — đây đều là chi phí âm thầm cộng dồn theo thời gian.
+Hai dòng cuối dọn thứ âm thầm tốn tiền: version cũ và multipart upload dở dang.
 
-### Cost vs performance vs ops effort
+### EBS và snapshot
 
-Ba yếu tố này luôn đánh đổi lẫn nhau: giảm chi phí hạ tầng có thể tăng effort vận hành (self-managed) hoặc giảm hiệu năng (right-sizing quá mức). Quyết định tối ưu chi phí đúng đắn phải cân nhắc cả ba, không chỉ nhìn vào con số hóa đơn.
+- Chuyển gp2 sang **gp3** thường rẻ hơn, đổi được khi đang chạy.
+- Volume không gắn vào đâu và snapshot cũ vẫn tính tiền. **Data Lifecycle Manager** hoặc AWS Backup quản vòng đời.
+- EBS Snapshots Archive cho snapshot giữ lâu, hiếm khi khôi phục.
+- Instance đã stop không tính compute, nhưng volume vẫn tính.
+
+### Chi phí mạng
+
+| Đường đi | Tính phí |
+|---|---|
+| Internet vào AWS | Thường miễn phí |
+| AWS ra Internet | Tính theo GB |
+| Giữa các AZ | Thường tính theo GB |
+| Giữa các Region | Tính theo GB |
+| Origin AWS tới CloudFront | Miễn phí chiều ra từ origin |
+| Qua NAT gateway | Theo giờ và theo GB xử lý |
+| Public IPv4 | 0,005 USD mỗi địa chỉ mỗi giờ |
+
+Ví dụ: EC2 private đọc 1 TB mỗi tháng từ S3 cùng Region. Giả sử NAT gateway 0,045 USD/giờ và 0,045 USD/GB (giá ví dụ, khác theo Region):
+
+- Qua NAT: phí xử lý `1024 × 0,045 ≈ 46 USD`, chưa kể phí giờ khoảng `730 × 0,045 ≈ 33 USD`.
+- Qua **S3 gateway endpoint**: không phí endpoint, không phí xử lý NAT.
+
+Gateway endpoint chỉ có cho **S3 và DynamoDB**. Service khác dùng interface endpoint (có phí giờ và theo GB).
+
+### Serverless và managed
+
+| Tải | Thường rẻ hơn |
+|---|---|
+| Thưa, ngắt quãng | Lambda, Fargate, Aurora Serverless v2, DynamoDB on-demand |
+| Đều, cao, chạy 24/7 | Instance, provisioned capacity, kèm cam kết |
+
+So tổng chi phí gồm cả công vận hành: tự cài database trên EC2 rẻ hơn tiền thuê máy nhưng phải tự vá, backup, failover.
+
+### Công cụ
+
+| Câu hỏi | Công cụ |
+|---|---|
+| Tiền đi đâu, xu hướng thế nào | Cost Explorer |
+| Cảnh báo khi vượt ngân sách | AWS Budgets |
+| Bất thường đột ngột | Cost Anomaly Detection |
+| Dữ liệu chi tiết nhất | Data Exports (CUR 2.0), query bằng Athena |
+| Right-size | Compute Optimizer |
+| Tài nguyên nhàn rỗi, best practice | Trusted Advisor, Cost Optimization Hub |
+| Chia chi phí theo team | Cost allocation tags, consolidated billing |
+
+Tag phải được **kích hoạt** làm cost allocation tag thì mới xuất hiện trong báo cáo. Xem [pricing và billing](../01-foundation/04-pricing-and-billing-basics.md).
+
+## Trade-offs
+
+| Đòn bẩy | Được | Mất |
+|---|---|---|
+| Cam kết 3 năm | Giảm sâu | Kém linh hoạt |
+| Spot | Rất rẻ | Bị thu hồi |
+| One Zone | Rẻ | Mất AZ là mất dữ liệu |
+| Lớp archive | Rẻ lưu | Đắt và chậm khi lấy |
+| Một NAT cho mọi AZ | Ít phí giờ | Mất HA, phí liên AZ |
+
+## Lỗi thường gặp
+
+❌ Database production chạy trên Spot.
+✅ RDS hoặc Aurora với Reserved hay Database Savings Plans.
+
+❌ Chuyển hàng triệu file 4 KB sang Deep Archive.
+✅ Gộp file trước, hoặc để nguyên.
+
+❌ Đưa dữ liệu chỉ giữ 2 tuần vào Standard-IA.
+✅ Giữ Standard rồi expire, vì IA tính tối thiểu 30 ngày.
+
+❌ Môi trường dev chạy 24/7.
+✅ Scheduled scaling về 0, Instance Scheduler, Aurora auto-pause. 40 giờ trên 168 giờ tiết kiệm khoảng 76% compute.
 
 ## Exam focus
 
 ### Must know for exam
 
-- Cost optimization **không đồng nghĩa** chọn phương án rẻ nhất — phải đáp ứng đúng yêu cầu nghiệp vụ (availability, performance, compliance) với chi phí hợp lý nhất.
-- Spot Instances phù hợp workload chịu được gián đoạn (fault-tolerant, stateless, có thể resume) — không dùng cho workload cần chạy liên tục không gián đoạn.
-- Reserved Instances/Savings Plans phù hợp baseline ổn định dài hạn, không phù hợp workload biến động thất thường.
-- S3 Lifecycle giúp tối ưu chi phí lưu trữ tự động theo thời gian truy cập dữ liệu.
+- Spot cho batch, CI, tải chịu gián đoạn. Không cho tải phải chạy liên tục.
+- Savings Plans, Reserved cho nền ổn định. Compute SP linh hoạt nhất.
+- S3 lifecycle khi kiểu truy cập biết trước, Intelligent-Tiering khi không biết.
+- Gateway endpoint cho S3, DynamoDB thay vì đi qua NAT.
+- Budgets để cảnh báo, Cost Explorer để phân tích.
 
 ### Important
 
-- "MOST cost-effective" trong đề thi thường có nghĩa: đáp ứng đúng yêu cầu với chi phí thấp nhất **trong số các đáp án còn thỏa yêu cầu** — không chọn đáp án rẻ nhất nếu nó không đáp ứng yêu cầu (VD: chọn Spot cho workload cần độ tin cậy cao là sai dù rẻ hơn).
-- Managed service giảm operational overhead — một dạng tiết kiệm chi phí gián tiếp (thời gian đội vận hành) hay bị bỏ qua khi chỉ so sánh giá dịch vụ.
+- Zonal RI hoặc Capacity Reservation khi cần giữ chỗ.
+- Graviton, gp3, Auto Scaling là các cách giảm chi phí không cần cam kết.
+- CloudFront có thể giảm chi phí egress.
 
 ### Nice to know
 
-- Chi tiết công cụ Cost Explorer/Trusted Advisor/Compute Optimizer không phải trọng tâm kiến trúc, thuộc phạm vi vận hành chi phí hàng ngày.
+- Requester Pays cho S3.
+- S3 Storage Lens.
 
-## Decision mindset / decision framework
+> Cần verify lại theo AWS official docs mới nhất: mức giảm và giá thay đổi.
 
-Khi đề bài dùng cụm "MOST cost-effective", "giảm chi phí mà vẫn đáp ứng yêu cầu":
+### Decision framework
 
-1. Xác định yêu cầu bắt buộc trước (availability, performance, compliance) — loại các đáp án không đáp ứng yêu cầu dù rẻ hơn.
-2. Trong các đáp án còn lại, xét workload có chịu được gián đoạn không → Spot khả thi hay không.
-3. Xét workload có ổn định dài hạn không → Reserved/Savings Plans khả thi hay không.
-4. Xét dữ liệu có truy cập giảm dần theo thời gian không → S3 Lifecycle khả thi hay không.
-5. Xét effort vận hành nếu tự quản lý service → managed service có thể rẻ hơn về tổng chi phí dù giá theo giờ cao hơn.
-
-## Service mapping
-
-| Nhu cầu tối ưu chi phí | Service/tính năng chính | Ghi chú |
-|---|---|---|
-| Baseline compute ổn định dài hạn | Reserved Instances / Savings Plans | Cam kết 1-3 năm để đổi giá tốt hơn |
-| Workload chịu gián đoạn, batch | Spot Instances | Kết hợp Auto Scaling Group Spot fleet |
-| Dữ liệu ít truy cập theo thời gian | S3 Lifecycle (Standard → IA → Glacier) | Gần như tự động, ít công sức vận hành |
-| Giảm effort vận hành database | RDS/Aurora/DynamoDB (managed) thay vì tự cài đặt trên EC2 | Chi phí per-unit cao hơn nhưng giảm ops effort |
-| Giám sát chi phí/tài nguyên dư thừa | CloudWatch metrics (cho right-sizing) | Không phải công cụ cost-specific nhưng cần thiết để right-size đúng |
-
-🧠 **Combination phổ biến trong đề:** "workload production ổn định + phần batch xử lý ban đêm chịu gián đoạn" → Reserved/Savings Plans cho phần production + Spot cho phần batch là combination cost-effective kinh điển, thay vì dùng 1 purchasing option cho toàn bộ.
-
-## Trade-offs
-
-| Yếu tố | Đánh đổi |
-|---|---|
-| Reserved Instances/Savings Plans | Giá tốt hơn On-Demand nhưng cam kết dài hạn, kém linh hoạt nếu nhu cầu thay đổi |
-| Spot Instances | Giá rẻ nhất nhưng có thể bị thu hồi bất kỳ lúc nào, cần workload chịu gián đoạn |
-| Managed service | Giảm effort vận hành nhưng chi phí per-unit thường cao hơn self-managed |
-| S3 Lifecycle sang storage class lạnh | Giảm chi phí lưu trữ nhưng tăng chi phí/độ trễ khi cần truy xuất lại dữ liệu |
-
-## Anti-patterns / lựa chọn sai thường gặp
-
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Chọn phương án rẻ nhất nhưng tăng rủi ro vận hành (VD: Spot cho database chính) | Giá là con số dễ so sánh nhất trong đề | "Cost-effective" luôn ngầm định đáp ứng đủ yêu cầu nghiệp vụ trước — phương án rẻ nhưng làm tăng rủi ro downtime/mất dữ liệu không phải đáp án đúng dù giá thấp hơn |
-| ❌ Over-provisioning "cho chắc" rồi gọi đó là an toàn chi phí | Tránh rủi ro thiếu tài nguyên nghe như quyết định thận trọng | Đây là lãng phí ngân sách không cần thiết — right-sizing dựa trên CloudWatch metrics mới là cách tiếp cận đúng, không phải "mua dư cho yên tâm" |
-| ❌ Bỏ qua chi phí data transfer / NAT Gateway / idle resource khi tính tổng chi phí | Các khoản này nhỏ, dễ bị bỏ qua khi so sánh giá compute/storage chính | Các chi phí ẩn này cộng dồn đáng kể theo thời gian và theo quy mô — một kiến trúc "tối ưu chi phí" thực sự phải rà soát cả các khoản phát sinh này, không chỉ giá niêm yết của service chính |
-| ❌ Chỉ so sánh giá theo giờ giữa self-managed và managed service | Giá theo giờ là con số dễ thấy nhất khi so sánh | Tổng chi phí thực tế phải cộng thêm effort vận hành (patching, backup, xử lý sự cố) — self-managed có thể "rẻ hơn" trên giấy tờ nhưng tốn kém hơn khi tính đủ chi phí nhân sự/vận hành |
+1. Yêu cầu bắt buộc là gì? Loại đáp án không đạt.
+2. Tải ổn định, đỉnh hay gián đoạn được?
+3. Dữ liệu được đọc thế nào, giữ bao lâu, cần lấy lại nhanh không?
+4. Traffic đi qua đâu?
+5. Tổng chi phí gồm cả người vận hành chưa?
 
 ## Common traps
 
-### ⚠️ Trap: cost optimization đồng nghĩa chọn rẻ nhất
-Đây là bẫy trọng tâm của file này. Đáp án rẻ nhất nhưng không đáp ứng yêu cầu (VD: không đủ HA, không đủ hiệu năng) không phải là đáp án đúng — "MOST cost-effective" luôn ngầm định "trong số đáp án đáp ứng đủ yêu cầu".
+### Trap: rẻ nhất
 
-### ⚠️ Trap: chọn Spot cho workload cần chạy liên tục
-Spot Instances có thể bị AWS thu hồi bất kỳ lúc nào khi cần capacity — không phù hợp cho workload không chịu được gián đoạn (VD: database chính, ứng dụng cần uptime cao liên tục).
+Đáp án One Zone cho dữ liệu "must survive AZ failure" là sai dù rẻ.
 
-### ⚠️ Trap: chỉ nhìn giá dịch vụ mà bỏ qua chi phí vận hành
-Self-managed trên EC2 có thể rẻ hơn về giá thuê máy nhưng tốn nhiều effort vận hành (patching, backup, scaling) hơn managed service — tổng chi phí thực tế cần tính cả yếu tố này.
+### Trap: Savings Plans giữ chỗ
 
-## Mini scenarios
+Không. Nó chỉ là giá.
 
-🧪 **Scenario 1 — Batch job ban đêm chịu gián đoạn**
+### Trap: Glacier Instant Retrieval là archive chậm
 
-**Tình huống:** Cần xử lý batch job phân tích dữ liệu ban đêm, có thể chạy lại nếu bị gián đoạn, không có yêu cầu SLA nghiêm ngặt, mục tiêu là chi phí compute thấp nhất.
-**Đáp án đúng:** Spot Instances.
-**Vì sao:** Workload batch, chịu được gián đoạn, không yêu cầu SLA nghiêm ngặt — đúng đặc điểm phù hợp với Spot Instances, giúp giảm chi phí compute đáng kể so với On-Demand hay Reserved.
+Nó trả dữ liệu trong mili giây. Flexible và Deep Archive mới cần restore.
 
-🧪 **Scenario 2 — Dữ liệu log truy cập giảm dần theo thời gian**
+## Mini scenario
 
-**Tình huống:** Công ty lưu log ứng dụng trên S3, log trong 30 ngày đầu được truy vấn thường xuyên để debug, sau đó gần như không ai truy cập nhưng vẫn cần giữ theo yêu cầu compliance trong 5 năm.
-**Đáp án đúng:** Cấu hình S3 Lifecycle policy: giữ Standard trong 30 ngày đầu, sau đó tự động chuyển sang Standard-IA, rồi Glacier (hoặc Glacier Deep Archive) cho phần lưu trữ dài hạn.
-**Vì sao:** Đây đúng use case của storage lifecycle/tiering — dữ liệu có access pattern giảm dần rõ rệt theo thời gian, tự động hoá bằng Lifecycle giúp tối ưu chi phí mà gần như không tốn công sức vận hành thêm.
+**Tình huống:** Job phân tích ban đêm 3 giờ, có checkpoint, chạy lại được.
+**Đáp án đúng:** Spot, đa dạng instance type.
+**Vì sao:** Chịu được gián đoạn.
 
-🧪 **Scenario 3 — Anti-pattern: chọn Spot cho database production**
+**Tình huống:** Hồ sơ y tế đọc nhiều 30 ngày đầu, sau đó rất hiếm, giữ 7 năm, lấy lại trong 12 giờ là được.
+**Đáp án đúng:** Lifecycle Standard 30 ngày rồi Glacier Deep Archive, expire sau 7 năm.
+**Vì sao:** Deep Archive rẻ nhất và khôi phục chuẩn nằm trong thời hạn đó.
 
-**Tình huống:** Để tiết kiệm chi phí, một đội kỹ sư đề xuất chạy database chính của hệ thống production trên EC2 Spot Instance thay vì RDS On-Demand/Reserved.
-**Đáp án đúng:** Vẫn nên dùng RDS (On-Demand hoặc Reserved Instance tuỳ mức cam kết) cho database chính — Spot chỉ phù hợp cho phần compute chịu được gián đoạn như batch job, không phải database chính cần uptime liên tục.
-**Vì sao đây là anti-pattern cần tránh:** Spot Instance có thể bị AWS thu hồi bất kỳ lúc nào khi thiếu capacity — nếu database chính chạy trên Spot, hệ thống có thể mất kết nối database đột ngột bất kỳ lúc nào, đánh đổi rủi ro downtime nghiêm trọng chỉ để tiết kiệm một phần chi phí compute.
+**Tình huống:** Hóa đơn NAT gateway rất cao, phần lớn là app ghi log vào S3.
+**Đáp án đúng:** Thêm S3 gateway endpoint và route.
+**Vì sao:** Bỏ phí xử lý NAT, traffic không rời mạng AWS.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Savings Plans khác Reserved Instances?
+> Savings Plans cam kết số tiền mỗi giờ, linh hoạt hơn (Compute SP áp dụng cả Fargate, Lambda). RI cam kết cấu hình cụ thể; zonal RI còn giữ capacity.
+
+> [!question]- Hóa đơn tăng đột ngột, bạn làm gì?
+> Cost Explorer nhóm theo service, usage type, account, tag để tìm phần tăng; đối chiếu CloudTrail xem ai tạo gì; kiểm data transfer, NAT, log. Sau đó đặt Budgets và Anomaly Detection.
+
+> [!question]- Khi nào serverless đắt hơn?
+> Tải cao và đều liên tục: trả theo request và thời gian có thể vượt chi phí instance chạy đầy tải có cam kết.
+
+> [!question]- Intelligent-Tiering có luôn tốt không?
+> Không. Kiểu truy cập đã biết thì lifecycle rẻ hơn (không phí giám sát). Nhiều object rất nhỏ thì không được hưởng tiering.
 
 ## Key takeaways
 
-- Cost optimization phải cân bằng chi phí, hiệu năng, và effort vận hành — không chỉ tìm phương án rẻ nhất.
-- Purchasing option (On-Demand/Reserved/Savings Plans/Spot) cần chọn theo đặc điểm workload, thường kết hợp nhiều loại.
-- S3 Lifecycle tự động tối ưu chi phí lưu trữ theo thời gian truy cập.
-- Managed service có thể tiết kiệm chi phí tổng thể nhờ giảm effort vận hành, dù giá theo giờ cao hơn.
+- Đạt yêu cầu trước, rẻ sau.
+- Right-size rồi mới cam kết.
+- Phối hợp Savings Plans, On-Demand, Spot.
+- Lifecycle có ràng buộc thời gian và kích thước.
+- Chi phí mạng và tài nguyên mồ côi là chỗ rò hay gặp.
 
 ## Checklist tự ôn
 
-- [ ] Tôi giải thích được vì sao "MOST cost-effective" không có nghĩa là rẻ nhất tuyệt đối.
-- [ ] Tôi biết khi nào Spot Instances phù hợp và khi nào không.
-- [ ] Tôi hiểu trade-off giữa managed service và self-managed về chi phí.
-- [ ] Tôi biết S3 Lifecycle hoạt động theo nguyên tắc nào.
+- [ ] Tôi phân biệt được Compute SP, EC2 Instance SP, zonal RI, Capacity Reservation.
+- [ ] Tôi nhớ thời hạn lưu tối thiểu của các storage class.
+- [ ] Tôi giải thích được gateway endpoint tiết kiệm thế nào.
+- [ ] Tôi biết Spot báo trước bao lâu.
+- [ ] Tôi chọn được công cụ chi phí đúng câu hỏi.
+
+## Tham khảo
+
+- [Savings Plans types](https://docs.aws.amazon.com/savingsplans/latest/userguide/plan-types.html)
+- [Database Savings Plans](https://aws.amazon.com/savingsplans/database-pricing)
+- [EC2 Spot best practices](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-best-practices.html)
+- [S3 storage classes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html)
+- [S3 Lifecycle transition constraints](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-transition-general-considerations.html)
+- [Amazon VPC pricing](https://aws.amazon.com/vpc/pricing/)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [04-performance-efficiency.md](./04-performance-efficiency.md)
-- [../02-core-services/01-ec2.md](../02-core-services/01-ec2.md)
-- [../02-core-services/03-s3.md](../02-core-services/03-s3.md)
-- [../04-comparison-guides/README.md](../04-comparison-guides/README.md)
+- **Bài trước:** [04-performance-efficiency.md](./04-performance-efficiency.md) · **Bài sau:** [06-security-architecture.md](./06-security-architecture.md)
+- [EC2](../02-core-services/01-ec2.md)
+- [S3](../02-core-services/03-s3.md)
+- [Cheatsheet storage](../07-cheatsheets/04-storage-cheatsheet.md)

@@ -1,169 +1,321 @@
+---
+title: "Migration and Hybrid Architecture"
+status: done
+---
+
 # Migration and Hybrid Architecture
 
-Pattern về tư duy di chuyển hệ thống lên AWS và duy trì kết nối lai (hybrid) giữa on-premises và cloud.
+> [!summary] Tóm tắt 30 giây
+> - Tách hai câu hỏi: **chuyển cái gì bằng công cụ nào** (server, database, file) và **nối mạng bằng gì** (VPN, Direct Connect).
+> - Server: **AWS Transform MGN** (tên cũ Application Migration Service). Database: **DMS** (kèm Schema Conversion khi khác engine). File online: **DataSync**. Truy cập lai lâu dài: **Storage Gateway**.
+> - **VPN** dựng nhanh, đi qua internet, có mã hóa. **Direct Connect** riêng và ổn định, lắp lâu, **không mã hóa sẵn**.
+> - **Snow Family không còn nhận khách mới**, nhưng đề thi có thể vẫn hỏi.
 
 ## Mục lục
 
 - [Mục tiêu học](#mục-tiêu-học)
 - [Practical understanding](#practical-understanding)
-- [Exam focus](#exam-focus)
-- [Decision mindset / decision framework](#decision-mindset--decision-framework)
-- [Service mapping](#service-mapping)
 - [Trade-offs](#trade-offs)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Exam focus](#exam-focus)
 - [Common traps](#common-traps)
-- [Mini scenarios](#mini-scenarios)
+- [Mini scenario](#mini-scenario)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 - [Key takeaways](#key-takeaways)
 - [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
 ## Mục tiêu học
 
-- Hiểu migration mindset và các công cụ chính hỗ trợ migration (DMS, Snow Family).
-- Nắm 2 phương án hybrid connectivity: Direct Connect, Site-to-Site VPN.
-- Biết khi nào chọn online migration vs offline/bulk migration.
+- Chọn chiến lược migration (7 Rs) cho từng ứng dụng.
+- Chọn công cụ theo loại dữ liệu, băng thông và thời hạn.
+- Ước lượng thời gian truyền dữ liệu.
+- Thiết kế kết nối hybrid có dự phòng.
 
 ## Practical understanding
 
-### Migration mindset
+### 7 Rs
 
-Migration không chỉ là "chuyển máy chủ lên cloud" — cần xác định rõ: dữ liệu di chuyển bằng đường nào (network hay vật lý), có cần đồng bộ liên tục trong lúc chuyển (minimal downtime) hay có thể chấp nhận downtime, và hạ tầng đích có cần giữ kết nối ngược về on-premises sau khi migrate hay không (hybrid lâu dài hay chỉ migration tạm thời).
-
-🧠 **Exam mindset:** đề thi thường tách rõ 2 câu hỏi riêng biệt dù cùng chủ đề "migration": (1) **làm sao chuyển dữ liệu sang AWS** (DMS/Snow Family — migration service) và (2) **làm sao kết nối mạng giữa on-premises và AWS** (Direct Connect/VPN — connectivity solution). Đừng nhầm hai câu hỏi này — một dịch vụ connectivity như Direct Connect không phải là công cụ migration, nó chỉ là đường truyền.
-
-### AWS DMS (Database Migration Service)
-
-**AWS DMS** hỗ trợ di chuyển database lên AWS (hoặc giữa các database), hỗ trợ cả **homogeneous** (cùng loại engine, VD: MySQL → RDS MySQL) và **heterogeneous** (khác loại engine, VD: Oracle → Aurora, thường kết hợp AWS Schema Conversion Tool). DMS hỗ trợ **replicate liên tục** trong lúc migrate, giúp giảm downtime — ứng dụng vẫn chạy trên database nguồn cho tới khi sẵn sàng cutover.
-
-### Snow Family
-
-**Snow Family** (Snowcone, Snowball, Snowmobile) là thiết bị vật lý AWS cung cấp để di chuyển dữ liệu **khối lượng lớn** khi truyền qua network không khả thi (quá chậm hoặc quá tốn chi phí băng thông). Dữ liệu được nạp vào thiết bị tại chỗ, gửi vật lý về AWS để nạp vào S3 — đây là hình thức **offline/bulk migration**.
-
-### Direct Connect và Site-to-Site VPN
-
-Hai phương án **hybrid connectivity** đã giới thiệu ở [`06-vpc.md`](../02-core-services/06-vpc.md), nhắc lại ở góc nhìn migration/hybrid:
-
-| Phương án | Đặc điểm | Phù hợp |
+| Chiến lược | Nghĩa | Ví dụ |
 |---|---|---|
-| **Site-to-Site VPN** | Kết nối qua Internet công cộng, mã hoá IPsec, triển khai nhanh | Cần kết nối nhanh, khối lượng traffic vừa phải, chấp nhận độ trễ/băng thông phụ thuộc Internet |
-| **Direct Connect** | Kết nối vật lý riêng tới AWS, băng thông ổn định, độ trễ thấp hơn | Traffic lớn, ổn định, cần độ trễ thấp và nhất quán (VD: hybrid lâu dài, replicate dữ liệu liên tục) |
+| Retire | Bỏ | App không ai dùng |
+| Retain | Giữ lại, tính sau | Ràng buộc license, chưa sẵn sàng |
+| Rehost | Lift and shift | VM sang EC2 bằng MGN |
+| Relocate | Chuyển nguyên nền tảng | Dời cả cụm VMware hoặc resource sang account, Region khác |
+| Replatform | Đổi ít để hưởng lợi managed | MySQL tự cài sang RDS |
+| Repurchase | Đổi sang sản phẩm khác | CRM tự vận hành sang SaaS |
+| Refactor | Thiết kế lại | Monolith sang serverless |
 
-### Hybrid connectivity trong migration
+Càng về phía refactor càng lợi về lâu dài và càng tốn công. Migration lớn thường rehost trước để rời data center, rồi tối ưu sau.
 
-Nhiều tổ chức không migrate toàn bộ cùng lúc — hybrid connectivity (VPN hoặc Direct Connect) cho phép một phần hệ thống vẫn chạy on-premises trong khi phần khác đã chuyển lên AWS, giao tiếp qua kết nối riêng tư thay vì Internet công cộng.
+### Các giai đoạn
 
-### Online migration vs offline/bulk migration
+```mermaid
+flowchart LR
+    A["Assess: kiểm kê, chi phí, phụ thuộc"] --> B["Mobilize: landing zone, mạng, bảo mật, pilot"]
+    B --> C["Migrate: chuyển theo đợt, cutover"]
+    C --> D["Modernize và tối ưu"]
+```
 
-- **Online migration**: di chuyển qua network (DMS, DataSync, hoặc Direct Connect/VPN), phù hợp khi khối lượng dữ liệu vừa phải và cần giảm downtime.
-- **Offline/bulk migration**: dùng Snow Family khi khối lượng dữ liệu quá lớn (VD: hàng trăm TB tới PB) khiến việc truyền qua network mất quá nhiều thời gian hoặc chi phí băng thông quá cao.
+Công cụ đánh giá: **AWS Transform**, **Migration Evaluator** (business case). AWS Migration Hub và Application Discovery Service không nhận khách mới từ 07/11/2025.
 
-⚠️ **Bẫy hay gặp:** đừng vội chọn Snow Family chỉ vì đề bài nhắc "dữ liệu lớn" — cần đối chiếu với **băng thông mạng hiện có** và **thời gian cho phép**. Vài chục TB với đường truyền tốt và vài tuần thời gian vẫn có thể truyền online hợp lý; Snow Family chỉ thắng thế khi bài toán vượt ngưỡng thực tế của network.
+### Chuyển server: AWS Transform MGN
+
+Từ 6/2026, AWS Application Migration Service mang tên **AWS Transform MGN**, API và cơ chế không đổi. Đề thi có thể dùng tên cũ.
+
+1. Cài agent trên server nguồn.
+2. Dữ liệu được sao chép liên tục ở mức block vào vùng staging trên AWS.
+3. Chạy **test instance** nhiều lần, không ảnh hưởng nguồn.
+4. Cutover: dừng ghi, chờ đồng bộ xong, bật instance đích, đổi DNS.
+
+Downtime chỉ còn cửa sổ cutover. AWS Server Migration Service (SMS) là công cụ cũ đã được thay.
+
+### Chuyển database: AWS DMS
+
+| Chế độ | Ý nghĩa |
+|---|---|
+| Full load | Chép một lần, chịu downtime |
+| Full load + CDC | Chép rồi bám theo thay đổi, cutover ngắn |
+| CDC only | Chỉ đồng bộ thay đổi (đã chép bằng công cụ khác) |
+
+- **Homogeneous** (MySQL → Aurora MySQL): công cụ native (dump, replication, restore snapshot) thường đơn giản và đầy đủ hơn.
+- **Heterogeneous** (Oracle → Aurora PostgreSQL): chuyển schema và code trước bằng **DMS Schema Conversion** hoặc **AWS SCT**, rồi DMS chuyển dữ liệu.
+- **DMS Serverless** tự cấp capacity. DMS Fleet Advisor đã ngừng hỗ trợ từ 20/05/2026.
+- Nguồn vẫn chạy trong lúc migrate. Đích có thể là S3, Kinesis, Redshift, nên DMS cũng dùng cho sao chép dữ liệu liên tục.
+- DMS không chuyển hoàn chỉnh mọi đối tượng (index phụ, trigger, sequence, user). Phải kiểm và bật data validation.
+
+```mermaid
+sequenceDiagram
+    participant S as Database nguồn
+    participant D as DMS
+    participant T as Database đích
+    D->>S: Full load
+    D->>T: Ghi dữ liệu
+    S-->>D: Thay đổi mới qua log
+    D->>T: Áp dụng CDC
+    Note over S,T: Lag gần 0 thì dừng ghi và cutover
+```
+
+### Chuyển file và object
+
+| Công cụ | Dùng khi |
+|---|---|
+| AWS DataSync | Chuyển hoặc đồng bộ NFS, SMB, HDFS, object sang S3, EFS, FSx. Có lịch, kiểm toàn vẹn, giới hạn băng thông |
+| AWS Transfer Family | Đối tác tiếp tục dùng SFTP, FTPS, FTP, AS2, đích là S3 hoặc EFS |
+| S3 multipart, Transfer Acceleration | Upload từ ứng dụng |
+| S3 Replication | Giữa các bucket S3 |
+| AWS Data Transfer Terminal | Mang thiết bị tới địa điểm của AWS để upload tốc độ cao |
+
+Giao thức FTPS ở mức máy chủ: xem [FTPS](../../ftps/01-ftps.md).
+
+### Storage Gateway: lai lâu dài
+
+| Loại | On-premises thấy | Dữ liệu nằm ở |
+|---|---|---|
+| S3 File Gateway | NFS, SMB | Object trong S3, cache cục bộ |
+| Volume Gateway cached | iSCSI | Chính ở AWS, cache dữ liệu nóng |
+| Volume Gateway stored | iSCSI | Chính tại chỗ, backup lên AWS |
+| Tape Gateway | Thư viện băng ảo | S3 và lớp Glacier |
+
+**FSx File Gateway** không nhận khách mới từ 28/10/2024.
+
+Phân biệt: DataSync để **chuyển** dữ liệu, Storage Gateway để app tại chỗ **tiếp tục dùng** dữ liệu lưu trên AWS.
+
+### Offline: Snow Family
+
+- **Snowball Edge không còn nhận khách mới**. Khách hiện hữu vẫn dùng được. Snowcone và Snowmobile đã ngừng.
+- Thiết kế mới: DataSync qua mạng, Data Transfer Terminal, hoặc đối tác. Edge computing: AWS Outposts.
+- Đề SAA-C03 soạn trước vẫn có thể lấy Snowball làm đáp án cho "hàng trăm TB, băng thông hạn chế, thời hạn ngắn".
+
+### Ước lượng thời gian truyền
+
+`thời gian (giây) = dung lượng (bit) / (băng thông (bit/s) × hiệu suất)`
+
+Giả sử dùng được 80% đường truyền:
+
+| Dung lượng | 100 Mbps | 1 Gbps | 10 Gbps |
+|---|---|---|---|
+| 1 TB | 1,2 ngày | 2,8 giờ | 17 phút |
+| 100 TB | 116 ngày | 11,6 ngày | 1,2 ngày |
+| 500 TB | 579 ngày | 58 ngày | 5,8 ngày |
+
+Luôn đối chiếu với **thời hạn** và phần băng thông công việc hằng ngày đang dùng.
+
+### Kết nối mạng
+
+| | Site-to-Site VPN | Direct Connect |
+|---|---|---|
+| Đường đi | Internet (IPsec) | Kết nối riêng |
+| Thời gian dựng | Phút tới giờ | Thường nhiều tuần |
+| Băng thông | 1,25 Gbps mỗi tunnel. Tunnel lớn tới 5 Gbps (chỉ với Transit Gateway, Cloud WAN) | Dedicated 1, 10, 100, 400 Gbps. Hosted 50 Mbps tới 25 Gbps |
+| Latency | Dao động | Ổn định |
+| Mã hóa | Có | Không sẵn |
+
+- Mỗi VPN connection có **2 tunnel** để dự phòng.
+- Vượt trần một tunnel: nhiều VPN connection + **ECMP** trên **Transit Gateway** (virtual private gateway không hỗ trợ ECMP).
+- **Accelerated VPN** đi vào mạng AWS từ edge gần nhất.
+- Mã hóa trên Direct Connect: **MACsec** (dedicated, location hỗ trợ) hoặc chạy IPsec VPN trên DX.
+- **Client VPN** cho người dùng cá nhân kết nối từ xa.
+
+Direct Connect dùng virtual interface: private VIF (vào VPC), public VIF (endpoint công khai của AWS), transit VIF (Transit Gateway). **Direct Connect gateway** cho một kết nối tới VPC ở nhiều Region.
+
+### Dự phòng Direct Connect
+
+| Mức | Cấu hình | SLA |
+|---|---|---|
+| Maximum resiliency | Nhiều kết nối, thiết bị riêng, ở hơn một location | 99,99% |
+| High resiliency | Một kết nối ở mỗi location, hai location | 99,9% |
+| Tiết kiệm | DX chính, VPN dự phòng | Băng thông dự phòng thấp hơn |
+
+AWS khuyên không dùng VPN làm dự phòng cho DX trên 1 Gbps nếu cần giữ đủ hiệu năng.
+
+```mermaid
+flowchart LR
+    DC["Data center"] -->|"Direct Connect chính"| DXGW["Direct Connect gateway"]
+    DC -->|"IPsec VPN dự phòng"| TGW["Transit Gateway"]
+    DXGW --> TGW
+    TGW --> V1["VPC app"]
+    TGW --> V2["VPC data"]
+    TGW --> V3["VPC shared"]
+```
+
+Nối nhiều VPC: VPC peering không bắc cầu, số lượng lớn thì dùng Transit Gateway. Dải CIDR hai bên không được trùng nếu muốn route trực tiếp.
+
+### DNS và hạ tầng lai
+
+- **Route 53 Resolver endpoints**: inbound cho on-premises hỏi tên trong private hosted zone; outbound kèm rule cho VPC hỏi DNS tại chỗ.
+- **AWS Outposts**: hạ tầng AWS đặt tại data center của bạn (data residency, latency thấp).
+- **Local Zones**: gần thành phố lớn. **Wavelength**: trong mạng nhà mạng 5G.
+- Đăng nhập bằng AD sẵn có: IAM Identity Center với IdP hoặc AWS Directory Service (AD Connector, Managed Microsoft AD).
+
+## Trade-offs
+
+| Lựa chọn | Được | Mất |
+|---|---|---|
+| Rehost | Nhanh, ít rủi ro | Chưa tận dụng cloud |
+| CDC | Downtime ngắn | Phức tạp, phải theo dõi lag |
+| Direct Connect | Ổn định | Lâu, đắt, một kết nối là single point of failure |
+| VPN | Nhanh, rẻ | Phụ thuộc internet |
+
+## Lỗi thường gặp
+
+❌ Một Direct Connect duy nhất cho hệ thống quan trọng.
+✅ Thêm kết nối ở location khác hoặc VPN dự phòng.
+
+❌ Nghĩ Direct Connect đã mã hóa.
+✅ Thêm MACsec, VPN trên DX, và TLS ở ứng dụng.
+
+❌ Cutover database mà không đối chiếu dữ liệu và không có đường lui.
+✅ Data validation, diễn tập, kế hoạch rollback.
+
+❌ CIDR của VPC trùng on-premises.
+✅ Lập kế hoạch địa chỉ trước. Xem [networking](../../networking/01-networking.md).
 
 ## Exam focus
 
 ### Must know for exam
 
-- DMS dùng để migrate database, hỗ trợ đồng bộ liên tục để giảm downtime khi cutover.
-- Snow Family dùng cho migration dữ liệu khối lượng cực lớn khi network không khả thi — đây là offline/bulk migration.
-- Site-to-Site VPN triển khai nhanh qua Internet; Direct Connect ổn định hơn, băng thông cao hơn, cần thời gian setup lâu hơn (thường vài tuần).
-- Direct Connect không phải lúc nào cũng là đáp án đúng — nếu đề bài cần triển khai nhanh hoặc traffic không lớn, Site-to-Site VPN phù hợp hơn.
+- DMS cho database, CDC để giảm downtime, SCT hoặc Schema Conversion khi khác engine.
+- MGN cho lift and shift server.
+- DataSync chuyển file, Storage Gateway cho truy cập lai, Transfer Family cho SFTP.
+- Cần nhanh: VPN. Cần ổn định, băng thông lớn lâu dài: Direct Connect.
+- Snowball vẫn có thể xuất hiện trong đề cho dữ liệu cực lớn, mạng yếu.
 
 ### Important
 
-- DMS thường đi kèm AWS Schema Conversion Tool (SCT) khi migration heterogeneous (khác engine database).
-- Có thể kết hợp Site-to-Site VPN làm backup connectivity cho Direct Connect (failover) trong kiến trúc hybrid quan trọng.
+- Transit Gateway cho nhiều VPC và nhiều VPN.
+- VPN dự phòng cho Direct Connect.
+- Phân biệt các loại Storage Gateway.
 
 ### Nice to know
 
-- Chi tiết dung lượng cụ thể của từng loại thiết bị Snow Family thay đổi theo thời gian.
+- 7 Rs đầy đủ, AWS Transform.
+- AWS Interconnect cho kết nối liên cloud.
 
-> Cần verify lại theo AWS official docs mới nhất.
+> Cần verify lại theo AWS official docs mới nhất: nhiều dịch vụ migration đổi tên hoặc ngừng nhận khách.
 
-## Decision mindset / decision framework
+### Decision framework
 
-Khi đề bài mô tả nhu cầu migration hoặc kết nối hybrid:
-
-1. Xác định loại dữ liệu: database (có schema) → DMS; file/object lớn không cấu trúc → so sánh network transfer vs Snow Family theo khối lượng.
-2. Nếu khối lượng dữ liệu cực lớn và network hạn chế (băng thông thấp, chi phí cao, thời gian truyền quá lâu) → Snow Family.
-3. Nếu cần kết nối hybrid dài hạn, traffic lớn, ổn định → Direct Connect.
-4. Nếu cần triển khai nhanh, traffic vừa phải, hoặc dùng tạm/backup → Site-to-Site VPN.
-5. Nếu cần giảm downtime khi migrate database → DMS với chế độ replicate liên tục, cutover khi đã đồng bộ xong.
-
-## Service mapping
-
-| Nhu cầu | Service chính | Vai trò hỗ trợ |
-|---|---|---|
-| Migrate database (có schema) | AWS DMS | AWS Schema Conversion Tool (SCT) cho heterogeneous migration |
-| Di chuyển dữ liệu khối lượng cực lớn, network hạn chế | Snow Family (Snowcone/Snowball/Snowmobile) | S3 làm điểm đến sau khi thiết bị được nạp lại vào AWS |
-| Kết nối hybrid dài hạn, traffic lớn ổn định | Direct Connect | Site-to-Site VPN làm backup connectivity (failover) |
-| Kết nối hybrid nhanh, tạm thời hoặc traffic vừa phải | Site-to-Site VPN | VPN over Internet công cộng, mã hoá IPsec |
-
-🧠 **Combination phổ biến trong đề:** "cần migrate database với downtime tối thiểu + vẫn cần kết nối on-premises trong giai đoạn chuyển tiếp" → DMS (đồng bộ liên tục) chạy qua **Direct Connect hoặc Site-to-Site VPN** (tuỳ tốc độ triển khai/độ ổn định cần thiết) — hai lớp dịch vụ phối hợp, không loại trừ nhau.
-
-## Trade-offs
-
-| Yếu tố | Đánh đổi |
-|---|---|
-| DMS online migration | Giảm downtime nhưng cần thời gian đồng bộ và giám sát trong lúc replicate |
-| Snow Family | Di chuyển khối lượng lớn hiệu quả nhưng có độ trễ vật lý (thời gian vận chuyển thiết bị) |
-| Direct Connect | Ổn định, băng thông cao nhưng chi phí cao hơn và thời gian setup lâu hơn VPN |
-| Site-to-Site VPN | Triển khai nhanh, chi phí thấp hơn nhưng phụ thuộc chất lượng Internet công cộng |
-
-## Anti-patterns / lựa chọn sai thường gặp
-
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Chọn Direct Connect cho mọi bài toán hybrid | Direct Connect là giải pháp "chuẩn nhất, ổn định nhất" nên dễ mặc định chọn | Direct Connect cần thời gian setup dài (thường vài tuần) — nếu đề bài cần kết nối gấp hoặc traffic không lớn, Site-to-Site VPN là đáp án đúng hơn nhiều |
-| ❌ Chọn online migration (DMS/network transfer) dù dữ liệu quá lớn/đường truyền quá yếu | Online migration nghe "hiện đại" hơn, không cần gửi thiết bị vật lý | Nếu khối lượng dữ liệu vượt xa khả năng băng thông trong thời gian cho phép, truyền qua network sẽ mất hàng tuần/tháng — Snow Family (offline/bulk) mới thực tế hơn trong trường hợp này |
-| ❌ Nhầm connectivity solution (Direct Connect/VPN) với migration service (DMS/Snow Family) | Cả hai đều "liên quan tới AWS và on-premises" | Connectivity solution chỉ là đường truyền mạng, không tự động di chuyển hay đồng bộ dữ liệu database — cần DMS/Snow Family thực hiện việc di chuyển dữ liệu thực sự, kết nối chỉ là hạ tầng bên dưới |
-| ❌ Nghĩ DMS chỉ dùng được khi nguồn và đích cùng loại engine | "Migration service" nghe như chỉ chuyển y nguyên dữ liệu | DMS hỗ trợ cả heterogeneous migration (khác engine, VD: Oracle → Aurora) khi kết hợp Schema Conversion Tool — giới hạn suy nghĩ này khiến thí sinh bỏ lỡ đáp án đúng khi đề bài yêu cầu đổi engine database |
+1. Chuyển gì: server, database, file hay cả cụm?
+2. Bao nhiêu dữ liệu, băng thông, thời hạn, downtime cho phép?
+3. Chuyển một lần hay chạy lai lâu dài?
+4. Cần kết nối trong bao lâu, độ tin cậy thế nào?
 
 ## Common traps
 
-### ⚠️ Trap: hybrid connectivity không phải lúc nào Direct Connect cũng là đáp án đúng
-Đây là bẫy trọng tâm của file này. Đề thi hay gợi ý "cần kết nối nhanh chóng" hoặc "triển khai trong vài ngày" — Direct Connect cần thời gian setup dài hơn nhiều so với Site-to-Site VPN, nên VPN mới là đáp án đúng trong các tình huống cần triển khai gấp.
+### Trap: kết nối là công cụ migration
 
-### ⚠️ Trap: nghĩ Snow Family luôn tốt hơn network transfer
-Snow Family chỉ nên dùng khi khối lượng dữ liệu đủ lớn để việc vận chuyển vật lý nhanh hơn truyền qua mạng — với dữ liệu nhỏ/vừa, DMS/DataSync qua network vẫn nhanh và đơn giản hơn.
+Direct Connect chỉ là đường truyền.
 
-### ⚠️ Trap: nghĩ DMS chỉ dùng khi cùng loại engine
-DMS hỗ trợ cả heterogeneous migration (khác engine, VD: Oracle sang Aurora) khi kết hợp Schema Conversion Tool, không chỉ giới hạn ở cùng loại engine.
+### Trap: DMS chỉ cùng engine
 
-## Mini scenarios
+DMS chuyển dữ liệu giữa các engine khác nhau. Phần schema và stored procedure cần công cụ chuyển đổi và sửa tay.
 
-🧪 **Scenario 1 — Kết nối hybrid gấp, traffic không lớn**
+### Trap: DX có ngay
 
-**Tình huống:** Công ty cần lập tức thiết lập kết nối riêng giữa on-premises và VPC để test tích hợp trong tuần này, khối lượng traffic không lớn, sẽ đánh giá nâng cấp lên kết nối ổn định hơn sau nếu cần.
+Đề yêu cầu "trong tuần này" thì DX không phù hợp.
+
+## Mini scenario
+
+**Tình huống:** Cần kết nối on-premises với VPC trong vài ngày, lưu lượng vừa phải.
 **Đáp án đúng:** Site-to-Site VPN.
-**Vì sao:** Yêu cầu triển khai trong tuần này loại trừ Direct Connect (thường mất nhiều tuần để thiết lập); khối lượng traffic không lớn phù hợp với VPN qua Internet công cộng.
+**Vì sao:** Dựng nhanh, có mã hóa.
 
-🧪 **Scenario 2 — Di chuyển 500TB dữ liệu với đường truyền hạn chế**
+**Tình huống:** Chuyển Oracle 2 TB sang Aurora PostgreSQL, downtime tối thiểu.
+**Đáp án đúng:** Schema Conversion chuyển schema, DMS full load + CDC, cutover khi lag gần 0.
+**Vì sao:** Heterogeneous và cần giữ nguồn chạy.
 
-**Tình huống:** Công ty cần di chuyển 500TB dữ liệu video từ trung tâm dữ liệu on-premises lên S3, đường truyền Internet hiện tại chỉ đạt băng thông thấp, ước tính truyền qua mạng sẽ mất nhiều tháng.
-**Đáp án đúng:** AWS Snowball (hoặc Snowmobile tuỳ quy mô), vận chuyển vật lý thiết bị chứa dữ liệu tới AWS để nạp vào S3.
-**Vì sao:** Khối lượng dữ liệu cực lớn kết hợp băng thông mạng hạn chế khiến network transfer không khả thi về thời gian — đây đúng use case của offline/bulk migration bằng Snow Family.
+**Tình huống:** Ứng dụng tại chỗ ghi file qua SMB, muốn lưu lên S3 mà không sửa app.
+**Đáp án đúng:** S3 File Gateway.
+**Vì sao:** Giữ giao thức file, dữ liệu thành object.
 
-🧪 **Scenario 3 — Anti-pattern: dùng Direct Connect để giải quyết nhu cầu kết nối tạm thời**
+**Tình huống:** Đồng bộ 50 TB NFS sang EFS hằng đêm trong giai đoạn chuyển tiếp qua Direct Connect.
+**Đáp án đúng:** DataSync có lịch.
+**Vì sao:** Chuyển tăng dần, kiểm toàn vẹn, không phải tự viết script.
 
-**Tình huống:** Một đội hạ tầng cần kết nối tạm thời giữa văn phòng chi nhánh mới (dự kiến đóng cửa sau 2 tháng) và VPC để test một dự án ngắn hạn, nhưng đề xuất dùng Direct Connect vì "đây là giải pháp kết nối chuẩn của AWS".
-**Đáp án đúng:** Site-to-Site VPN — triển khai trong vài giờ tới vài ngày, phù hợp nhu cầu tạm thời và ngắn hạn, dễ tháo bỏ khi không còn cần.
-**Vì sao đây là anti-pattern cần tránh:** Direct Connect cần quy trình đặt hàng qua AWS Direct Connect Partner, kéo dài thường vài tuần tới vài tháng để thiết lập vật lý — hoàn toàn không phù hợp cho nhu cầu kết nối chỉ tồn tại trong 2 tháng, vừa tốn thời gian chờ vừa lãng phí chi phí thiết lập.
+## Câu hỏi phỏng vấn
+
+> [!question]- Migrate database gần như không downtime thế nào?
+> Chuyển schema, full load, bật CDC, theo dõi lag, đối chiếu dữ liệu, chuyển đọc trước nếu được, dừng ghi trong cửa sổ ngắn, đổi connection, giữ đường lui.
+
+> [!question]- Rehost hay refactor?
+> Theo mục tiêu và thời hạn. Cần rời data center gấp thì rehost rồi tối ưu sau. Ứng dụng đang cản trở nghiệp vụ và có đội ngũ thì refactor đáng công.
+
+> [!question]- Direct Connect có an toàn không?
+> Riêng tư về đường đi nhưng không mã hóa mặc định. Cần MACsec hoặc IPsec, cộng TLS.
+
+> [!question]- Vì sao CIDR trùng là vấn đề?
+> Router không biết gói tin đi về mạng nào. Phải đánh lại địa chỉ, dùng NAT, hoặc chỉ mở từng service qua PrivateLink.
 
 ## Key takeaways
 
-- DMS phục vụ migration database, hỗ trợ đồng bộ liên tục để giảm downtime.
-- Snow Family phục vụ migration dữ liệu khối lượng cực lớn khi network không khả thi.
-- Site-to-Site VPN triển khai nhanh, Direct Connect ổn định hơn nhưng cần thời gian setup lâu hơn.
-- Direct Connect không phải đáp án mặc định cho mọi bài toán hybrid — cần xét cả tốc độ triển khai và khối lượng traffic.
+- Công cụ migration và đường mạng là hai quyết định riêng.
+- MGN cho server, DMS cho database, DataSync cho file, Storage Gateway cho lai.
+- Tính thời gian truyền trước khi chọn online hay offline.
+- VPN nhanh, DX ổn định, cần dự phòng và mã hóa.
+- Kiểm trạng thái dịch vụ trước khi đề xuất.
 
 ## Checklist tự ôn
 
-- [ ] Tôi biết khi nào dùng DMS và khi nào cần thêm Schema Conversion Tool.
-- [ ] Tôi biết khi nào Snow Family phù hợp hơn network transfer.
-- [ ] Tôi phân biệt được Site-to-Site VPN và Direct Connect theo tốc độ triển khai và độ ổn định.
-- [ ] Tôi biết vì sao Direct Connect không phải lúc nào cũng là đáp án đúng.
+- [ ] Tôi kể được 7 Rs và ví dụ.
+- [ ] Tôi phân biệt được DataSync, Storage Gateway, Transfer Family.
+- [ ] Tôi ước lượng được thời gian truyền dữ liệu.
+- [ ] Tôi thiết kế được DX có dự phòng.
+- [ ] Tôi biết dịch vụ nào đã ngừng nhận khách mới.
+
+## Tham khảo
+
+- [Migration strategies (7 Rs)](https://docs.aws.amazon.com/prescriptive-guidance/latest/large-migration-guide/migration-strategies.html)
+- [AWS Transform MGN rename](https://aws.amazon.com/about-aws/whats-new/2026/06/aws-transform-mgn-rebrand/)
+- [AWS DMS user guide](https://docs.aws.amazon.com/dms/latest/userguide/Welcome.html)
+- [AWS DataSync](https://docs.aws.amazon.com/datasync/latest/userguide/what-is-datasync.html)
+- [Snowball Edge availability change](https://docs.aws.amazon.com/snowball/latest/developer-guide/snowball-edge-availability-change.html)
+- [Site-to-Site VPN tunnel options](https://docs.aws.amazon.com/vpn/latest/s2svpn/VPNTunnels.html)
+- [Direct Connect Resiliency Toolkit](https://docs.aws.amazon.com/directconnect/latest/UserGuide/resiliency_toolkit.html)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md)
-- [07-disaster-recovery.md](./07-disaster-recovery.md)
-- [../04-comparison-guides/README.md](../04-comparison-guides/README.md)
+- **Bài trước:** [07-disaster-recovery.md](./07-disaster-recovery.md) · **Bài sau:** [04-comparison-guides](../04-comparison-guides/README.md)
+- [VPC](../02-core-services/06-vpc.md)
+- [Cheatsheet network](../07-cheatsheets/06-network-cheatsheet.md)

@@ -1,33 +1,73 @@
+---
+title: "04 Comparison Guides"
+status: done
+---
+
 # 04 — Comparison Guides
 
-> So sánh nhanh các dịch vụ AWS dễ nhầm lẫn, tối ưu cho việc ra quyết định đúng khi làm bài thi. Không lặp lại chi tiết lesson từng service — chỉ tóm tắt để chọn đáp án.
+So sánh các dịch vụ AWS hay bị nhầm trong SAA-C03, tập trung vào cách ra quyết định.
 
-## Thư mục này dùng để làm gì
+> [!summary] Tóm tắt 30 giây
+> - 8 bài: storage, database, messaging, compute, edge, secret, load balancing, kết nối mạng.
+> - Đọc sau [02 Core Services](../02-core-services/README.md) và [03 Architecture Patterns](../03-architecture-patterns/README.md).
+> - Cách dùng: đọc bảng nhanh, tự trả lời mini scenario trước khi xem đáp án, mở bài gốc khi còn mơ hồ.
 
-6 file so sánh trực tiếp các nhóm service/pattern hay bị nhầm lẫn trong đề thi SAA-C03: storage, database, messaging, compute, network/global routing, và secret management.
+## Mục lục
 
-## Nên đọc theo thứ tự nào
+- [Danh sách bài](#danh-sách-bài)
+- [Thứ tự đọc đề xuất](#thứ-tự-đọc-đề-xuất)
+- [Cách đọc một câu hỏi so sánh](#cách-đọc-một-câu-hỏi-so-sánh)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
-Nên đọc **sau khi đã hoàn tất** `02-core-services/*` và `03-architecture-patterns/*` — file trong thư mục này giả định người đọc đã biết từng service, chỉ tổng hợp lại để so sánh.
+## Danh sách bài
 
-## Danh sách file
+| # | Bài | So sánh | Ưu tiên |
+|---|---|---|---|
+| 1 | [Storage](./01-s3-vs-ebs-vs-efs-vs-fsx.md) | S3, EBS, EFS, FSx, Instance Store | Must know |
+| 2 | [Database](./02-rds-vs-aurora-vs-dynamodb.md) | RDS, Aurora, DynamoDB | Must know |
+| 3 | [Messaging](./03-sqs-vs-sns-vs-eventbridge.md) | SQS, SNS, EventBridge, Kinesis, MQ | Must know |
+| 4 | [Compute](./04-lambda-vs-ecs-vs-ec2.md) | Lambda, ECS, EKS, Fargate, EC2 | Must know |
+| 5 | [Edge và DNS](./05-cloudfront-vs-route53-vs-global-accelerator.md) | CloudFront, Route 53, Global Accelerator | Important |
+| 6 | [Secret](./06-secrets-manager-vs-parameter-store.md) | Secrets Manager, Parameter Store, KMS | Must know |
+| 7 | [Load balancing](./07-alb-vs-nlb-vs-gwlb-vs-api-gateway.md) | ALB, NLB, GWLB, API Gateway | Must know |
+| 8 | [Kết nối mạng](./08-vpc-connectivity.md) | Peering, TGW, PrivateLink, VPN, DX | Must know |
 
-| # | File | So sánh | Priority | Trạng thái |
-|---|---|---|---|---|
-| 1 | [01-s3-vs-ebs-vs-efs-vs-fsx.md](./01-s3-vs-ebs-vs-efs-vs-fsx.md) | Object vs Block vs File storage | Must know | Đã có |
-| 2 | [02-rds-vs-aurora-vs-dynamodb.md](./02-rds-vs-aurora-vs-dynamodb.md) | Relational vs NoSQL | Must know | Đã có |
-| 3 | [03-sqs-vs-sns-vs-eventbridge.md](./03-sqs-vs-sns-vs-eventbridge.md) | Queue vs Pub/sub vs Event routing | Must know | Đã có |
-| 4 | [04-lambda-vs-ecs-vs-ec2.md](./04-lambda-vs-ecs-vs-ec2.md) | Event-driven vs Container vs VM | Important | Đã có |
-| 5 | [05-cloudfront-vs-route53-vs-global-accelerator.md](./05-cloudfront-vs-route53-vs-global-accelerator.md) | CDN vs DNS vs Network acceleration | Important | Đã có |
-| 6 | [06-secrets-manager-vs-parameter-store.md](./06-secrets-manager-vs-parameter-store.md) | Secret lifecycle vs Config storage | Must know | Đã có |
+## Thứ tự đọc đề xuất
 
-## File quan trọng nhất cho kỳ thi
+```mermaid
+flowchart LR
+  s["1 Storage"] --> d["2 Database"] --> m["3 Messaging"] --> c["4 Compute"]
+  c --> l["7 Load balancing"] --> n["8 Kết nối mạng"] --> e["5 Edge"] --> k["6 Secret"]
+```
 
-`01-s3-vs-ebs-vs-efs-vs-fsx.md`, `02-rds-vs-aurora-vs-dynamodb.md`, và `03-sqs-vs-sns-vs-eventbridge.md` — ba cặp so sánh này xuất hiện nhiều nhất trong câu hỏi tình huống của cả 4 domain.
+## Cách đọc một câu hỏi so sánh
 
-## Link tới file gốc liên quan
+1. Gạch **yêu cầu cứng** (protocol, thứ tự, thời gian chạy, Region). Đáp án vi phạm thì loại.
+2. Tìm **tiêu chí tối ưu**: MOST cost-effective, LEAST operational overhead, MOST resilient.
+3. Trong các đáp án còn lại, chọn cái thoả tiêu chí đó, không chọn cái nhiều tính năng nhất.
 
-- [../02-core-services/README.md](../02-core-services/README.md)
-- [../03-architecture-patterns/README.md](../03-architecture-patterns/README.md)
+## Lỗi thường gặp
 
-**Xem tiếp:** [../05-exam-drills/README.md](../05-exam-drills/README.md) · [../README.md](../README.md)
+- ❌ Học thuộc keyword rồi chọn ngay. ✅ Keyword chỉ gợi ý, yêu cầu cứng quyết định.
+- ❌ Tin số liệu nhớ từ tài liệu cũ (Lambda 15 phút, SQS 256 KB, S3 object 5 TB). ✅ Dùng số hiện hành (30 phút, 1 MiB, 50 TB) và biết đề cũ có thể còn dùng số cũ.
+- ❌ Đề xuất dịch vụ đã đóng với khách mới cho thiết kế mới (App Runner, Snow Family). ✅ Dùng phương án thay thế.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Khi so sánh hai dịch vụ, nên trình bày theo khung nào?
+> Yêu cầu chức năng, sau đó khả năng scale và chịu lỗi, công vận hành, chi phí, và giới hạn cứng. Kết thúc bằng khuyến nghị kèm điều kiện khiến bạn đổi ý.
+
+## Tham khảo
+
+- [SAA-C03 Exam Guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [AWS Decision Guides](https://aws.amazon.com/getting-started/decision-guides/)
+
+## Xem tiếp / Liên kết liên quan
+
+- [Glossary](../99-glossary.md)
+- [07 Cheatsheets](../07-cheatsheets/README.md)
+
+← [03 Architecture Patterns](../03-architecture-patterns/README.md) · [01 Storage](./01-s3-vs-ebs-vs-efs-vs-fsx.md) →

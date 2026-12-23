@@ -1,82 +1,175 @@
-# Well-Architected Framework
+---
+title: "Well-Architected Framework và Shared Responsibility"
+status: done
+---
 
-6 pillars của AWS Well-Architected Framework — mindset nền tảng chi phối hầu hết cách chọn đáp án trong đề thi SAA-C03.
+# Well-Architected Framework và Shared Responsibility
+
+> [!summary] Tóm tắt 30 giây
+> - **6 pillar**: Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability.
+> - Bốn domain của SAA-C03 (Secure, Resilient, High-Performing, Cost-Optimized) bám theo bốn pillar trong số đó.
+> - Đáp án đúng là đáp án **thoả mọi ràng buộc** rồi tối ưu đúng pillar đề nhấn mạnh.
+> - **Shared Responsibility**: AWS lo an toàn **của** cloud, bạn lo an toàn **trong** cloud.
 
 ## Mục lục
 
-- [Mục tiêu học](#mục-tiêu-học)
-- [Practical understanding](#practical-understanding)
-- [Exam focus](#exam-focus)
-- [Common traps](#common-traps)
-- [Mini scenario](#mini-scenario)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Sáu pillar](#1-sáu-pillar)
+- [2. Trade-off giữa các pillar](#2-trade-off-giữa-các-pillar)
+- [3. Đọc từ khoá trong đề](#3-đọc-từ-khoá-trong-đề)
+- [4. Shared Responsibility Model](#4-shared-responsibility-model)
+- [5. Nguyên tắc thiết kế hay dùng](#5-nguyên-tắc-thiết-kế-hay-dùng)
+- [6. Ví dụ áp dụng](#6-ví-dụ-áp-dụng)
+- [7. Ví dụ tự review một workload](#7-ví-dụ-tự-review-một-workload)
+- [8. Lỗi thường gặp](#8-lỗi-thường-gặp)
+- [9. Câu hỏi phỏng vấn](#9-câu-hỏi-phỏng-vấn)
 
-## Mục tiêu học
+## 1. Sáu pillar
 
-- Nhớ tên và ý nghĩa 6 pillars.
-- Liên hệ được mỗi pillar với domain thi tương ứng và các file pattern sẽ học sau này.
+| Pillar | Câu hỏi cốt lõi | Nguyên tắc tiêu biểu | Dịch vụ hay gặp |
+|---|---|---|---|
+| **Operational Excellence** | Vận hành và cải tiến thế nào? | Operations as code, thay đổi nhỏ và đảo ngược được, học từ sự cố | CloudFormation, Systems Manager, CloudWatch |
+| **Security** | Bảo vệ dữ liệu, hệ thống ra sao? | Danh tính mạnh, truy vết được, bảo vệ mọi lớp, mã hoá, hạn chế người chạm vào dữ liệu | IAM, KMS, GuardDuty, WAF |
+| **Reliability** | Lỗi thì phục hồi thế nào? | Tự phục hồi, test khôi phục, scale ngang, ngừng đoán capacity | Multi-AZ, Auto Scaling, AWS Backup, Route 53 |
+| **Performance Efficiency** | Dùng đúng loại tài nguyên chưa? | Dùng managed service, serverless, thử nghiệm thường xuyên | CloudFront, ElastiCache, instance phù hợp |
+| **Cost Optimization** | Có trả thừa không? | Đo và quy trách nhiệm chi phí, mô hình tiêu thụ, rightsizing | Cost Explorer, Savings Plans, lifecycle |
+| **Sustainability** | Giảm tác động môi trường? | Tăng mức sử dụng, giảm tài nguyên thừa, chọn phần cứng hiệu quả | Graviton, serverless, lifecycle |
 
-## Practical understanding
+**AWS Well-Architected Tool** (miễn phí) cho bạn tự review workload theo bộ câu hỏi và nhận danh sách rủi ro. **Lens** bổ sung câu hỏi cho từng lĩnh vực (serverless, SaaS, generative AI…).
 
-> Cần verify lại theo AWS official docs mới nhất — AWS đã cập nhật framework từ 5 lên 6 pillars (thêm Sustainability); tên gọi/số lượng pillar có thể tiếp tục điều chỉnh.
+## 2. Trade-off giữa các pillar
 
-| Pillar | Ý nghĩa ngắn |
+```mermaid
+flowchart LR
+    R["Reliability"] <-->|"Multi-AZ, Multi-Region tốn thêm"| C["Cost"]
+    P["Performance"] <-->|"cache: nhanh nhưng dữ liệu cũ"| R
+    S["Security"] <-->|"kiểm soát chặt tăng công vận hành"| O["Operations"]
+```
+
+| Lựa chọn | Được | Mất |
+|---|---|---|
+| Multi-Region active-active | RTO, RPO thấp, độ trễ tốt | Chi phí, phức tạp về nhất quán dữ liệu |
+| Serverless | Ít vận hành, scale theo tải | Giới hạn thời gian chạy, cold start, khó tối ưu ở tải rất lớn và đều |
+| Spot | Rẻ | Phải xử lý bị ngắt |
+| Cache | Nhanh, giảm tải DB | Phải quản lý vô hiệu hoá cache |
+
+## 3. Đọc từ khoá trong đề
+
+| Cụm từ | Hướng nghĩ |
 |---|---|
-| **Operational Excellence** | Vận hành hệ thống hiệu quả, tự động hoá, cải tiến liên tục qua monitoring và runbook |
-| **Security** | Bảo vệ dữ liệu và hệ thống — least privilege, mã hoá, giám sát |
-| **Reliability** | Hệ thống phục hồi sau lỗi, đáp ứng đúng nhu cầu vận hành (liên quan trực tiếp HA/FT/DR) |
-| **Performance Efficiency** | Sử dụng tài nguyên đúng loại, đúng quy mô để đạt hiệu năng cần thiết, linh hoạt thay đổi khi công nghệ mới xuất hiện |
-| **Cost Optimization** | Đạt mục tiêu kinh doanh với chi phí thấp nhất có thể chấp nhận |
-| **Sustainability** | Giảm tác động môi trường của khối lượng công việc chạy trên cloud |
+| "MOST cost-effective" | Rẻ nhất **trong số đáp án đạt yêu cầu** |
+| "LEAST operational overhead" | Managed, serverless hơn tự dựng trên EC2 |
+| "MOST secure" | Role, private, mã hoá, không lộ ra Internet |
+| "highly available" | Multi-AZ, không single point of failure |
+| "decouple", "buffer spikes" | SQS, SNS, EventBridge |
+| "without changing the application" | Giải pháp ở hạ tầng: RDS Proxy, FSx, Transfer Family… |
+| "near real-time" khác "real-time" | Firehose khác Kinesis Data Streams |
 
-Mỗi câu hỏi tình huống trong đề thi thường ẩn chứa việc đánh đổi (trade-off) giữa các pillar này — VD: giải pháp tối ưu Performance có thể tốn kém hơn (đánh đổi với Cost Optimization).
+## 4. Shared Responsibility Model
 
-## Exam focus
+| AWS (security **of** the cloud) | Khách hàng (security **in** the cloud) |
+|---|---|
+| Data center, phần cứng, mạng vật lý, hypervisor | Dữ liệu, phân loại, mã hoá và quản lý key |
+| Phần mềm chạy dịch vụ managed | IAM, cấu hình Security Group, bucket policy |
+| Huỷ thiết bị lưu trữ | Code ứng dụng và thư viện phụ thuộc |
 
-### Must know for exam
+Ranh giới **dịch chuyển theo mức managed**:
 
-- Nhận diện pillar nào đang được đề thi nhấn mạnh qua từ khóa (xem thêm [00-overview/02-exam-strategy.md](../00-overview/02-exam-strategy.md)).
-- Reliability pillar liên hệ trực tiếp tới `03-architecture-patterns/01-high-availability.md`, `02-fault-tolerance.md`, `07-disaster-recovery.md` (sẽ mở rộng).
-- Cost Optimization pillar liên hệ trực tiếp tới [04-pricing-and-billing-basics.md](./04-pricing-and-billing-basics.md) và `03-architecture-patterns/05-cost-optimization.md` (sẽ mở rộng).
+| Việc | EC2 | RDS | Lambda | S3 |
+|---|---|---|---|---|
+| Vá OS | Bạn | AWS (bạn chọn cửa sổ) | AWS | AWS |
+| Vá runtime | Bạn | Engine: AWS thực hiện, bạn lên lịch | AWS vá managed runtime, bạn nâng version runtime | Không áp dụng |
+| Firewall | Bạn | Bạn (Security Group) | Bạn (nếu gắn VPC) | Không áp dụng |
+| Phân quyền, mã hoá dữ liệu | Bạn | Bạn | Bạn | Bạn |
 
-### Important
+## 5. Nguyên tắc thiết kế hay dùng
 
-- Security pillar là nền cho toàn bộ Domain 1 của kỳ thi — liên hệ [02-iam-basics.md](./02-iam-basics.md).
-- Performance Efficiency pillar liên hệ việc chọn đúng service/instance type — sẽ khai thác sâu ở `02-core-services/` và `04-comparison-guides/`.
+- **Design for failure**: mọi thứ sẽ hỏng, loại single point of failure.
+- **Loose coupling**: hàng đợi giữa các tầng để lỗi không lan.
+- **Elasticity**: scale theo nhu cầu, stateless ở tầng app (session ra ElastiCache hoặc DynamoDB).
+- **Automate**: hạ tầng là code, thay server thay vì sửa tay (immutable infrastructure).
+- **Retry có backoff và jitter**, kèm **idempotency** để retry không gây trùng.
 
-### Nice to know
+```js
+// Exponential backoff với full jitter
+async function retry(fn, { attempts = 5, base = 100, cap = 5000 } = {}) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= attempts - 1) throw err;
+      const delay = Math.random() * Math.min(cap, base * 2 ** i);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+}
+```
 
-- Sustainability là pillar mới bổ sung, ít xuất hiện trực tiếp trong câu hỏi SAA-C03 nhưng nên biết tên và ý nghĩa.
+AWS SDK đã có retry sẵn, đừng chồng thêm nhiều lớp retry làm nhân số request.
 
-## Common traps
+## 6. Ví dụ áp dụng
 
-### Trap: chọn giải pháp tối ưu 1 pillar nhưng vi phạm ràng buộc đề bài ở pillar khác
-Một đáp án có thể tối ưu Performance nhưng đắt hơn hẳn khi đề yêu cầu "MOST cost-effective" — luôn đối chiếu đáp án với đúng pillar mà đề đang nhấn mạnh, không mặc định pillar "tốt nhất" theo cảm tính.
+> Hệ thống đặt hàng: web gọi thẳng service thanh toán. Đợt sale service quá tải, mất đơn. Cần giải pháp ít vận hành nhất.
 
-### Trap: nhầm Reliability với Performance Efficiency
-Reliability = hệ thống phục hồi/chịu lỗi đúng cách (liên quan HA, FT, DR). Performance Efficiency = dùng đúng loại/quy mô tài nguyên để đạt hiệu năng cần thiết. Một giải pháp Multi-AZ giải quyết Reliability, không tự động giải quyết Performance.
+| Đáp án | Đánh giá |
+|---|---|
+| Tăng kích thước instance thanh toán | Vẫn một điểm nghẽn, vẫn mất đơn khi vượt |
+| Tự dựng RabbitMQ trên EC2 | Giải được nhưng tăng vận hành |
+| **SQS giữa web và worker, Auto Scaling theo độ dài queue** | Đạt: không mất đơn, scale, managed |
 
-## Mini scenario
+Pillar chính là Reliability, ràng buộc là vận hành thấp.
 
-**Tình huống:** Đề mô tả một ứng dụng cần "MOST operationally efficient" cách vận hành, ưu tiên giảm thao tác thủ công và tự động hoá.
-**Đáp án đúng:** Chọn giải pháp dùng managed service/serverless (VD: Lambda thay vì tự quản lý EC2) và tự động hoá qua Infrastructure as Code/CloudWatch alarms.
-**Vì sao:** Từ khóa "operationally efficient" trỏ thẳng vào pillar Operational Excellence — ưu tiên tự động hoá và giảm gánh nặng vận hành thủ công.
+## 7. Ví dụ tự review một workload
 
-## Key takeaways
+Web app: một EC2 chạy cả app lẫn MySQL, key S3 nằm trong file cấu hình, không backup.
 
-- 6 pillars: Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability.
-- Mỗi câu hỏi đề thi thường test khả năng nhận diện đúng pillar đang được ưu tiên và chấp nhận đánh đổi ở pillar khác.
-- Đây là mindset nền — sẽ được áp dụng liên tục xuyên suốt `03-architecture-patterns/`.
+| Rủi ro | Pillar | Cách sửa |
+|---|---|---|
+| Một máy chết là sập cả hệ | Reliability | ALB + Auto Scaling 2 AZ, RDS Multi-AZ |
+| Key trong file | Security | IAM role, xoá và xoay key cũ |
+| Không backup | Reliability | RDS automated backup, AWS Backup, **restore thử** |
+| Deploy bằng SSH tay | Operational Excellence | Hạ tầng bằng code, pipeline, Session Manager |
+| File tĩnh phục vụ từ app | Performance | S3 + CloudFront |
+| Máy chạy CPU 5% | Cost, Sustainability | Rightsize, Graviton |
 
-## Checklist tự ôn
+```mermaid
+flowchart LR
+    CF["CloudFront"] --> S3["S3 static"]
+    CF --> ALB["ALB"]
+    ALB --> A1["App AZ-a"]
+    ALB --> A2["App AZ-b"]
+    A1 --> DB["RDS Multi-AZ"]
+    A2 --> DB
+```
 
-- [ ] Tôi nhớ được tên và ý nghĩa ngắn gọn của cả 6 pillars.
-- [ ] Tôi liên hệ được mỗi pillar với ít nhất 1 domain thi và 1 nhóm file pattern tương ứng.
-- [ ] Tôi hiểu khái niệm đánh đổi (trade-off) giữa các pillar khi chọn đáp án thi.
+Thứ tự ưu tiên khi sửa: lỗ hổng bảo mật và nguy cơ mất dữ liệu trước, rồi availability, rồi hiệu năng và chi phí.
 
-## Xem tiếp / Liên kết liên quan
+## 8. Lỗi thường gặp
 
-- [00-overview/02-exam-strategy.md](../00-overview/02-exam-strategy.md)
-- [00-overview/03-domain-weight-and-focus.md](../00-overview/03-domain-weight-and-focus.md)
-- [../03-architecture-patterns/README.md](../03-architecture-patterns/README.md)
+| ❌ Sai | ✅ Đúng |
+|---|---|
+| Chọn kiến trúc "xịn" nhất | Chọn cái vừa đủ yêu cầu |
+| Nhầm Reliability với Performance | Multi-AZ giải reliability, không tự làm nhanh hơn |
+| AWS lo bảo mật bucket của bạn | Cấu hình là trách nhiệm của bạn |
+| Backup là xong | Chưa restore thử thì chưa biết có dùng được |
+
+## 9. Câu hỏi phỏng vấn
+
+> [!question]- Kể 6 pillar và một ví dụ trade-off.
+> Xem bảng mục 1. Ví dụ Multi-Region tăng Reliability nhưng tăng Cost và độ phức tạp.
+
+> [!question]- Với RDS, ai chịu trách nhiệm backup?
+> AWS cung cấp cơ chế backup tự động, bạn chịu trách nhiệm bật, đặt retention, kiểm tra restore và phân quyền.
+
+> [!question]- Vì sao retry cần jitter?
+> Không có jitter, các client lỗi cùng lúc sẽ retry cùng lúc, tạo đợt tải đồng bộ làm hệ thống khó hồi phục.
+
+## Tham khảo
+
+- [AWS Well-Architected Framework](https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html)
+- [Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/)
+- [AWS Well-Architected Tool](https://docs.aws.amazon.com/wellarchitected/latest/userguide/intro.html)
+- [SAA-C03 exam guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+
+---
+
+[← Pricing và billing](./04-pricing-and-billing-basics.md) | [EC2 →](../02-core-services/01-ec2.md)

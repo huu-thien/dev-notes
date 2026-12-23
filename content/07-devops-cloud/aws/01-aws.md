@@ -1,96 +1,268 @@
-# 📚 Kiến thức về AWS (Amazon Web Services)
+---
+title: "AWS: tổng quan cho developer và DevOps"
+status: done
+---
 
-## 1. 🧠 **Khái niệm cơ bản về AWS**
-- **AWS** là một nền tảng điện toán đám mây cung cấp các dịch vụ tính toán, lưu trữ, cơ sở dữ liệu, phân phối nội dung, và các tính năng khác qua internet.
-- AWS cung cấp hơn 200 dịch vụ, bao gồm các dịch vụ về máy chủ ảo, cơ sở dữ liệu, phân tích dữ liệu, học máy, Internet of Things (IoT), bảo mật và các dịch vụ ứng dụng.
+# AWS: tổng quan cho developer và DevOps
 
-## 2. 🌐 **Các dịch vụ chính của AWS**
+> [!summary] Tóm tắt 30 giây
+> - AWS là nền tảng điện toán đám mây: hơn 200 dịch vụ, trả theo mức dùng. Hạ tầng gồm 40 Region và 127 Availability Zone (tra ngày 23/12/2026).
+> - Khung xương của hầu hết ứng dụng: **IAM** (ai được làm gì), **VPC** (mạng), **compute** (EC2, container, Lambda), **data** (S3, RDS, DynamoDB), **quan sát** (CloudWatch, CloudTrail).
+> - AWS lo bảo mật **của** cloud, bạn lo bảo mật **trong** cloud.
+> - Dùng role và credential tạm thời, hạ tầng viết bằng code, đặt budget ngay từ đầu.
 
-### **EC2 (Elastic Compute Cloud)**
-- EC2 là dịch vụ cho phép bạn triển khai và quản lý các máy chủ ảo (instance) trong đám mây. Các máy chủ này có thể chạy nhiều hệ điều hành và được cấu hình tùy ý để phục vụ các ứng dụng web, cơ sở dữ liệu hoặc các tác vụ tính toán.
+## Mục lục
 
-### **S3 (Simple Storage Service)**
-- S3 là dịch vụ lưu trữ đối tượng (object storage), cho phép bạn lưu trữ và truy xuất dữ liệu không cấu trúc như hình ảnh, video, và tài liệu. Dịch vụ này cung cấp khả năng mở rộng vô hạn và có tính năng bảo mật cao.
+- [1. Cloud giải quyết gì](#1-cloud-giải-quyết-gì)
+- [2. Region, AZ và edge](#2-region-az-và-edge)
+- [3. Bản đồ dịch vụ chính](#3-bản-đồ-dịch-vụ-chính)
+- [4. Tài khoản và quyền](#4-tài-khoản-và-quyền)
+- [5. AWS CLI](#5-aws-cli)
+- [6. Hạ tầng bằng code](#6-hạ-tầng-bằng-code)
+- [7. CI/CD trên AWS](#7-cicd-trên-aws)
+- [8. Bảo mật và quản trị](#8-bảo-mật-và-quản-trị)
+- [9. AI và machine learning](#9-ai-và-machine-learning)
+- [10. Chi phí](#10-chi-phí)
+- [11. Well-Architected](#11-well-architected)
+- [12. Lỗi thường gặp](#12-lỗi-thường-gặp)
+- [13. Câu hỏi phỏng vấn](#13-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-### **RDS (Relational Database Service)**
-- RDS cung cấp cơ sở dữ liệu quan hệ (MySQL, PostgreSQL, SQL Server, Oracle, MariaDB) dưới dạng dịch vụ được quản lý. AWS lo liệu việc sao lưu, bảo mật và cập nhật phần mềm, giúp bạn tập trung vào ứng dụng.
+## 1. Cloud giải quyết gì
 
-### **Lambda**
-- AWS Lambda cho phép bạn chạy mã mà không cần quản lý máy chủ. Bạn chỉ cần tải mã lên và Lambda sẽ tự động chạy mã đó khi có sự kiện kích hoạt, lý tưởng cho các ứng dụng serverless.
+| Mô hình | AWS lo | Bạn lo | Ví dụ |
+|---|---|---|---|
+| IaaS | Phần cứng, hypervisor | OS, patch, runtime, app, dữ liệu | EC2 |
+| Managed / PaaS | Thêm OS, patch, failover | Cấu hình, schema, app, dữ liệu | RDS, Elastic Beanstalk |
+| Serverless | Thêm cấp phát và scale | Code, quyền, dữ liệu | Lambda, DynamoDB, S3 |
 
-### **VPC (Virtual Private Cloud)**
-- VPC là một môi trường mạng ảo nơi bạn có thể tạo các máy chủ, cơ sở dữ liệu và các dịch vụ khác. Bạn có thể kiểm soát hoàn toàn mạng của mình, bao gồm các dải IP, cấu hình bảo mật và các kết nối giữa các dịch vụ trong VPC.
+Đổi lại sự linh hoạt là: chi phí phải theo dõi liên tục, cấu hình sai rất dễ lộ dữ liệu, và một phần kiến trúc gắn với nhà cung cấp.
 
-### **CloudFront**
-- CloudFront là dịch vụ phân phối nội dung (CDN), giúp tăng tốc độ tải trang cho người dùng trên toàn cầu bằng cách lưu trữ bản sao của tài nguyên (như hình ảnh, video, tài liệu) tại các edge locations gần người dùng.
+## 2. Region, AZ và edge
 
-### **ECS (Elastic Container Service)**
-- ECS là dịch vụ quản lý container Docker trên AWS. Nó giúp bạn dễ dàng triển khai, quản lý và mở rộng các ứng dụng containerized mà không cần quản lý cơ sở hạ tầng.
+```mermaid
+flowchart TD
+    G["AWS global"] --> R1["Region ap-southeast-1"]
+    G --> R2["Region us-east-1"]
+    G --> E["Edge locations"]
+    R1 --> A1["AZ a"]
+    R1 --> A2["AZ b"]
+    R1 --> A3["AZ c"]
+```
 
-### **SQS (Simple Queue Service)**
-- SQS là dịch vụ hàng đợi tin nhắn, giúp các ứng dụng phân tán giao tiếp với nhau một cách đáng tin cậy. SQS giúp gửi và nhận tin nhắn giữa các dịch vụ AWS và các ứng dụng phân tán.
+- **Region**: vùng địa lý độc lập. Chọn theo yêu cầu pháp lý về dữ liệu, độ trễ tới người dùng, dịch vụ có sẵn và giá.
+- **Availability Zone (AZ)**: một hoặc nhiều data center tách biệt về điện và mạng trong Region, nối với nhau bằng đường độ trễ thấp. Chạy từ 2 AZ trở lên để chịu được sự cố một AZ.
+- **Edge location**: điểm gần người dùng cho CloudFront, Route 53, Global Accelerator.
 
-### **IAM (Identity and Access Management)**
-- IAM giúp quản lý quyền truy cập vào các dịch vụ AWS. Bạn có thể tạo và quản lý người dùng, nhóm người dùng và các quyền truy cập đến các tài nguyên AWS để bảo mật hệ thống.
+Chi tiết: [global infrastructure](../aws-saa-study-pack/01-foundation/01-global-infrastructure.md).
 
-## 3. ⚙️ **Cấu trúc AWS và các vùng (Regions)**
-- **Vùng (Region)**: AWS có nhiều vùng địa lý trên toàn cầu. Mỗi vùng bao gồm một hoặc nhiều trung tâm dữ liệu và cung cấp các dịch vụ của AWS.
-- **Availability Zones**: Mỗi vùng (Region) được chia thành các Availability Zones (AZ), mỗi AZ có các trung tâm dữ liệu độc lập với nhau, giúp tăng tính sẵn sàng và độ bền của ứng dụng.
+## 3. Bản đồ dịch vụ chính
 
-## 4. 📊 **Các tính năng mở rộng của AWS**
+| Nhóm | Dịch vụ | Dùng để | Bài sâu |
+|---|---|---|---|
+| Compute | EC2 | Máy chủ ảo, chọn OS và instance type | [EC2](../aws-saa-study-pack/02-core-services/01-ec2.md) |
+| Compute | Lambda | Chạy code theo sự kiện, không quản lý server | [Lambda](../aws-saa-study-pack/02-core-services/09-lambda.md) |
+| Container | ECS, EKS, Fargate, ECR | Chạy và lưu image Docker | [Containers](../aws-saa-study-pack/02-core-services/15-ecs-eks-fargate.md) |
+| Storage | S3, EBS, EFS | Object, ổ đĩa, file share | [S3](../aws-saa-study-pack/02-core-services/03-s3.md), [EBS/EFS](../aws-saa-study-pack/02-core-services/02-ebs-efs-fsx.md) |
+| Database | RDS, Aurora, DynamoDB, ElastiCache | Quan hệ, key-value, cache | [RDS](../aws-saa-study-pack/02-core-services/04-rds-aurora.md), [DynamoDB](../aws-saa-study-pack/02-core-services/05-dynamodb.md) |
+| Network | VPC, Route 53, ELB, CloudFront | Mạng riêng, DNS, cân bằng tải, CDN | [VPC](../aws-saa-study-pack/02-core-services/06-vpc.md), [CloudFront](../aws-saa-study-pack/02-core-services/12-cloudfront.md) |
+| Messaging | SQS, SNS, EventBridge | Tách rời các thành phần | [Messaging](../aws-saa-study-pack/02-core-services/11-sqs-sns-eventbridge.md) |
+| Bảo mật | IAM, KMS, WAF, Shield | Quyền, khoá mã hoá, lọc web, chống DDoS | [Security](../aws-saa-study-pack/02-core-services/17-security-identity-services.md) |
+| Vận hành | CloudWatch, CloudTrail, Config | Metric/log, audit API, lịch sử cấu hình | [Monitoring](../aws-saa-study-pack/02-core-services/13-cloudwatch-cloudtrail-config.md) |
 
-### **Auto Scaling**
-- AWS Auto Scaling giúp tự động điều chỉnh số lượng máy chủ EC2 dựa trên các điều kiện cụ thể như CPU sử dụng, lưu lượng web, v.v. Điều này giúp duy trì hiệu suất ổn định và tiết kiệm chi phí khi sử dụng tài nguyên.
+**Auto Scaling** tăng giảm số instance theo metric (CPU, số request...). **Elastic Load Balancing** chia request tới các target khoẻ. Hai thứ này đi cặp: xem [ELB và Auto Scaling](../aws-saa-study-pack/02-core-services/08-elb-and-auto-scaling.md).
 
-### **CloudWatch**
-- CloudWatch cung cấp giám sát các tài nguyên AWS, giúp bạn theo dõi và quản lý hiệu suất của các dịch vụ như EC2, RDS, S3, Lambda, và các tài nguyên khác. Nó cũng có thể gửi cảnh báo khi có sự cố hoặc sự kiện quan trọng xảy ra.
+### Một web app điển hình
 
-### **Elastic Load Balancing (ELB)**
-- ELB giúp phân phối lưu lượng đến các máy chủ EC2 một cách tự động và đồng đều, giúp duy trì hiệu suất và tính sẵn sàng cao cho các ứng dụng.
+```mermaid
+flowchart LR
+    U["Người dùng"] --> R["Route 53"]
+    R --> CF["CloudFront + WAF"]
+    CF --> S3["S3: static"]
+    CF --> ALB["ALB"]
+    ALB --> T["ECS Fargate, 2 AZ"]
+    T --> DB["Aurora Multi-AZ"]
+    T --> C["ElastiCache"]
+    T --> Q["SQS"]
+    Q --> W["Lambda worker"]
+```
 
-### **AWS Well-Architected Framework**
-- Đây là bộ công cụ và các nguyên lý giúp thiết kế, triển khai và vận hành các ứng dụng trên AWS một cách hiệu quả và an toàn. Nó bao gồm các yếu tố về bảo mật, hiệu suất, chi phí và sự ổn định.
+## 4. Tài khoản và quyền
 
-## 5. 🛠️ **AWS với DevOps và CI/CD**
+- **Root user**: chỉ dùng cho vài tác vụ bắt buộc. Bật MFA, không tạo access key.
+- **Con người**: đăng nhập qua IAM Identity Center, nhận credential tạm thời.
+- **Ứng dụng**: gắn **IAM role** (instance profile, task role, execution role). Không chép access key vào code hay image.
+- **Nhiều tài khoản**: tách dev, staging, prod bằng AWS Organizations.
+- **Least privilege**: cấp đúng action trên đúng resource.
 
-### **CodePipeline**
-- AWS CodePipeline là dịch vụ quản lý quy trình tích hợp liên tục (CI) và triển khai liên tục (CD), giúp tự động hóa việc xây dựng, thử nghiệm và triển khai các ứng dụng.
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::example-app-uploads/*"
+    }
+  ]
+}
+```
 
-### **CodeDeploy**
-- AWS CodeDeploy tự động hóa quá trình triển khai mã lên các máy chủ EC2, Lambda hoặc các dịch vụ khác, giúp tiết kiệm thời gian và giảm lỗi trong quá trình triển khai ứng dụng.
+Cơ chế đánh giá policy: [IAM](../aws-saa-study-pack/01-foundation/02-iam-basics.md).
 
-### **CloudFormation**
-- AWS CloudFormation cho phép bạn tự động hóa việc tạo và quản lý tài nguyên AWS thông qua mã (Infrastructure as Code). Bạn có thể sử dụng CloudFormation để định nghĩa và triển khai môi trường AWS của mình một cách tự động và nhất quán.
+**Shared responsibility**: AWS bảo vệ data center, phần cứng, hạ tầng dịch vụ. Bạn bảo vệ dữ liệu, quyền, cấu hình mạng, mã hoá, và với EC2 là cả việc vá OS.
 
-## 6. 🏗️ **Bảo mật và Quản lý trong AWS**
+## 5. AWS CLI
 
-### **AWS Shield**
-- AWS Shield là dịch vụ bảo vệ chống lại các cuộc tấn công từ chối dịch vụ (DDoS). Nó giúp bảo vệ các ứng dụng chạy trên AWS khỏi các cuộc tấn công mạng.
+Dùng CLI v2. Đăng nhập bằng phiên tạm thời thay vì key dài hạn:
 
-### **AWS WAF (Web Application Firewall)**
-- AWS WAF là tường lửa ứng dụng web, giúp bảo vệ các ứng dụng web khỏi các cuộc tấn công như SQL injection, cross-site scripting (XSS), và các mối đe dọa khác.
+```bash
+aws configure sso --profile dev     # thiết lập IAM Identity Center một lần
+aws sso login --profile dev
+aws sts get-caller-identity --profile dev   # luôn kiểm tra đang ở account nào
 
-### **AWS KMS (Key Management Service)**
-- KMS là dịch vụ giúp bạn tạo và quản lý các khóa mã hóa, bảo vệ dữ liệu của bạn bằng cách mã hóa trong khi lưu trữ hoặc trong quá trình truyền tải.
+aws s3 ls --profile dev
+aws ec2 describe-instances --region ap-southeast-1 --profile dev \
+  --query "Reservations[].Instances[].{id:InstanceId,state:State.Name}" --output table
+```
 
-### **CloudTrail**
-- CloudTrail là dịch vụ giám sát và ghi lại các hoạt động API trong tài khoản AWS của bạn. Nó giúp bạn theo dõi và ghi nhận các thay đổi được thực hiện trong môi trường AWS.
+Trong CI, dùng OIDC federation để pipeline nhận role tạm thời, không lưu secret access key.
 
-## 7. 💡 **AWS với Machine Learning và AI**
+## 6. Hạ tầng bằng code
 
-### **SageMaker**
-- AWS SageMaker là dịch vụ giúp bạn xây dựng, huấn luyện và triển khai các mô hình học máy (Machine Learning) mà không cần phải quản lý cơ sở hạ tầng phức tạp.
+| Công cụ | Viết bằng | Đặc điểm |
+|---|---|---|
+| CloudFormation | YAML/JSON | Gốc của AWS, AWS giữ state, rollback theo stack |
+| AWS CDK | TypeScript, Python, Java, C#, Go | Sinh ra CloudFormation, trừu tượng cao hơn |
+| AWS SAM | YAML rút gọn | Chuyên serverless, chạy trên CloudFormation |
+| Terraform / OpenTofu | HCL | Đa cloud, tự quản lý state |
 
-### **Rekognition**
-- AWS Rekognition là dịch vụ nhận dạng hình ảnh và video, cho phép bạn nhận diện đối tượng, cảnh vật và khuôn mặt trong các tài liệu hình ảnh và video.
+```yaml
+AWSTemplateFormatVersion: "2010-09-09"
+Resources:
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+```
 
-### **Lex**
-- AWS Lex là dịch vụ tạo các chatbot thông minh, giúp bạn dễ dàng xây dựng các ứng dụng giao tiếp bằng giọng nói và văn bản.
+```bash
+aws cloudformation deploy --stack-name demo-storage \
+  --template-file storage.yaml --profile dev
+```
 
-### **Polly**
-- AWS Polly là dịch vụ chuyển văn bản thành giọng nói tự nhiên, có thể tích hợp vào các ứng dụng để cung cấp chức năng đọc văn bản cho người dùng.
+Xem thêm [Terraform](../terraform/01-terraform.md).
 
-## 8. 🔧 **AWS Pricing và Cost Management**
-- AWS cung cấp các mô hình giá linh hoạt, bao gồm trả tiền theo mức sử dụng (pay-as-you-go), giá cố định và giá theo thỏa thuận đặc biệt cho các doanh nghiệp lớn.
-- **AWS Cost Explorer** giúp theo dõi chi phí và lập kế hoạch ngân sách cho các dịch vụ AWS.
+## 7. CI/CD trên AWS
 
+| Dịch vụ | Vai trò | Trạng thái cần biết |
+|---|---|---|
+| CodeCommit | Git repository | Ngừng nhận khách mới từ 7/2024, **mở lại** đầy đủ từ 11/2025 |
+| CodeBuild | Build và test trong container | Đang dùng |
+| CodeDeploy | Triển khai lên EC2, on-premises, Lambda, ECS | Đang dùng |
+| CodePipeline | Điều phối các stage | Đang dùng |
+| CodeArtifact | Kho package | Đang dùng |
+
+GitHub Actions, GitLab CI cũng phổ biến: chỉ cần role qua OIDC.
+
+```mermaid
+flowchart LR
+    G["Push Git"] --> B["Build và test"]
+    B --> I["Push image lên ECR"]
+    I --> S["Deploy staging"]
+    S --> A{"Duyệt"}
+    A --> P["Deploy production"]
+```
+
+| Chiến lược | Cách làm | Rollback | Đánh đổi |
+|---|---|---|---|
+| Rolling | Thay dần từng nhóm | Triển khai lại bản cũ | Rẻ, hai phiên bản cùng chạy |
+| Blue/green | Dựng môi trường mới, chuyển traffic | Chuyển lại, nhanh | Tốn gấp đôi trong lúc chuyển |
+| Canary | Cho một phần nhỏ traffic trước | Cắt phần canary | Cần metric và alarm tốt |
+
+Nguyên lý pipeline: [CI/CD](../ci-cd/01-ci-cd.md).
+
+## 8. Bảo mật và quản trị
+
+| Dịch vụ | Bảo vệ gì |
+|---|---|
+| AWS Shield | DDoS. Standard có sẵn không thêm phí, Advanced trả phí |
+| AWS WAF | Lọc HTTP: SQL injection, XSS, rate limit |
+| AWS KMS | Tạo và quản lý khoá mã hoá dữ liệu at rest |
+| ACM | Certificate TLS cho dữ liệu in transit |
+| CloudTrail | Ghi lại ai gọi API nào, lúc nào |
+| GuardDuty | Phát hiện hành vi đáng ngờ |
+| Secrets Manager | Lưu và tự xoay secret |
+
+Log ứng dụng nên có cấu trúc và correlation id: xem [logging ở backend](../../04-backend/logging/01-logging.md) thay vì chép lại ở đây.
+
+## 9. AI và machine learning
+
+| Dịch vụ | Việc |
+|---|---|
+| Amazon Bedrock | Gọi foundation model qua API |
+| Amazon SageMaker AI | Xây dựng, huấn luyện, triển khai model (tên cũ: SageMaker) |
+| Amazon Rekognition | Phân tích ảnh và video |
+| Amazon Lex | Chatbot giọng nói và văn bản |
+| Amazon Polly | Văn bản thành giọng nói |
+| Amazon Transcribe, Translate, Comprehend, Textract | Giọng nói thành chữ, dịch, phân tích ngôn ngữ, trích xuất tài liệu |
+
+## 10. Chi phí
+
+| Cách mua | Khi nào |
+|---|---|
+| On-Demand | Tải chưa đoán được |
+| Savings Plans, Reserved Instances | Dùng ổn định, cam kết 1 hoặc 3 năm |
+| Spot | Chịu được bị thu hồi, được báo trước 2 phút |
+
+Công cụ: **Pricing Calculator** (ước tính trước), **Cost Explorer** (phân tích), **Budgets** (cảnh báo), cost allocation tags (chia theo team). Khách hàng lớn có thể có thoả thuận giá riêng. Người mới nhận Free Tier dạng credit, xem [pricing](../aws-saa-study-pack/01-foundation/04-pricing-and-billing-basics.md).
+
+Ba khoản hay gây bất ngờ: NAT gateway, data transfer ra ngoài hoặc giữa AZ, tài nguyên quên xoá.
+
+## 11. Well-Architected
+
+Sáu pillar: Operational Excellence, Security, Reliability, Performance Efficiency, Cost Optimization, Sustainability. Dùng như checklist review thiết kế, có công cụ Well-Architected Tool. Xem [bài riêng](../aws-saa-study-pack/01-foundation/05-well-architected-framework.md).
+
+## 12. Lỗi thường gặp
+
+- ❌ Dùng root hoặc access key dài hạn hằng ngày. ✅ Identity Center và role.
+- ❌ Mở `0.0.0.0/0` cho cổng SSH hoặc database. ✅ Session Manager, security group tham chiếu nhau.
+- ❌ Tắt Block Public Access để "cho nhanh". ✅ CloudFront với OAC.
+- ❌ Bấm tay trên console cho production. ✅ IaC và review.
+- ❌ Một AZ cho production. ✅ Tối thiểu hai.
+- ❌ Chạy lệnh mà không biết đang ở account nào. ✅ `aws sts get-caller-identity`.
+
+## 13. Câu hỏi phỏng vấn
+
+> [!question]- Region khác AZ thế nào?
+> Region là vùng địa lý độc lập, AZ là các cụm data center tách biệt bên trong Region. Multi-AZ chống sự cố data center, Multi-Region chống sự cố cả vùng và giảm độ trễ toàn cầu, nhưng phức tạp và đắt hơn.
+
+> [!question]- Vì sao dùng IAM role cho ứng dụng thay vì access key?
+> Role cấp credential tạm thời, SDK tự lấy và làm mới, không có secret nằm trong code hay file, thu hồi và audit được.
+
+> [!question]- Khi nào chọn Lambda, khi nào container?
+> Lambda cho tải theo sự kiện, không đều, mỗi lần chạy ngắn và muốn ít vận hành. Container cho tiến trình chạy lâu, tải ổn định, cần kiểm soát runtime. Xem [so sánh](../aws-saa-study-pack/04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
+
+> [!question]- Shared responsibility với RDS khác EC2 thế nào?
+> Với RDS, AWS vá OS và engine, lo backup tự động và failover nếu bạn bật. Bạn vẫn lo quyền, mạng, mã hoá, schema, query và chọn cửa sổ bảo trì.
+
+## Tham khảo
+
+- [AWS documentation](https://docs.aws.amazon.com/)
+- [Global infrastructure](https://aws.amazon.com/about-aws/global-infrastructure/)
+- [Shared responsibility model](https://aws.amazon.com/compliance/shared-responsibility-model/)
+- [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/)
+- [CodeCommit mở lại](https://aws.amazon.com/blogs/devops/aws-codecommit-returns-to-general-availability)
+- [Well-Architected Framework](https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html)
+
+---
+
+[← Monitoring](../monitoring/01-monitoring.md) | [Study pack SAA-C03 →](../aws-saa-study-pack/00-overview/00-study-roadmap.md)

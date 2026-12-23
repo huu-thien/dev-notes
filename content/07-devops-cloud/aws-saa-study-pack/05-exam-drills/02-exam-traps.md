@@ -1,187 +1,274 @@
-# Exam Traps
+---
+title: "Exam traps: các cặp dễ nhầm và kiến thức đã lỗi thời"
+status: done
+---
 
-Tổng hợp các cặp/cụm dịch vụ và khái niệm dễ nhầm nhất trong đề thi SAA-C03, theo cụm chủ đề. Đây là file quan trọng nhất trong `05-exam-drills` — nên đọc kỹ và ôn lại nhiều lần.
+# Exam traps: các cặp dễ nhầm và kiến thức đã lỗi thời
 
-## Mục tiêu học
-
-- Nhận ra ngay dấu hiệu trong đề khi một trap sắp xuất hiện.
-- Có cách phân biệt nhanh, không cần suy luận lại từ đầu mỗi lần.
-- Biết chính xác file gốc để đào sâu nếu còn nhầm.
+> [!summary] Tóm tắt 30 giây
+> - Đa số bẫy là hai thứ **trông giống nhau nhưng giải quyết việc khác nhau**: Multi-AZ và read replica, SQS và SNS, CloudTrail và Config.
+> - Bẫy thứ hai là **số cũ**: Lambda timeout nay tối đa **30 phút**, SQS message **1 MiB**, S3 object **50 TB**.
+> - Một số service vẫn có trong exam guide nhưng **không nhận khách mới**. Đề có thể vẫn nhắc tới.
 
 ## Mục lục
 
-- [Network: Security Group vs NACL](#network-security-group-vs-nacl)
-- [Network: Internet Gateway vs NAT Gateway](#network-internet-gateway-vs-nat-gateway)
-- [Network: Public subnet vs Public resource](#network-public-subnet-vs-public-resource)
-- [Storage: S3 vs EBS vs EFS vs FSx](#storage-s3-vs-ebs-vs-efs-vs-fsx)
-- [Database: Multi-AZ vs Read Replica](#database-multi-az-vs-read-replica)
-- [Database: RDS/Aurora vs DynamoDB](#database-rdsaurora-vs-dynamodb)
-- [Compute: Lambda vs ECS/Fargate vs EC2](#compute-lambda-vs-ecsfargate-vs-ec2)
-- [API: API Gateway vs ALB](#api-api-gateway-vs-alb)
-- [Messaging: SQS vs SNS vs EventBridge](#messaging-sqs-vs-sns-vs-eventbridge)
-- [Ops: CloudWatch vs CloudTrail vs Config](#ops-cloudwatch-vs-cloudtrail-vs-config)
-- [Security: KMS vs Secrets Manager vs Parameter Store](#security-kms-vs-secrets-manager-vs-parameter-store)
-- [Resilience: HA vs Fault Tolerance vs DR](#resilience-ha-vs-fault-tolerance-vs-dr)
-- [Resilience: Backup vs HA vs DR](#resilience-backup-vs-ha-vs-dr)
-- [Global: Route 53 vs CloudFront vs Global Accelerator](#global-route-53-vs-cloudfront-vs-global-accelerator)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Mạng](#1-mạng)
+- [2. Storage và database](#2-storage-và-database)
+- [3. Compute và API](#3-compute-và-api)
+- [4. Messaging và streaming](#4-messaging-và-streaming)
+- [5. Bảo mật](#5-bảo-mật)
+- [6. Vận hành, resilience và global](#6-vận-hành-resilience-và-global)
+- [7. Kiến thức đã thay đổi](#7-kiến-thức-đã-thay-đổi)
+- [8. Lỗi thường gặp](#8-lỗi-thường-gặp)
+- [9. Câu hỏi phỏng vấn](#9-câu-hỏi-phỏng-vấn)
 
-## Network: Security Group vs NACL
+## Mục tiêu học
 
-**Thí sinh hay nhầm:** nghĩ Security Group cũng stateless như NACL, hoặc dùng NACL để làm firewall chính cho instance.
+- Nói được khác biệt của mỗi cặp trong một câu.
+- Biết thông tin nào trong tài liệu cũ không còn đúng.
 
-**Dấu hiệu trong đề:** đề nhắc "stateless", "subnet-level", "explicit deny/allow rule" → NACL; đề nhắc "instance-level", "implicit deny", "chỉ có allow rule" → Security Group.
+## 1. Mạng
 
-**Cách phân biệt nhanh:** Security Group = stateful, gắn ở instance/ENI, chỉ có allow rule. NACL = stateless, gắn ở subnet, có cả allow và deny rule, xử lý theo thứ tự rule number.
+### Trap: Security Group và NACL
 
-**Đọc lại:** [../01-foundation/03-networking-basics.md](../01-foundation/03-networking-basics.md).
+| | Security Group | NACL |
+|---|---|---|
+| Gắn vào | ENI (instance, ALB, RDS...) | Subnet |
+| Trạng thái | Stateful | Stateless |
+| Rule | Chỉ allow | Allow và deny |
+| Đánh giá | Gộp mọi rule | Theo số thứ tự, khớp đầu tiên thắng |
 
-## Network: Internet Gateway vs NAT Gateway
+> Exam tip: cần **chặn một IP cụ thể** thì dùng NACL (hoặc AWS WAF cho HTTP). Security Group không có rule deny.
 
-**Thí sinh hay nhầm:** dùng Internet Gateway cho private subnet cần outbound internet, hoặc nghĩ NAT Gateway cho phép inbound từ internet.
+### Trap: Internet Gateway, NAT gateway, Egress-only
 
-**Dấu hiệu trong đề:** "instances in a private subnet need to download updates/patches" → NAT Gateway; "instances need to be reachable from the internet" → Internet Gateway.
+- **Internet gateway:** đường ra và vào internet cho tài nguyên có public IP hoặc IPv6.
+- **NAT gateway:** private subnet đi ra IPv4, không nhận kết nối khởi tạo từ ngoài.
+- **Egress-only internet gateway:** như trên nhưng cho IPv6.
+- NAT gateway kiểu **zonal** nằm trong một AZ, muốn HA phải đặt mỗi AZ một cái. Nay còn có kiểu **regional** tự trải theo AZ.
+- NAT instance là cách cũ, phải tự vận hành.
 
-**Cách phân biệt nhanh:** Internet Gateway = 2 chiều, dùng cho public subnet. NAT Gateway = chỉ outbound từ private subnet ra internet, không cho phép inbound khởi tạo từ internet.
+### Trap: public subnet chưa chắc truy cập được
 
-**Đọc lại:** [../01-foundation/03-networking-basics.md](../01-foundation/03-networking-basics.md), [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md).
+Cần đủ: route tới internet gateway, public IP hoặc Elastic IP, Security Group và NACL cho phép cả chiều đi và về, ứng dụng đang lắng nghe.
 
-## Network: Public subnet vs Public resource
+### Trap: Gateway endpoint và Interface endpoint
 
-**Thí sinh hay nhầm:** nghĩ đặt resource trong public subnet là tự động public, hoặc gán public IP là đủ để truy cập từ internet.
+| | Gateway endpoint | Interface endpoint (PrivateLink) |
+|---|---|---|
+| Dịch vụ | S3, DynamoDB | Phần lớn service khác, S3 và DynamoDB cũng có |
+| Cơ chế | Thêm route | ENI có private IP |
+| Phí | Miễn phí | Tính theo giờ và dữ liệu |
+| Dùng từ on-premises | Không | Được, qua VPN hoặc Direct Connect |
 
-**Dấu hiệu trong đề:** đề mô tả instance có public IP nhưng vẫn không truy cập được → thường do thiếu route tới Internet Gateway hoặc Security Group/NACL chặn.
+### Trap: VPC peering, Transit Gateway, PrivateLink
 
-**Cách phân biệt nhanh:** "public" thực sự cần đủ 3 điều kiện: route table trỏ 0.0.0.0/0 tới Internet Gateway, resource có public/elastic IP, và Security Group/NACL cho phép traffic. Thiếu 1 trong 3 là không truy cập được dù nằm trong "public subnet".
+- **Peering:** nối 1-1, không transitive, CIDR không được trùng.
+- **Transit Gateway:** hub cho nhiều VPC và kết nối on-premises.
+- **PrivateLink:** chỉ công bố **một service**, không nối cả mạng, không sợ trùng CIDR.
 
-**Đọc lại:** [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md).
+## 2. Storage và database
 
-## Storage: S3 vs EBS vs EFS vs FSx
+### Trap: S3, EBS, EFS, FSx
 
-**Thí sinh hay nhầm:** nghĩ S3 dùng được như file system cho ứng dụng, hoặc dùng EBS để chia sẻ dữ liệu giữa nhiều EC2 instance, hoặc chọn EFS cho workload Windows.
+| Nhu cầu | Chọn | Không chọn vì |
+|---|---|---|
+| Object qua API | S3 | EBS phải gắn instance |
+| Block cho một instance | EBS | S3 không phải block device |
+| NFS chung cho Linux | EFS | EBS Multi-Attach chỉ io1/io2 trong một AZ, cần file system cluster |
+| SMB, Windows | FSx for Windows File Server | EFS không hỗ trợ Windows |
+| HPC, ML throughput cao | FSx for Lustre | EFS không tối ưu cho kiểu này |
+| NetApp, đa giao thức | FSx for NetApp ONTAP | |
 
-**Dấu hiệu trong đề:** "shared file system across multiple EC2 instances", "POSIX-compliant", "Linux workload" → EFS; "object storage", "static website hosting", "versioning" → S3; "block storage for a single instance", "database volume" → EBS; "Windows file server", "SMB", "Active Directory integration" → FSx for Windows File Server.
+- EBS thuộc **một AZ**. Sang AZ khác phải snapshot rồi tạo volume mới.
+- Instance store mất dữ liệu khi instance stop, hibernate hoặc terminate.
 
-**Cách phân biệt nhanh:** S3 = object storage, không phải file system, không gắn trực tiếp vào OS. EBS = block storage, gắn 1 instance tại 1 thời điểm (trừ Multi-Attach io1/io2 hiếm gặp). EFS = file storage, share được nhiều instance Linux cùng lúc. FSx = file storage cho use case đặc thù (Windows/SMB hoặc Lustre cho HPC).
+### Trap: S3 storage class
 
-**Đọc lại:** [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
+| Class | Thời gian lưu tối thiểu | Lấy dữ liệu |
+|---|---|---|
+| Standard-IA, One Zone-IA | 30 ngày | Ngay |
+| Glacier Instant Retrieval | 90 ngày | Ngay |
+| Glacier Flexible Retrieval | 90 ngày | Phút đến giờ, phải restore |
+| Glacier Deep Archive | 180 ngày | Trong khoảng 12 đến 48 giờ, phải restore |
 
-## Database: Multi-AZ vs Read Replica
+One Zone-IA chỉ nằm trong một AZ: chỉ dùng cho dữ liệu tạo lại được.
 
-**Thí sinh hay nhầm:** nghĩ Read Replica cũng dùng để failover tự động như Multi-AZ, hoặc nghĩ Multi-AZ giúp tăng read throughput.
+### Trap: Multi-AZ và Read replica
 
-**Dấu hiệu trong đề:** "automatic failover", "standby in another AZ", "high availability" → Multi-AZ; "offload read traffic", "reporting queries", "scale read performance" → Read Replica.
+| | Multi-AZ instance | Multi-AZ DB cluster | Read replica |
+|---|---|---|---|
+| Replication | Đồng bộ | Semisynchronous | Bất đồng bộ |
+| Đọc từ bản phụ | Không | Có (2 standby) | Có |
+| Failover tự động | Có | Có | Không (RDS), phải promote |
+| Mục đích | HA | HA và chia tải đọc | Scale đọc, DR khác Region |
 
-**Cách phân biệt nhanh:** Multi-AZ = đồng bộ, mục đích HA/failover, standby không nhận traffic đọc trực tiếp (trừ vài trường hợp Aurora). Read Replica = bất đồng bộ, mục đích scale đọc, không tự động failover (trừ khi được promote thủ công hoặc cấu hình riêng).
+Aurora khác: replica vừa phục vụ đọc vừa là đích failover.
 
-**Đọc lại:** [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md), [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
+> [!warning]
+> "Standby không bao giờ đọc được" là phát biểu **sai** với Multi-AZ DB cluster.
 
-## Database: RDS/Aurora vs DynamoDB
+### Trap: Backup và Multi-AZ
 
-**Thí sinh hay nhầm:** chọn DynamoDB chỉ vì "serverless"/"managed" mà bỏ qua yêu cầu quan hệ dữ liệu; hoặc chọn RDS/Aurora khi traffic ghi cực lớn không dự đoán được.
+Multi-AZ replicate luôn cả lệnh `DELETE` nhầm. Muốn quay về trước lỗi phải dùng backup, point-in-time recovery, hoặc versioning.
 
-**Dấu hiệu trong đề:** "complex queries with JOINs", "ACID transaction across tables" → RDS/Aurora; "key-value", "single-digit millisecond latency at any scale" → DynamoDB.
+### Trap: DynamoDB và Aurora
 
-**Cách phân biệt nhanh:** Quyết định dựa vào **data model** (có cần JOIN/quan hệ không) trước, sau đó mới xét đến scale/latency.
+- Cần JOIN, truy vấn tùy ý: quan hệ.
+- Access pattern biết trước, scale lớn: DynamoDB. DynamoDB **có** transaction ACID, nên "cần transaction" chưa đủ để loại nó.
+- `Scan` không phải cách truy vấn. Cần truy vấn theo thuộc tính khác thì thêm GSI.
 
-**Đọc lại:** [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
+### Trap: ElastiCache, DAX, CloudFront
 
-## Compute: Lambda vs ECS/Fargate vs EC2
+- **DAX:** cache riêng cho DynamoDB, ít sửa code, phục vụ eventually consistent read.
+- **ElastiCache:** cache tổng quát (Valkey, Redis OSS, Memcached), ứng dụng tự quản logic cache.
+- **CloudFront:** cache ở edge cho HTTP.
+
+## 3. Compute và API
+
+### Trap: Lambda, ECS, EKS, EC2, Batch
 
-**Thí sinh hay nhầm:** chọn Lambda cho workload chạy dài/stateful, hoặc nghĩ "serverless luôn là đáp án tốt nhất".
+| Tín hiệu | Chọn |
+|---|---|
+| Sự kiện, chạy ngắn, scale về 0 | Lambda |
+| Container, không quản server | ECS hoặc EKS trên Fargate |
+| Bắt buộc Kubernetes API | EKS |
+| Cần GPU đặc thù, license theo host, quyền kernel | EC2 |
+| Hàng nghìn batch job xếp hàng | AWS Batch |
 
-**Dấu hiệu trong đề:** "short-lived", "event-driven", "runs for a few seconds" → Lambda; "long-running", "containerized", "custom runtime/OS control" → ECS/Fargate hoặc EC2; "full control over OS/kernel" → EC2.
+- Lambda function thường chạy tối đa **30 phút**. Đề soạn trước thay đổi này có thể coi 15 phút là mốc: job dài hàng giờ thì đáp án đúng vẫn không đổi.
+- Quy trình nhiều bước, chờ lâu: Step Functions hoặc Lambda durable functions.
+- Cold start: provisioned concurrency hoặc SnapStart. **Reserved concurrency** chỉ giữ và giới hạn số lượng, không làm ấm.
 
-**Cách phân biệt nhanh:** Lambda giới hạn thời gian chạy (tối đa 15 phút) và không giữ state giữa các lần invoke — không phù hợp long-running/stateful workload. Giữa ECS/Fargate và EC2: chọn Fargate khi muốn container mà không quản lý server; chọn EC2 khi cần kiểm soát OS/hardware sâu.
+### Trap: ALB, NLB, GWLB, API Gateway
 
-**Đọc lại:** [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
+- **ALB:** HTTP/HTTPS, route theo path và host.
+- **NLB:** TCP/UDP/TLS, có IP tĩnh theo AZ.
+- **GWLB:** chèn firewall appliance của bên thứ ba.
+- **API Gateway:** quản lý API: authorizer, throttling; API key và usage plan thuộc REST API.
 
-## API: API Gateway vs ALB
+### Trap: Auto Scaling và health check
 
-**Thí sinh hay nhầm:** nghĩ API Gateway thay thế được load balancer cho mọi HTTP traffic, hoặc dùng ALB khi cần các tính năng API management (throttling, API key, request validation).
+Auto Scaling group mặc định chỉ dựa vào EC2 status check. Muốn thay instance khi ứng dụng lỗi phải bật **ELB health check**.
 
-**Dấu hiệu trong đề:** "expose a REST/HTTP API with throttling, API keys, request validation" → API Gateway; "load balance HTTP(S) traffic across EC2/containers", "path-based routing to target groups" → ALB.
+## 4. Messaging và streaming
 
-**Cách phân biệt nhanh:** API Gateway = tầng quản lý API (auth, throttling, transformation) thường đứng trước Lambda hoặc backend service. ALB = tầng phân phối traffic Layer 7 tới target group (EC2, containers, Lambda cũng được nhưng không có API management feature).
+| Cặp | Khác nhau cốt lõi |
+|---|---|
+| SQS và SNS | Kéo và lưu message, so với đẩy tới nhiều subscriber |
+| SNS và EventBridge | Fanout đơn giản, so với lọc theo nội dung và nhiều nguồn |
+| SQS Standard và FIFO | At-least-once, so với giữ thứ tự theo message group và khử trùng |
+| SQS và Kinesis | Message bị xóa sau xử lý, so với dữ liệu giữ lại để đọc lại |
+| Kinesis Data Streams và Firehose | Tự viết consumer, so với tự động đổ vào đích |
+| SQS và Amazon MQ | API AWS, so với giữ JMS/AMQP/MQTT |
 
-**Đọc lại:** [../02-core-services/10-api-gateway.md](../02-core-services/10-api-gateway.md).
+- **FIFO không thay được consumer idempotent**: khử trùng ở phía gửi chỉ trong cửa sổ 5 phút, và message chưa được xóa vẫn quay lại.
+- SNS **có** retry và có thể gắn dead-letter queue. "Subscriber offline là mất message ngay" là sai, nhưng muốn đệm lâu vẫn nên đặt SQS sau SNS.
 
-## Messaging: SQS vs SNS vs EventBridge
+## 5. Bảo mật
 
-**Thí sinh hay nhầm:** nghĩ SNS lưu trữ message như queue, dùng SQS để broadcast tới nhiều consumer, hoặc dùng EventBridge thay cho buffer đơn giản.
+| Cặp | Phân biệt |
+|---|---|
+| IAM policy và SCP | Policy cấp quyền, SCP chỉ đặt **trần** cho account trong Organizations |
+| User pool và Identity pool (Cognito) | Đăng nhập người dùng app, so với đổi token lấy credential AWS |
+| KMS và CloudHSM | Key managed dùng chung hạ tầng, so với HSM riêng bạn kiểm soát |
+| Secrets Manager và Parameter Store | Có rotation tích hợp, so với lưu cấu hình |
+| WAF, Shield, Network Firewall | Lọc HTTP, chống DDoS, lọc traffic trong VPC |
+| GuardDuty và Inspector | Phát hiện hành vi đe dọa, so với quét lỗ hổng |
+| Macie và Detective | Tìm dữ liệu nhạy cảm trên S3, so với điều tra nguyên nhân |
+| ACM và KMS | Certificate TLS, so với khóa mã hóa dữ liệu |
 
-**Dấu hiệu trong đề:** "decouple producer and consumer with a buffer" → SQS; "fan-out to multiple subscribers" → SNS; "route events from multiple sources based on rules", "SaaS integration" → EventBridge.
+- **Explicit deny luôn thắng.**
+- SCP không áp dụng cho management account và không áp dụng cho service-linked role.
+- Security Hub tổng hợp finding, không thay GuardDuty hay Inspector.
+- Certificate ACM dùng cho CloudFront phải tạo ở **us-east-1**.
 
-**Cách phân biệt nhanh:** SQS = queue, message tồn tại tới khi được consume/xóa. SNS = pub/sub, không lưu trữ, cần subscriber sẵn sàng nhận (thường kèm SQS để buffer). EventBridge = event bus, định tuyến theo rule/pattern, tích hợp nhiều nguồn kể cả SaaS.
+## 6. Vận hành, resilience và global
 
-**Đọc lại:** [../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md).
+### Trap: CloudWatch, CloudTrail, Config
 
-## Ops: CloudWatch vs CloudTrail vs Config
+| Câu hỏi | Service |
+|---|---|
+| CPU, latency, log, alarm? | CloudWatch |
+| Ai gọi API nào, lúc nào? | CloudTrail |
+| Cấu hình resource đổi ra sao, có đúng chuẩn không? | AWS Config |
 
-**Thí sinh hay nhầm:** dùng CloudTrail để theo dõi performance metrics, hoặc dùng Config để giám sát real-time, hoặc nghĩ CloudWatch ghi lại "ai đã làm gì".
+Metric memory và dung lượng đĩa của EC2 **không có sẵn**: cần CloudWatch agent. CloudTrail data events (ví dụ đọc object S3) phải bật riêng.
 
-**Dấu hiệu trong đề:** "monitor performance metrics/alarms" → CloudWatch; "who made this API call / audit trail" → CloudTrail; "track configuration changes / compliance over time" → Config.
+### Trap: HA, fault tolerance, DR
 
-**Cách phân biệt nhanh:** CloudWatch = metrics/logs/alarms (theo dõi hoạt động thực thi). CloudTrail = audit ai gọi API gì, khi nào (accountability). Config = theo dõi trạng thái cấu hình resource thay đổi theo thời gian (compliance), không phải công cụ giám sát hiệu năng real-time.
+- HA: gián đoạn ngắn chấp nhận được.
+- Fault tolerance: lỗi một thành phần mà không mất năng lực phục vụ.
+- DR: khôi phục sau sự cố lớn, đo bằng RTO và RPO.
+- Active/active hai Region **không tự cho RPO bằng 0** nếu replication bất đồng bộ.
 
-**Đọc lại:** [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md).
+### Trap: Route 53, CloudFront, Global Accelerator
 
-## Security: KMS vs Secrets Manager vs Parameter Store
+| | Route 53 | CloudFront | Global Accelerator |
+|---|---|---|---|
+| Làm gì | Trả lời DNS | Cache và proxy HTTP | Đưa TCP/UDP vào mạng AWS |
+| IP tĩnh | Không | Tùy chọn Anycast static IP | Có |
+| Cache | Không | Có | Không |
+| Failover | Phụ thuộc TTL DNS | Origin group | Không phụ thuộc cache DNS |
 
-**Thí sinh hay nhầm:** dùng KMS như nơi lưu secret ứng dụng, hoặc nhầm Secrets Manager với Parameter Store vì cả hai đều lưu key-value.
+## 7. Kiến thức đã thay đổi
 
-**Dấu hiệu trong đề:** "manage encryption keys" → KMS; "automatic rotation of database credentials" → Secrets Manager; "store configuration values/parameters, optional encryption" → Parameter Store.
+| Tài liệu cũ hay viết | Hiện nay |
+|---|---|
+| Lambda tối đa 15 phút | 30 phút (Managed Instances bất đồng bộ tới 90 phút) |
+| SQS message 256 KB | 1 MiB |
+| S3 object 5 TB | 50 TB, một lần PUT vẫn tối đa 5 GB |
+| S3 GET 5.500 request/giây/prefix | Ít nhất 11.000 GET/HEAD và 3.500 PUT/COPY/POST/DELETE |
+| gp3 16 TiB, 16.000 IOPS | 64 TiB, 80.000 IOPS |
+| Aurora storage 128 TiB | 256 TiB (tùy engine version) |
+| OAI cho CloudFront tới S3 | Dùng Origin Access Control (OAC) |
+| Launch configuration | Launch template |
 
-**Cách phân biệt nhanh:** KMS = quản lý encryption key, không phải nơi lưu secret ứng dụng trực tiếp. Secrets Manager = lưu secret có vòng đời (rotation tự động, tích hợp RDS). Parameter Store = lưu config/parameter (có SecureString dùng KMS mã hóa nhưng không có rotation tự động built-in như Secrets Manager).
+Không còn nhận khách mới: **Snow Family, Data Pipeline, App Runner, Migration Hub, Application Discovery Service, CloudTrail Lake, Audit Manager**. AWS Proton đã hết hỗ trợ từ 07/10/2026.
 
-**Đọc lại:** [../04-comparison-guides/06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md), [../02-core-services/14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md).
+> [!note]
+> Đề thi cập nhật chậm hơn dịch vụ. Nếu một đáp án dựa trên giới hạn cũ, hãy chọn phương án **đúng cả theo mốc cũ lẫn mới**, thường là có.
 
-## Resilience: HA vs Fault Tolerance vs DR
+## 8. Lỗi thường gặp
 
-**Thí sinh hay nhầm:** dùng 3 khái niệm này thay thế lẫn nhau.
-
-**Dấu hiệu trong đề:** "minimize downtime, automatic failover within a Region" → HA; "system continues operating with zero disruption despite a component failure" → Fault Tolerance; "recover in a different Region after a disaster" → DR.
-
-**Cách phân biệt nhanh:** HA = giảm downtime, chấp nhận gián đoạn ngắn khi failover. Fault Tolerance = không gián đoạn (mức cao hơn HA, tốn kém hơn). DR = khôi phục sau sự cố lớn/mất cả Region, đo bằng RTO/RPO.
-
-**Đọc lại:** [../03-architecture-patterns/01-high-availability.md](../03-architecture-patterns/01-high-availability.md), [../03-architecture-patterns/02-fault-tolerance.md](../03-architecture-patterns/02-fault-tolerance.md), [../03-architecture-patterns/07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md).
-
-## Resilience: Backup vs HA vs DR
-
-**Thí sinh hay nhầm:** nghĩ có automated backup nghĩa là đã có HA, hoặc nghĩ backup đủ để làm DR strategy hoàn chỉnh.
-
-**Dấu hiệu trong đề:** "point-in-time recovery from data loss/corruption" → backup; "automatic failover with minimal downtime" → HA; "recover entire workload in another Region" → DR (backup chỉ là 1 phần của DR strategy, cụ thể là Backup & Restore pattern).
-
-**Cách phân biệt nhanh:** Backup phục vụ khôi phục dữ liệu (không tự động failover). HA phục vụ giảm downtime trong cùng Region. DR là chiến lược tổng thể để khôi phục toàn bộ workload sau sự cố nghiêm trọng, trong đó Backup & Restore chỉ là 1 trong 4 pattern DR (còn Pilot Light, Warm Standby, Multi-site Active/Active).
-
-**Đọc lại:** [../03-architecture-patterns/07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md).
-
-## Global: Route 53 vs CloudFront vs Global Accelerator
-
-**Thí sinh hay nhầm:** nghĩ Route 53 là CDN, hoặc dùng CloudFront để định tuyến traffic theo routing policy (latency/geolocation), hoặc dùng Global Accelerator để cache nội dung.
-
-**Dấu hiệu trong đề:** "DNS routing policy, health check, failover between endpoints" → Route 53; "cache static/dynamic content at edge locations" → CloudFront; "improve availability/performance for non-HTTP or TCP/UDP traffic using static anycast IP" → Global Accelerator.
-
-**Cách phân biệt nhanh:** Route 53 = DNS, quyết định trả về địa chỉ nào. CloudFront = CDN, cache nội dung gần người dùng. Global Accelerator = định tuyến traffic qua mạng backbone AWS bằng static IP, không cache nội dung, phù hợp cả traffic non-HTTP.
-
-**Đọc lại:** [../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md).
+- ❌ Chọn read replica để có failover tự động trên RDS. ✅ Chọn Multi-AZ.
+- ❌ Dùng Security Group để deny một IP. ✅ Dùng NACL hoặc WAF.
+- ❌ Đặt một NAT gateway zonal cho mọi AZ. ✅ Mỗi AZ một cái, hoặc regional.
+- ❌ Tin CloudTrail cho biết CPU. ✅ Dùng CloudWatch.
 
 ## Key takeaways
 
-- Hầu hết trap trong đề SAA-C03 nằm ở việc nhầm lẫn giữa 2-3 service/khái niệm có vẻ tương tự nhưng khác mục đích chính.
-- Cách phân biệt nhanh nhất luôn là xác định **mục đích chính** (HA vs scale, buffer vs broadcast, audit vs monitor, key management vs secret storage).
-- Khi phân vân, quay lại đúng comparison guide/pattern file thay vì đoán theo cảm tính.
+- Hỏi "thứ này **dùng để làm gì**" trước khi so tính năng.
+- Replication không phải backup.
+- Số liệu có hạn sử dụng: kiểm docs trước khi dựa vào.
 
 ## Checklist tự ôn
 
-- [ ] Tôi có thể giải thích cách phân biệt nhanh cho cả 14 cụm trap ở trên mà không cần mở lại file.
-- [ ] Tôi tự đưa ra được ví dụ câu đề cho ít nhất 5 cụm trap.
-- [ ] Tôi biết chính xác file gốc để đọc lại cho từng cụm trap.
+- [ ] Tôi nói được khác biệt từng cặp trong một câu.
+- [ ] Tôi nhớ các dòng ở bảng kiến thức đã thay đổi.
+- [ ] Tôi biết service nào không nên đề xuất cho thiết kế mới.
+
+## 9. Câu hỏi phỏng vấn
+
+> [!question]- IAM policy cho phép `s3:GetObject` nhưng vẫn AccessDenied, kiểm gì?
+> Explicit deny ở bucket policy, SCP, RCP, permissions boundary, session policy, VPC endpoint policy, và KMS key policy nếu object mã hóa SSE-KMS.
+
+> [!question]- Vì sao Multi-AZ không thay được backup?
+> Replication đồng bộ sao chép cả dữ liệu bị xóa hoặc hỏng. Backup cho phép quay về thời điểm trước đó.
+
+## Tham khảo
+
+- [So sánh Security Group và NACL](https://docs.aws.amazon.com/vpc/latest/userguide/infrastructure-security.html)
+- [RDS Multi-AZ](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html)
+- [Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- [SQS message quotas](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html)
+- [S3 performance](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [01-common-question-patterns.md](./01-common-question-patterns.md)
-- [03-decision-trees.md](./03-decision-trees.md)
-- [04-last-minute-revision.md](./04-last-minute-revision.md)
-- [README.md](./README.md)
+- [Comparison guides](../04-comparison-guides/README.md)
+- [Cheatsheet bảo mật](../07-cheatsheets/03-security-cheatsheet.md)
+
+---
+
+← [Các dạng câu hỏi](./01-common-question-patterns.md) · [Decision trees](./03-decision-trees.md) →

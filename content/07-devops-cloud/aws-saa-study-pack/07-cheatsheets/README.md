@@ -1,40 +1,74 @@
+---
+title: "07 Cheatsheets"
+status: done
+---
+
 # 07 — Cheatsheets
 
-> Bộ tài liệu rà soát siêu nhanh (5-15 phút/file), không phải lesson. Dùng để ôn lại trước khi làm đề hoặc trong 1-2 ngày cuối trước kỳ thi.
+Bảng tra nhanh để ôn, không phải bài học.
 
-## Thư mục này dùng để làm gì
+> [!summary] Tóm tắt 30 giây
+> - 6 tờ: service, architecture, security, storage, database, network.
+> - Dùng sau khi đã học 02 và 03, nhất là 1 tới 2 ngày trước thi.
+> - Còn ít thời gian: đọc Service và Security (Secure là domain lớn nhất, 30%).
 
-Tổng hợp mọi service/pattern/trap quan trọng thành bảng và bullet ngắn, giúp rà soát nhanh mà không cần đọc lại toàn bộ `02-core-services` hoặc `03-architecture-patterns`. Mỗi cheatsheet tập trung vào "khi nào dùng / khi nào không / keyword đề thi / cặp dễ nhầm".
+## Mục lục
 
-## Nên đọc khi nào
+- [Danh sách](#danh-sách)
+- [Tỉ trọng đề SAA-C03](#tỉ-trọng-đề-saa-c03)
+- [Cách dùng](#cách-dùng)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
-- Sau khi đã hoàn tất `02-core-services`, `03-architecture-patterns`, `04-comparison-guides`, `05-exam-drills`, `06-practice` — cheatsheet giả định bạn đã học nội dung gốc.
-- Trước mỗi lần làm `06-practice` mock exam, để rà nhanh trước khi vào đề.
-- Trong 1-2 ngày cuối trước kỳ thi, đọc lướt toàn bộ 6 file như 1 vòng ôn tổng.
+## Danh sách
 
-## Danh sách cheatsheet
-
-| # | File | Nội dung | Ưu tiên trước ngày thi |
+| # | Cheatsheet | Nội dung | Ưu tiên |
 |---|---|---|---|
-| 1 | [01-service-cheatsheet.md](./01-service-cheatsheet.md) | Tóm tắt nhanh toàn bộ core services: dùng khi nào, tránh khi nào, keyword, cặp dễ nhầm | Cao |
-| 2 | [02-architecture-cheatsheet.md](./02-architecture-cheatsheet.md) | HA/FT/Scalability/Performance/Cost/DR/Migration, so sánh DR pattern | Cao |
-| 3 | [03-security-cheatsheet.md](./03-security-cheatsheet.md) | Shared Responsibility, IAM, SG vs NACL, encryption, KMS, defense in depth | Cao |
-| 4 | [04-storage-cheatsheet.md](./04-storage-cheatsheet.md) | S3 vs EBS vs EFS vs FSx, storage class, snapshot/lifecycle | Trung bình |
-| 5 | [05-database-cheatsheet.md](./05-database-cheatsheet.md) | RDS/Aurora/DynamoDB, Multi-AZ vs Read Replica, GSI/LSI/DAX | Trung bình |
-| 6 | [06-network-cheatsheet.md](./06-network-cheatsheet.md) | VPC, IGW vs NAT, SG vs NACL, Route 53/CloudFront/Global Accelerator, hybrid | Trung bình |
+| 1 | [Service](./01-service-cheatsheet.md) | Chọn, tránh, dễ nhầm, dịch vụ đã đóng | Cao |
+| 2 | [Architecture](./02-architecture-cheatsheet.md) | DR, scaling, cache, cost, migration | Cao |
+| 3 | [Security](./03-security-cheatsheet.md) | IAM, SG và NACL, KMS, phát hiện | Cao |
+| 4 | [Storage](./04-storage-cheatsheet.md) | S3 class, EBS, EFS, FSx | Trung bình |
+| 5 | [Database](./05-database-cheatsheet.md) | RDS, Aurora, DynamoDB, cache | Trung bình |
+| 6 | [Network](./06-network-cheatsheet.md) | VPC, endpoint, ELB, DNS, port | Trung bình |
 
-## File nào nên đọc trước ngày thi
+## Tỉ trọng đề SAA-C03
 
-Nếu chỉ còn thời gian đọc 2 file: **01-service-cheatsheet.md** và **02-architecture-cheatsheet.md** — đây là 2 file bao phủ diện rộng nhất và xuất hiện dày đặc nhất trong đề thi thật.
+| Domain | Tỉ trọng | Tờ liên quan |
+|---|---|---|
+| Secure | 30% | 3, 6 |
+| Resilient | 26% | 2, 5 |
+| High-Performing | 24% | 1, 4, 5 |
+| Cost-Optimized | 20% | 2, 4 |
 
-## Cách dùng hiệu quả
+65 câu (50 tính điểm, 15 không tính), điểm đỗ 720 trên thang 1000, không trừ điểm đoán sai.
 
-1. Đọc lướt bảng chính, không cần đọc từng dòng kỹ — mục tiêu là "nhắc lại", không phải "học lần đầu".
-2. Nếu gặp mục không nhớ rõ, mở link về file gốc để đọc lại chi tiết.
-3. Kết hợp với [05-exam-drills/04-last-minute-revision.md](../05-exam-drills/04-last-minute-revision.md) trong ngày sát thi.
+## Cách dùng
+
+```mermaid
+flowchart LR
+  a["Che cột đáp án"] --> b["Tự trả lời"] --> c["Đánh dấu chỗ sai"] --> d["Mở bài gốc đọc lại"]
+```
+
+## Lỗi thường gặp
+
+- ❌ Đọc cheatsheet thay cho bài học. ✅ Dùng để phát hiện lỗ hổng rồi quay lại bài gốc.
+- ❌ Đọc lướt và thấy "quen" là xong. ✅ Tự nói ra lý do chọn và lý do loại.
+- ❌ Không để ý số đã đổi. ✅ Lambda 30 phút, SQS 1 MiB, S3 object 50 TB; đề cũ có thể còn dùng số trước đó.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Bốn domain của SAA-C03 gắn với trụ cột nào của Well-Architected?
+> Security, Reliability, Performance Efficiency, Cost Optimization. Operational Excellence và Sustainability không là domain riêng.
+
+## Tham khảo
+
+- [SAA-C03 Exam Guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [../05-exam-drills/04-last-minute-revision.md](../05-exam-drills/04-last-minute-revision.md)
-- [../06-practice/README.md](../06-practice/README.md)
-- [../README.md](../README.md)
+- [Last minute revision](../05-exam-drills/04-last-minute-revision.md)
+- [06 Practice](../06-practice/README.md)
+
+← [06 Practice](../06-practice/README.md) · [Service Cheatsheet](./01-service-cheatsheet.md) →

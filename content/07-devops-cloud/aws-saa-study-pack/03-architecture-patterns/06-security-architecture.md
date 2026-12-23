@@ -1,181 +1,348 @@
+---
+title: "Security Architecture"
+status: done
+---
+
 # Security Architecture
 
-Pattern tổng hợp tư duy bảo mật xuyên suốt kiến trúc — không chỉ IAM, mà là nhiều lớp phòng thủ phối hợp (defense in depth).
+> [!summary] Tóm tắt 30 giây
+> - **Shared Responsibility**: AWS lo bảo mật *của* cloud, bạn lo bảo mật *trong* cloud.
+> - **Defense in depth**: identity, edge, network, application, data, detection. Một lớp thủng vẫn còn lớp khác.
+> - Mặc định đúng: **role thay cho access key**, **private trừ khi cần public**, **mã hóa lúc lưu và lúc truyền**, **log mọi thứ quan trọng**.
+> - Phân biệt **preventive** (chặn: IAM, SCP, SG, WAF) và **detective** (phát hiện: CloudTrail, Config, GuardDuty).
 
 ## Mục lục
 
 - [Mục tiêu học](#mục-tiêu-học)
 - [Practical understanding](#practical-understanding)
-- [Exam focus](#exam-focus)
-- [Decision mindset / decision framework](#decision-mindset--decision-framework)
-- [Service mapping](#service-mapping)
 - [Trade-offs](#trade-offs)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Exam focus](#exam-focus)
 - [Common traps](#common-traps)
-- [Mini scenarios](#mini-scenarios)
+- [Mini scenario](#mini-scenario)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 - [Key takeaways](#key-takeaways)
 - [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
 ## Mục tiêu học
 
-- Hiểu **Shared Responsibility Model** và ranh giới trách nhiệm AWS vs khách hàng.
-- Áp dụng **Least Privilege** và **defense in depth** xuyên suốt nhiều lớp kiến trúc.
-- Biết phối hợp IAM, Security Group/NACL, KMS, Secrets Manager, logging/auditing thành một kiến trúc bảo mật hoàn chỉnh.
+- Xác định phần trách nhiệm theo loại service.
+- Ráp các lớp bảo vệ cho một web app.
+- Đọc được cách IAM đánh giá quyền nhiều tầng.
+- Chọn đúng service phát hiện.
 
 ## Practical understanding
 
-### Shared Responsibility Model
+### Shared Responsibility
 
-**Shared Responsibility Model**: AWS chịu trách nhiệm bảo mật **"of the cloud"** (hạ tầng vật lý, network hạ tầng, hypervisor), khách hàng chịu trách nhiệm bảo mật **"in the cloud"** (cấu hình IAM, dữ liệu, OS-level patching cho EC2, network configuration như Security Group/NACL). Với managed service (RDS, DynamoDB, Lambda), AWS gánh thêm phần trách nhiệm (patching OS/engine), nhưng khách hàng vẫn chịu trách nhiệm cấu hình quyền truy cập và dữ liệu.
-
-### Least Privilege
-
-**Least Privilege** — đã định nghĩa ở [`99-glossary.md`](../99-glossary.md) — là nguyên tắc cốt lõi áp dụng xuyên suốt: IAM policy chỉ cấp quyền tối thiểu cần thiết, Security Group chỉ mở đúng port/nguồn cần thiết, KMS key policy chỉ cho phép đúng principal cần dùng key.
-
-### Defense in depth
-
-**Defense in depth** là chiến lược dùng **nhiều lớp bảo vệ độc lập**, sao cho nếu 1 lớp bị vượt qua, các lớp còn lại vẫn ngăn được rủi ro. Ví dụ một kiến trúc điển hình:
-
-| Lớp | Cơ chế |
-|---|---|
-| Network | VPC private subnet, Security Group, NACL (xem [`06-vpc.md`](../02-core-services/06-vpc.md)) |
-| Identity | IAM Least Privilege, MFA, role-based access |
-| Data | Encryption at rest (KMS), Encryption in transit (TLS) |
-| Application | Input validation, API Gateway throttling/authorization |
-| Observability | CloudTrail (audit), Config (compliance), CloudWatch (giám sát bất thường) |
-
-🧠 **Exam mindset:** khi đề bài liệt kê nhiều yêu cầu bảo mật (encryption, network isolation, audit...), đáp án đúng thường yêu cầu **kết hợp nhiều lớp** trong bảng trên — nếu đáp án chỉ giải quyết 1 lớp (VD: chỉ IAM policy) trong khi đề nêu nhiều rủi ro khác nhau, đó thường là đáp án chưa đủ.
-
-### Encryption at rest / in transit
-
-Hai khái niệm đã định nghĩa rõ ở GLOSSARY và [`14-kms-secrets-manager-parameter-store.md`](../02-core-services/14-kms-secrets-manager-parameter-store.md) — nhắc lại ở đây trong vai trò một lớp phòng thủ: mã hoá dữ liệu không ngăn được truy cập trái phép hoàn toàn, nhưng giảm thiệt hại nếu dữ liệu bị lộ (attacker có key mới đọc được).
-
-### IAM + SG/NACL + KMS + Secrets Manager + logging/auditing
-
-Một kiến trúc bảo mật hoàn chỉnh phối hợp:
-
-- **IAM**: xác định ai được làm gì (Least Privilege, role thay vì user credentials cứng).
-- **Security Group / NACL**: kiểm soát traffic ở tầng network.
-- **KMS**: quản lý key mã hoá dữ liệu.
-- **Secrets Manager / Parameter Store**: quản lý secret ứng dụng an toàn, có rotation.
-- **CloudTrail / Config / CloudWatch**: giám sát, audit, phát hiện bất thường (xem [`13-cloudwatch-cloudtrail-config.md`](../02-core-services/13-cloudwatch-cloudtrail-config.md)).
-
-### Zero public exposure khi không cần thiết
-
-Nguyên tắc: resource không cần truy cập trực tiếp từ Internet thì **không nên đặt trong public subnet hoặc gắn public IP** — dùng private subnet + NAT Gateway (outbound) hoặc VPC Endpoint (truy cập AWS service riêng tư) để giảm bề mặt tấn công (attack surface).
-
-⚠️ **Bẫy hay gặp:** đừng nhầm giữa **secret ứng dụng** (API key, DB password → Secrets Manager/Parameter Store), **configuration** (Config service — theo dõi compliance cấu hình resource), và **encryption key** (KMS — quản lý key mã hoá) — đây là 3 khái niệm/dịch vụ khác nhau dù đều liên quan tới "quản lý thông tin nhạy cảm", đề thi hay đánh vào việc nhầm lẫn vai trò của từng dịch vụ.
-
-## Exam focus
-
-### Must know for exam
-
-- Shared Responsibility Model: AWS lo hạ tầng vật lý, khách hàng lo cấu hình và dữ liệu bên trong.
-- Security không chỉ là IAM — phải kết hợp network, data, application, và observability layer.
-- Encryption at rest và in transit là hai lớp riêng biệt, cần cả hai cho dữ liệu nhạy cảm.
-- Nguyên tắc "không public nếu không cần" — luôn ưu tiên private subnet cho resource không cần truy cập trực tiếp từ Internet.
-
-### Important
-
-- CloudTrail/Config không phải là biện pháp ngăn chặn (preventive) mà là biện pháp phát hiện (detective) — cần kết hợp với biện pháp ngăn chặn (IAM, SG/NACL, KMS).
-- MFA và role-based access (thay vì access key cố định) là thực hành bảo mật identity quan trọng.
-
-### Nice to know
-
-- Chi tiết AWS WAF/Shield/GuardDuty thuộc phạm vi mở rộng hơn, sẽ được nhắc kỹ hơn khi cần (không đi sâu ở phần pattern này).
-
-## Decision mindset / decision framework
-
-Khi đề bài yêu cầu "thiết kế kiến trúc bảo mật cho hệ thống":
-
-1. Xác định resource nào thực sự cần public access — mọi resource khác đưa vào private subnet.
-2. Áp dụng Least Privilege cho IAM role/policy liên quan.
-3. Xác định dữ liệu nhạy cảm cần encryption at rest (KMS) và in transit (TLS).
-4. Xác định secret ứng dụng cần Secrets Manager (nếu cần rotation) hoặc Parameter Store (nếu chỉ cần lưu an toàn).
-5. Thêm lớp giám sát/audit (CloudTrail, Config, CloudWatch) để phát hiện bất thường sau khi đã có các lớp ngăn chặn.
-
-## Service mapping
-
-| Lớp phòng thủ | Service chính | Vai trò hỗ trợ |
+| Loại | AWS lo | Bạn lo |
 |---|---|---|
-| Identity | IAM (Least Privilege, role, MFA) | Cognito nếu cần xác thực người dùng cuối |
-| Network | Security Group, NACL, private subnet | VPC Endpoint để tránh traffic qua Internet |
-| Data | KMS (encryption at rest) | TLS/ACM (encryption in transit) |
-| Application secrets | Secrets Manager (có rotation) | Parameter Store (SecureString, không cần rotation) |
-| Observability/audit | CloudTrail (API call audit) | Config (compliance), CloudWatch (giám sát bất thường) |
+| IaaS (EC2) | Phần cứng, mạng vật lý, hypervisor | Vá OS, firewall, app, dữ liệu, IAM |
+| Managed (RDS) | Thêm OS và vá engine | Cấu hình truy cập, mã hóa, user database, bảo trì theo lịch |
+| Serverless (Lambda, S3, DynamoDB) | Thêm runtime và hạ tầng | Code, dependency, quyền, dữ liệu |
 
-🧠 **Combination phổ biến trong đề:** yêu cầu "dữ liệu nhạy cảm + không public + có thể điều tra khi có sự cố" luôn cần **tối thiểu 3 service phối hợp**: KMS (encryption) + Security Group/private subnet (network isolation) + CloudTrail (audit) — chọn đáp án chỉ có 1-2 trong số này thường là đáp án thiếu.
+Quyền truy cập và phân loại dữ liệu **luôn** là việc của bạn.
+
+### Các lớp phòng thủ
+
+```mermaid
+flowchart TB
+    U["Người dùng"] --> CF["CloudFront, AWS WAF, Shield"]
+    CF --> ALB["ALB trong subnet public"]
+    ALB --> APP["App trong subnet private, IAM role"]
+    APP --> DB[("Database subnet private, mã hóa KMS")]
+    APP --> SM["Secrets Manager"]
+    APP --> EP["VPC endpoint tới S3"]
+    subgraph Detect["Phát hiện"]
+        CT["CloudTrail"]
+        CFG["AWS Config"]
+        GD["GuardDuty"]
+    end
+    Detect --> SH["Security Hub"]
+    SH --> EB["EventBridge, cảnh báo và xử lý tự động"]
+```
+
+### Identity
+
+- **Con người**: đăng nhập qua **IAM Identity Center** (federation với IdP), bật MFA, quyền tạm thời. Không dùng root cho việc hằng ngày, bật MFA cho root.
+- **Workload**: **IAM role** (EC2 instance profile, ECS task role, Lambda execution role, EKS Pod Identity). Không nhúng access key.
+- **Người dùng cuối của app**: Amazon Cognito.
+- **Cross-account**: assume role, với `ExternalId` khi cho bên thứ ba.
+
+Đánh giá quyền (rút gọn):
+
+1. Có **explicit Deny** ở bất kỳ policy nào: từ chối.
+2. **SCP** (giới hạn quyền tối đa của principal trong account thành viên) và **RCP** (giới hạn quyền tối đa trên resource) của Organizations phải không chặn. Chúng **không cấp quyền**.
+3. **Permissions boundary** và session policy (nếu có) thu hẹp thêm.
+4. Cần một **Allow** từ identity policy hoặc resource policy. Cross-account thường cần cả hai phía.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOwnPrefix",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::example-uploads/app-a/*"
+    }
+  ]
+}
+```
+
+Chi tiết IAM: [02-iam-basics.md](../01-foundation/02-iam-basics.md).
+
+### Network
+
+| | Security Group | NACL |
+|---|---|---|
+| Gắn vào | ENI | Subnet |
+| Trạng thái | Stateful | Stateless |
+| Rule | Chỉ allow | Allow và deny |
+| Xét | Tất cả rule | Theo số thứ tự, khớp đầu tiên |
+
+- Nối tầng bằng **tham chiếu Security Group**: DB chỉ nhận cổng 5432 từ SG của app, không từ dải IP.
+- Cần chặn một IP cụ thể: NACL hoặc WAF, vì SG không có deny.
+- Vào server không mở cổng 22: **Systems Manager Session Manager** (có log, dùng IAM), hoặc EC2 Instance Connect Endpoint.
+- Gọi AWS service không qua internet: **VPC endpoint**. Cho account khác dùng một service của bạn mà không peering: **PrivateLink**.
+- Lọc traffic sâu ở cấp VPC: **AWS Network Firewall**. Quản rule tập trung nhiều account: **Firewall Manager**.
+
+Xem [06-vpc.md](../02-core-services/06-vpc.md).
+
+### Edge
+
+| Service | Chống | Gắn vào |
+|---|---|---|
+| AWS WAF | SQL injection, XSS, bot, rate limit theo IP | CloudFront, ALB, API Gateway REST, AppSync, Cognito user pool |
+| Shield Standard | DDoS lớp 3 và 4 | Tự động, không phí thêm |
+| Shield Advanced | DDoS nâng cao, hỗ trợ đội ứng cứu, bảo vệ chi phí | Đăng ký trả phí |
+
+WAF không gắn vào NLB. Với S3 origin, dùng **Origin Access Control (OAC)** để bucket chỉ cho CloudFront đọc (OAI là cơ chế cũ). CloudFront **VPC origins** cho phép ALB hoặc EC2 ở subnet private làm origin.
+
+### Data
+
+Mã hóa lúc lưu:
+
+- **S3** mã hóa mọi object mới bằng SSE-S3 mặc định. SSE-KMS khi cần kiểm soát và audit key. Bật Bucket Key để giảm số lời gọi KMS.
+- Từ 4/2026, bucket mới **tắt SSE-C mặc định** (key do khách gửi kèm request), phải bật lại nếu thật sự cần.
+- **Block Public Access** bật mặc định cho bucket mới.
+- **EBS**: bật encryption by default theo Region.
+- **RDS**: chọn mã hóa lúc tạo. Cách kinh điển để mã hóa instance chưa mã hóa: snapshot, copy snapshot có mã hóa, restore.
+- **KMS**: customer managed key khi cần key policy, rotation, chia sẻ cross-account, tắt key. Envelope encryption: data key mã hóa dữ liệu, KMS key mã hóa data key.
+
+Mã hóa lúc truyền: TLS, chứng chỉ từ **ACM**. Ép bằng bucket policy:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::example-uploads",
+        "arn:aws:s3:::example-uploads/*"
+      ],
+      "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+    }
+  ]
+}
+```
+
+Chống xóa: versioning, MFA Delete, **S3 Object Lock** (WORM).
+
+### Secrets
+
+| | Secrets Manager | Parameter Store |
+|---|---|---|
+| Rotation tự động | Có sẵn | Không có sẵn |
+| Sao chép sang Region khác | Có | Không có sẵn |
+| Chi phí | Theo secret và API | Standard miễn phí lưu |
+| Hợp với | Mật khẩu DB, API key cần xoay | Cấu hình, secret ít đổi (SecureString) |
+
+RDS và Aurora có thể **tự quản mật khẩu master trong Secrets Manager**. RDS còn hỗ trợ IAM database authentication với một số engine.
+
+```js
+import { SecretsManagerClient, GetSecretValueCommand }
+  from "@aws-sdk/client-secrets-manager";
+
+const client = new SecretsManagerClient({});
+let cache = { value: null, expires: 0 };
+
+export async function getDbSecret() {
+  if (Date.now() < cache.expires) return cache.value;
+  const res = await client.send(new GetSecretValueCommand({
+    SecretId: process.env.DB_SECRET_ID, // tên hoặc ARN, không phải mật khẩu
+  }));
+  cache = { value: JSON.parse(res.SecretString), expires: Date.now() + 300_000 };
+  return cache.value;
+}
+```
+
+Cache để đỡ tốn API, nhưng khi xác thực thất bại sau rotation thì phải đọc lại.
+
+Xem [KMS, Secrets Manager, Parameter Store](../02-core-services/14-kms-secrets-manager-parameter-store.md).
+
+### Detection
+
+| Service | Trả lời câu hỏi |
+|---|---|
+| CloudTrail | Ai gọi API gì, lúc nào, từ đâu |
+| AWS Config | Resource cấu hình thế nào, đổi ra sao, có tuân thủ rule không |
+| GuardDuty | Có hành vi đe dọa không |
+| Inspector | EC2, image container, Lambda có lỗ hổng không |
+| Macie | S3 có dữ liệu nhạy cảm không |
+| Security Hub CSPM | Posture so với chuẩn best practice |
+| Security Hub | Gom và tương quan finding thành rủi ro ưu tiên |
+| Detective | Điều tra gốc của sự cố |
+| IAM Access Analyzer | Resource nào chia sẻ ra ngoài, quyền nào thừa |
+| VPC Flow Logs | Metadata kết nối mạng (không có payload) |
+
+Lưu ý:
+
+- CloudTrail **Event history** giữ management event 90 ngày. Giữ lâu hơn phải tạo **trail** ghi vào S3. **Data event** (đọc ghi object S3, invoke Lambda) không được ghi mặc định.
+- CloudTrail Lake không nhận khách mới từ 31/05/2026.
+- Tên "Security Hub" trong tài liệu cũ tương ứng Security Hub CSPM hiện nay.
+- Config không chặn gì, nhưng rule có thể kích hoạt remediation.
+
+### Nhiều account
+
+Tách account theo môi trường và team bằng **AWS Organizations**; **Control Tower** dựng landing zone. Gửi log về account riêng mà workload không sửa được. SCP ví dụ: cấm tắt CloudTrail, cấm Region không dùng.
 
 ## Trade-offs
 
 | Yếu tố | Đánh đổi |
 |---|---|
-| Nhiều lớp bảo mật (defense in depth) | Tăng độ an toàn nhưng tăng độ phức tạp vận hành và có thể ảnh hưởng nhẹ tới hiệu năng/độ trễ |
-| Encryption toàn diện | Tăng bảo mật nhưng thêm chi phí quản lý key và một phần overhead xử lý |
-| Least Privilege chặt chẽ | An toàn hơn nhưng cần review/cập nhật policy thường xuyên khi nghiệp vụ thay đổi |
+| Least privilege chặt | An toàn hơn, tốn công duy trì |
+| Customer managed KMS key | Kiểm soát hơn, thêm phí và quota API |
+| Nhiều lớp kiểm tra | Thêm latency và chi phí |
+| Data event logging | Điều tra tốt hơn, log lớn |
 
-## Anti-patterns / lựa chọn sai thường gặp
+## Lỗi thường gặp
 
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Security = chỉ cấu hình IAM policy chặt chẽ | IAM là dịch vụ "bảo mật" quen thuộc nhất, dễ nghĩ tới đầu tiên | IAM chỉ kiểm soát lớp identity — nếu network vẫn mở public, dữ liệu chưa mã hoá, hoặc không có audit trail, hệ thống vẫn có nhiều lỗ hổng dù IAM đã chặt |
-| ❌ Đặt resource vào public subnet vì "cần chia sẻ/truy cập" mà không xét lại có thực sự cần thiết | Public subnet nghe như cách nhanh nhất để cho phép truy cập | Phần lớn truy cập thực tế có thể qua ALB/CloudFront ở tầng biên, còn resource phía sau (database, backend service) không cần public IP — public exposure không cần thiết làm tăng attack surface vô ích |
-| ❌ Lẫn lộn vai trò giữa Secrets Manager, Parameter Store, và KMS | Cả ba đều liên quan tới "bảo mật thông tin nhạy cảm" | Secrets Manager quản lý secret có rotation, Parameter Store lưu config/secret không cần rotation phức tạp, còn KMS quản lý encryption key dùng để mã hoá dữ liệu — dùng sai dịch vụ cho đúng nhu cầu (VD: dùng KMS để lưu API key trực tiếp) không đúng thiết kế |
-| ❌ Coi CloudTrail/Config là biện pháp ngăn chặn truy cập trái phép | Tên gọi "audit/compliance" nghe như một dạng bảo vệ chủ động | Đây là biện pháp **phát hiện (detective)** — ghi lại sự kiện sau khi đã xảy ra, không tự động chặn hành vi; cần kết hợp với biện pháp ngăn chặn (preventive) như IAM, SG/NACL |
+❌ Access key trong code, biến môi trường commit lên git.
+✅ IAM role. Key lộ thì vô hiệu và xoay ngay, xóa khỏi git history là chưa đủ.
+
+❌ Database subnet public mở `0.0.0.0/0` vì "đã có mật khẩu".
+✅ Subnet private, SG tham chiếu SG app.
+
+❌ `"Action": "*", "Resource": "*"` cho Lambda.
+✅ Liệt kê đúng action và ARN. Dùng Access Analyzer để thu hẹp từ lịch sử thật.
+
+❌ Bật mã hóa rồi coi là đủ.
+✅ Mã hóa không chặn được principal đã có quyền giải mã. Vẫn cần IAM và key policy.
+
+## Exam focus
+
+### Must know for exam
+
+- Role cho workload, không access key.
+- SG stateful, NACL stateless.
+- WAF cho lớp 7, Shield cho DDoS, GuardDuty phát hiện đe dọa, Macie tìm PII, Inspector tìm lỗ hổng.
+- KMS cho at rest, ACM và TLS cho in transit.
+- Secrets Manager khi cần rotation.
+- CloudTrail cho "ai làm gì", Config cho "cấu hình đổi thế nào".
+
+### Important
+
+- SCP không cấp quyền, không áp dụng cho management account.
+- OAC cho S3 sau CloudFront.
+- Endpoint policy, bucket policy với điều kiện `aws:SourceVpce`, `aws:PrincipalOrgID`.
+- IMDSv2 cho EC2 để giảm rủi ro SSRF lấy credential.
+
+### Nice to know
+
+- RCP, declarative policies, VPC Encryption Controls.
+- CloudHSM khi cần HSM riêng.
+
+> Cần verify lại theo AWS official docs mới nhất: mặc định bảo mật thay đổi nhiều.
+
+### Decision framework
+
+1. Ai cần truy cập cái gì? Người, workload hay khách hàng?
+2. Có cần public không? Không thì private.
+3. Dữ liệu nhạy cảm: mã hóa, ai giữ key?
+4. Cần chặn hay chỉ cần biết?
+5. Một account bị chiếm thì thiệt hại tới đâu?
 
 ## Common traps
 
-### ⚠️ Trap: nghĩ security chỉ là IAM
-Đây là bẫy trọng tâm của file này. IAM chỉ là 1 lớp (identity) trong defense in depth — network (SG/NACL), data (encryption), và observability (CloudTrail/Config) đều là các lớp bắt buộc khác.
+### Trap: GuardDuty chặn tấn công
 
-### ⚠️ Trap: nghĩ public subnet đồng nghĩa mọi resource bên trong phải public
-Đã nhắc ở [`06-vpc.md`](../02-core-services/06-vpc.md) — resource trong public subnet chỉ *có thể* truy cập Internet trực tiếp nếu có public IP và route hợp lệ; việc đặt vào public subnet không bắt buộc phải public.
+GuardDuty tạo finding. Muốn chặn phải nối EventBridge với hành động xử lý.
 
-### ⚠️ Trap: nghĩ CloudTrail/Config là biện pháp ngăn chặn
-CloudTrail/Config là biện pháp **phát hiện (detective)** — ghi lại và cảnh báo sau khi sự việc xảy ra, không tự động ngăn chặn hành vi trái phép như IAM policy hay Security Group.
+### Trap: SG chặn một IP
 
-### ⚠️ Trap: nghĩ mã hoá dữ liệu là đủ để bảo mật hoàn toàn
-Encryption giảm thiệt hại nếu dữ liệu bị lộ, nhưng không thay thế được kiểm soát truy cập (IAM, Security Group) — cần cả hai lớp phối hợp.
+SG không có deny.
 
-## Mini scenarios
+### Trap: NACL chỉ mở inbound
 
-🧪 **Scenario 1 — Hệ thống dữ liệu khách hàng nhạy cảm**
+Stateless nên phải mở cả chiều về (dải ephemeral port).
 
-**Tình huống:** Hệ thống xử lý dữ liệu khách hàng nhạy cảm, yêu cầu: dữ liệu phải được mã hoá khi lưu trữ và khi truyền tải, database không được truy cập trực tiếp từ Internet, và phải có khả năng điều tra khi có truy cập bất thường.
-**Đáp án đúng:** Database đặt trong private subnet (không public IP), bật encryption at rest bằng KMS cho database, bắt buộc TLS cho kết nối (encryption in transit), IAM role theo Least Privilege cho ứng dụng truy cập database, bật CloudTrail để audit truy cập/API call.
-**Vì sao:** Đáp ứng đủ 3 yêu cầu bằng 3 lớp phòng thủ khác nhau — network isolation, encryption 2 chiều, và audit trail — đúng tinh thần defense in depth thay vì chỉ dựa vào 1 biện pháp.
+### Trap: subnet public là do tên gọi
 
-🧪 **Scenario 2 — Ứng dụng cần rotate credential database định kỳ**
+Public khi route table có đường tới Internet Gateway. Instance còn cần public IP mới truy cập trực tiếp được.
 
-**Tình huống:** Ứng dụng backend kết nối tới RDS bằng username/password, yêu cầu bảo mật nội bộ bắt buộc credential phải được xoay vòng (rotate) định kỳ mà không cần sửa code ứng dụng thủ công mỗi lần đổi.
-**Đáp án đúng:** Lưu credential trong Secrets Manager với rotation tự động được cấu hình sẵn, ứng dụng lấy credential qua Secrets Manager API tại thời điểm chạy.
-**Vì sao:** Đây đúng use case của Secrets Manager (secret cần rotation tự động) — Parameter Store không hỗ trợ rotation built-in phức tạp như vậy, và lưu credential cứng trong code/config là vi phạm nguyên tắc quản lý secret an toàn.
+## Mini scenario
 
-🧪 **Scenario 3 — Anti-pattern: chỉ dựa vào IAM policy chặt để "đảm bảo an toàn"**
+**Tình huống:** Web sau ALB bị SQL injection và một số IP spam request.
+**Đáp án đúng:** AWS WAF trên ALB (hoặc CloudFront) với managed rules và rate-based rule.
+**Vì sao:** Đây là tấn công lớp 7, SG không đọc nội dung HTTP.
 
-**Tình huống:** Một đội kỹ sư thiết kế IAM policy rất chi tiết theo Least Privilege cho toàn bộ ứng dụng, nhưng database vẫn đặt trong public subnet với Security Group mở port 3306 cho `0.0.0.0/0` vì "đã có IAM kiểm soát truy cập rồi".
-**Đáp án đúng:** Cần đưa database vào private subnet, giới hạn Security Group chỉ cho phép traffic từ ứng dụng nội bộ (không mở public), IAM policy chỉ là một lớp bổ sung chứ không thay thế được kiểm soát network.
-**Vì sao đây là anti-pattern cần tránh:** IAM chỉ kiểm soát ai được gọi AWS API nào — nó không ngăn được việc ai đó trên Internet kết nối trực tiếp tới database qua port đang mở public; đây là lỗ hổng network-layer hoàn toàn độc lập với IAM.
+**Tình huống:** Lambda cần mật khẩu RDS, phải xoay 30 ngày, không sửa code mỗi lần.
+**Đáp án đúng:** Secrets Manager với rotation, Lambda đọc lúc chạy bằng execution role.
+**Vì sao:** Rotation có sẵn.
+
+**Tình huống:** Yêu cầu mọi account trong tổ chức không được tắt CloudTrail, kể cả admin của account.
+**Đáp án đúng:** SCP deny `cloudtrail:StopLogging` và `cloudtrail:DeleteTrail`.
+**Vì sao:** IAM policy trong account thì admin account tự sửa được.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Authentication khác authorization?
+> Authentication xác minh bạn là ai. Authorization quyết định bạn được làm gì. Cognito hoặc IdP lo bước đầu, IAM policy hoặc logic app lo bước sau.
+
+> [!question]- Access key bị lộ trên GitHub, xử lý thế nào?
+> Vô hiệu key ngay, tạo key mới hoặc chuyển sang role, thu hồi session tạm đã cấp, tra CloudTrail xem key làm gì, kiểm resource lạ ở mọi Region, rồi dọn history và thêm secret scanning.
+
+> [!question]- Envelope encryption là gì?
+> Dữ liệu mã hóa bằng data key, data key được mã hóa bằng KMS key và lưu cạnh dữ liệu. Dữ liệu lớn không phải gửi lên KMS, và đổi quyền trên KMS key là kiểm soát được việc giải mã.
+
+> [!question]- Preventive và detective control khác nhau?
+> Preventive chặn hành động trước khi xảy ra. Detective ghi nhận và báo sau đó. Cần cả hai vì không chặn được hết.
 
 ## Key takeaways
 
-- Shared Responsibility Model xác định ranh giới trách nhiệm giữa AWS và khách hàng.
-- Security architecture là nhiều lớp phối hợp (defense in depth), không chỉ IAM.
-- Encryption at rest và in transit là hai lớp riêng biệt cần áp dụng cùng nhau cho dữ liệu nhạy cảm.
-- CloudTrail/Config là biện pháp phát hiện, không thay thế biện pháp ngăn chặn.
-- Nguyên tắc "không public nếu không cần" giúp giảm attack surface.
+- Nhiều lớp độc lập, không dựa vào một biện pháp.
+- Quyền tạm thời, tối thiểu.
+- Private mặc định, mã hóa mặc định.
+- Log tập trung, không sửa được từ workload.
+- Biết service nào chặn, service nào chỉ phát hiện.
 
 ## Checklist tự ôn
 
-- [ ] Tôi giải thích được Shared Responsibility Model bằng ví dụ cụ thể.
-- [ ] Tôi liệt kê được ít nhất 4 lớp trong defense in depth.
-- [ ] Tôi phân biệt được biện pháp ngăn chặn và biện pháp phát hiện.
-- [ ] Tôi biết vì sao security không chỉ là cấu hình IAM.
+- [ ] Tôi vẽ được các lớp bảo vệ của web 3 tầng.
+- [ ] Tôi giải thích được SCP, permissions boundary, identity policy.
+- [ ] Tôi phân biệt được GuardDuty, Inspector, Macie, Config, CloudTrail.
+- [ ] Tôi biết cách mã hóa RDS đang chưa mã hóa.
+- [ ] Tôi ép được TLS cho S3 bằng bucket policy.
+
+## Tham khảo
+
+- [Security Pillar](https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/welcome.html)
+- [Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/)
+- [IAM policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html)
+- [S3 default SSE-C setting](https://docs.aws.amazon.com/AmazonS3/latest/userguide/default-s3-c-encryption-setting-faq.html)
+- [Security Hub và Security Hub CSPM](https://docs.aws.amazon.com/securityhub/latest/userguide/what-are-securityhub-services.html)
+- [CloudTrail concepts](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-concepts.html)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md)
-- [../02-core-services/14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md)
-- [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md)
-- [../01-foundation/02-iam-basics.md](../01-foundation/02-iam-basics.md)
-- [../05-exam-drills/README.md](../05-exam-drills/README.md)
+- **Bài trước:** [05-cost-optimization.md](./05-cost-optimization.md) · **Bài sau:** [07-disaster-recovery.md](./07-disaster-recovery.md)
+- [VPC](../02-core-services/06-vpc.md)
+- [So sánh Secrets Manager và Parameter Store](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md)
+- [Cheatsheet security](../07-cheatsheets/03-security-cheatsheet.md)

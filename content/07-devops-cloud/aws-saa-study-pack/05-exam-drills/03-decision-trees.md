@@ -1,155 +1,240 @@
-# Decision Trees
+---
+title: "Decision trees: chọn service theo từng bước"
+status: done
+---
 
-Decision tree dạng câu hỏi Yes/No để chọn nhanh service/pattern đúng khi làm bài thi. Dùng khi đã xác định được pattern câu hỏi nhưng còn phân vân giữa các lựa chọn cụ thể.
+# Decision trees: chọn service theo từng bước
 
-## Mục tiêu học
-
-- Có quy trình ra quyết định rõ ràng thay vì đoán.
-- Biết caveat quan trọng ở mỗi nhánh quyết định.
-- Link nhanh về comparison guide tương ứng để đào sâu nếu cần.
+> [!summary] Tóm tắt 30 giây
+> - Mỗi cây bắt đầu bằng câu hỏi **loại được nhiều phương án nhất**: giao thức, data model, thời gian chạy, RTO/RPO.
+> - Cây là lối tắt, không phải luật. Ràng buộc trong đề (chi phí, không sửa code, Region) có thể đổi kết quả.
+> - Luôn đọc phần **Caveat** dưới mỗi cây.
 
 ## Mục lục
 
-- [Chọn loại storage](#chọn-loại-storage)
-- [Chọn loại database](#chọn-loại-database)
-- [Chọn compute model](#chọn-compute-model)
-- [Chọn integration/messaging service](#chọn-integrationmessaging-service)
-- [Chọn HA/DR pattern](#chọn-hadr-pattern)
-- [Chọn secret/config management](#chọn-secretconfig-management)
-- [Chọn Route 53 vs CloudFront vs Global Accelerator](#chọn-route-53-vs-cloudfront-vs-global-accelerator)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Storage](#1-storage)
+- [2. Database](#2-database)
+- [3. Compute](#3-compute)
+- [4. Messaging](#4-messaging)
+- [5. Load balancing và phân phối toàn cầu](#5-load-balancing-và-phân-phối-toàn-cầu)
+- [6. Kết nối mạng](#6-kết-nối-mạng)
+- [7. Disaster recovery](#7-disaster-recovery)
+- [8. Secret, key và credential](#8-secret-key-và-credential)
+- [9. Pricing compute](#9-pricing-compute)
+- [10. Ví dụ đi hết một cây](#10-ví-dụ-đi-hết-một-cây)
+- [11. Lỗi thường gặp](#11-lỗi-thường-gặp)
+- [12. Câu hỏi phỏng vấn](#12-câu-hỏi-phỏng-vấn)
 
-## Chọn loại storage
+## 1. Storage
 
-```
-Dữ liệu có cần truy cập kiểu file system (path/folder) không?
-├─ Không (chỉ cần lưu/đọc object qua API/HTTP) → S3
-└─ Có
-   ├─ Cần chia sẻ cho nhiều instance/container cùng lúc?
-   │  ├─ Có, Linux/POSIX → EFS
-   │  ├─ Có, Windows/SMB → FSx for Windows File Server
-   │  └─ Có, HPC workload cần throughput rất cao → FSx for Lustre
-   └─ Không, chỉ 1 instance dùng (VD: volume cho database, boot volume) → EBS
-```
-
-**Caveat:** EBS Multi-Attach (io1/io2) cho phép nhiều instance cùng gắn 1 volume nhưng rất hiếm gặp trong đề — mặc định coi EBS là single-instance trừ khi đề nói rõ.
-
-**Đào sâu:** [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
-
-## Chọn loại database
-
-```
-Dữ liệu có cần quan hệ (JOIN nhiều bảng) hoặc transaction ACID phức tạp không?
-├─ Có → Relational (RDS/Aurora)
-│  └─ Cần hiệu năng/HA tốt hơn RDS "classic", tương thích MySQL/PostgreSQL?
-│     ├─ Có → Aurora
-│     └─ Không, cần engine khác (Oracle/SQL Server/MariaDB) hoặc không cần tối ưu thêm → RDS
-└─ Không (key-value/document, không cần JOIN)
-   └─ Cần scale ghi/đọc rất lớn, độ trễ thấp ổn định, traffic khó dự đoán?
-      ├─ Có → DynamoDB (cân nhắc on-demand nếu traffic thất thường)
-      └─ Không rõ / vẫn cần vài query linh hoạt → Xem lại có thực sự cần quan hệ không trước khi chọn DynamoDB
+```mermaid
+flowchart TD
+    A{"Truy cập kiểu nào?"} -- "object qua API" --> S3["Amazon S3"]
+    A -- "block device" --> B{"Cần dữ liệu còn sau khi stop?"}
+    B -- "không, cần IOPS tại chỗ" --> IS["Instance store"]
+    B -- "có" --> EBS["Amazon EBS"]
+    A -- "file system dùng chung" --> C{"Giao thức"}
+    C -- "NFS cho Linux" --> EFS["Amazon EFS"]
+    C -- "SMB cho Windows" --> FW["FSx for Windows File Server"]
+    C -- "Lustre cho HPC" --> FL["FSx for Lustre"]
+    C -- "NetApp hoặc ZFS" --> FX["FSx for ONTAP hoặc OpenZFS"]
 ```
 
-**Caveat:** không chọn DynamoDB chỉ vì "muốn serverless" — nếu dữ liệu có quan hệ phức tạp, RDS/Aurora vẫn là đáp án đúng dù DynamoDB nghe "hiện đại" hơn.
+**Caveat:** S3 Files cho phép mount bucket như file system, nhưng câu thi SAA-C03 thường vẫn coi S3 là object storage. FSx File Gateway không còn nhận khách mới.
 
-**Đào sâu:** [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
+## 2. Database
 
-## Chọn compute model
-
-```
-Workload có chạy ngắn (giây tới vài phút), event-driven, không cần giữ state giữa các lần chạy?
-├─ Có → Lambda
-└─ Không (chạy dài, cần giữ state trong process, hoặc cần custom runtime)
-   └─ Có cần đóng gói bằng container không?
-      ├─ Có
-      │  └─ Muốn AWS quản lý luôn phần server bên dưới?
-      │     ├─ Có → ECS/EKS on Fargate
-      │     └─ Không, cần kiểm soát instance/cluster → ECS/EKS on EC2
-      └─ Không, cần toàn quyền kiểm soát OS/kernel/hardware → EC2
-```
-
-**Caveat:** "serverless" không phải lúc nào cũng là đáp án tốt nhất — nếu workload chạy dài hơn giới hạn Lambda (15 phút) hoặc cần giữ kết nối/state liên tục, Lambda sẽ bị loại ngay từ đầu.
-
-**Đào sâu:** [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
-
-## Chọn integration/messaging service
-
-```
-Cần định tuyến event từ nhiều nguồn khác nhau (kể cả SaaS) theo rule/pattern?
-├─ Có → EventBridge
-└─ Không
-   └─ Cần gửi đồng thời tới nhiều subscriber (fanout)?
-      ├─ Có → SNS (có thể kết hợp SNS→SQS fanout nếu cần buffer cho từng subscriber)
-      └─ Không, chỉ cần 1 nhóm consumer xử lý message với buffer/retry →SQS
-         └─ Cần giữ đúng thứ tự xử lý và tránh trùng lặp?
-            ├─ Có → SQS FIFO
-            └─ Không, throughput quan trọng hơn thứ tự → SQS Standard
+```mermaid
+flowchart TD
+    A{"Workload gì?"} -- "phân tích, kho dữ liệu" --> R["Redshift, hoặc Athena trên S3"]
+    A -- "giao dịch" --> B{"Cần SQL quan hệ?"}
+    B -- "có" --> C{"MySQL hoặc PostgreSQL và cần Aurora?"}
+    C -- "có" --> AU["Aurora"]
+    C -- "không" --> RDS["RDS đúng engine"]
+    B -- "không" --> D{"Mô hình dữ liệu"}
+    D -- "key-value" --> DDB["DynamoDB"]
+    D -- "document tương thích MongoDB" --> DOC["DocumentDB"]
+    D -- "graph" --> NEP["Neptune"]
+    D -- "wide column Cassandra" --> KS["Keyspaces"]
+    D -- "cache trong bộ nhớ" --> EC["ElastiCache, hoặc MemoryDB nếu cần bền"]
 ```
 
-**Caveat:** FIFO không mặc định "tốt hơn" Standard — FIFO giới hạn throughput hơn, chỉ chọn khi đề thực sự yêu cầu ordering/exactly-once.
+**Caveat:** tải thất thường nhưng cần quan hệ thì xét Aurora Serverless v2. Cần cài database hoặc quyền OS mà RDS không cho thì dùng EC2.
 
-**Đào sâu:** [../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md).
+## 3. Compute
 
-## Chọn HA/DR pattern
-
-```
-Sự cố cần chịu được là gì?
-├─ 1 instance/1 AZ down trong cùng Region → HA pattern (Multi-AZ, ELB + Auto Scaling)
-└─ Mất cả Region (thiên tai, outage lớn) → Cần DR strategy, dựa vào RTO/RPO
-   ├─ RTO/RPO tính bằng giờ, ngân sách hạn chế → Backup & Restore
-   ├─ RTO/RPO tính bằng chục phút, core service luôn chạy sẵn ở mức tối thiểu → Pilot Light
-   ├─ RTO/RPO tính bằng vài phút, hệ thống chạy sẵn ở scale nhỏ, sẵn sàng scale lên → Warm Standby
-   └─ RTO/RPO gần như bằng 0, chấp nhận chi phí cao nhất → Multi-site Active/Active
-```
-
-**Caveat:** RTO/RPO càng nhỏ thì chi phí và độ phức tạp vận hành càng cao — không chọn Multi-site Active/Active nếu đề nhấn "cost-effective" và RTO/RPO không quá khắt khe.
-
-**Đào sâu:** [../03-architecture-patterns/07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md).
-
-## Chọn secret/config management
-
-```
-Giá trị cần lưu là gì?
-├─ Encryption key dùng để mã hóa/giải mã dữ liệu → KMS (quản lý key, không lưu secret ứng dụng)
-└─ Giá trị ứng dụng cần đọc lúc runtime
-   ├─ Là credential có vòng đời cần rotate tự động (VD: DB password) → Secrets Manager
-   └─ Là config value/parameter, có thể cần mã hóa nhưng không cần rotation tự động → Parameter Store (SecureString nếu cần mã hóa)
+```mermaid
+flowchart TD
+    A{"Chạy theo sự kiện và xong trong 30 phút?"} -- "có" --> L["Lambda"]
+    A -- "không" --> B{"Đóng gói container?"}
+    B -- "không" --> C{"Batch job xếp hàng?"}
+    C -- "có" --> BA["AWS Batch"]
+    C -- "không" --> EC2["EC2 với Auto Scaling"]
+    B -- "có" --> D{"Cần Kubernetes?"}
+    D -- "có" --> EKS["EKS"]
+    D -- "không" --> ECS["ECS"]
+    EKS --> F{"Muốn quản node?"}
+    ECS --> F
+    F -- "không" --> FG["Fargate"]
+    F -- "có" --> N["Capacity EC2"]
 ```
 
-**Caveat:** Parameter Store SecureString vẫn dùng KMS để mã hóa bên dưới — không có nghĩa Parameter Store "không an toàn", chỉ là thiếu tính năng rotation tự động built-in như Secrets Manager.
+**Caveat:** Lambda còn bị loại khi cần GPU tùy ý, kết nối lâu dài, hoặc hơn 10.240 MB memory. Quy trình nhiều bước dài hơn thì ghép Step Functions hay durable functions.
 
-**Đào sâu:** [../04-comparison-guides/06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md).
+## 4. Messaging
 
-## Chọn Route 53 vs CloudFront vs Global Accelerator
-
+```mermaid
+flowchart TD
+    A{"Ứng dụng đang dùng JMS, AMQP, MQTT?"} -- "có, không muốn sửa" --> MQ["Amazon MQ"]
+    A -- "không" --> B{"Cần đọc lại hoặc nhiều consumer đọc độc lập theo dòng?"}
+    B -- "có" --> K["Kinesis Data Streams hoặc MSK"]
+    B -- "không" --> C{"Một sự kiện tới nhiều đích?"}
+    C -- "lọc theo nội dung, SaaS, sự kiện AWS" --> EB["EventBridge"]
+    C -- "fanout đơn giản, lượng lớn" --> SNS["SNS kết hợp SQS"]
+    C -- "không" --> D{"Cần thứ tự?"}
+    D -- "có" --> F["SQS FIFO"]
+    D -- "không" --> S["SQS Standard"]
 ```
-Vấn đề cần giải quyết là gì?
-├─ Cần quyết định trả về địa chỉ/endpoint nào (routing policy, failover, health check) → Route 53
-├─ Cần cache nội dung gần người dùng để giảm latency/tải origin (HTTP/HTTPS) → CloudFront
-└─ Cần cải thiện performance/availability cho traffic non-HTTP hoặc TCP/UDP qua static anycast IP → Global Accelerator
+
+**Caveat:** chỉ cần đổ dữ liệu vào S3, Redshift, OpenSearch mà không viết consumer thì chọn **Amazon Data Firehose**.
+
+## 5. Load balancing và phân phối toàn cầu
+
+```mermaid
+flowchart TD
+    A{"Cần gì?"} -- "cache nội dung HTTP ở edge" --> CF["CloudFront"]
+    A -- "TCP hoặc UDP toàn cầu, IP tĩnh" --> GA["Global Accelerator"]
+    A -- "chọn endpoint bằng DNS" --> R53["Route 53"]
+    A -- "cân bằng tải trong Region" --> B{"Giao thức"}
+    B -- "HTTP, HTTPS" --> ALB["ALB"]
+    B -- "TCP, UDP, TLS" --> NLB["NLB"]
+    B -- "appliance bảo mật" --> GW["Gateway Load Balancer"]
+    A -- "công bố và quản lý API" --> API["API Gateway"]
 ```
 
-**Caveat:** 3 dịch vụ này thường phối hợp với nhau (VD: Route 53 trỏ tới CloudFront distribution), không phải luôn luôn thay thế lẫn nhau — đề thi thường hỏi dịch vụ nào là **thành phần chính** giải quyết vấn đề cụ thể, không phải cả 3 loại trừ nhau.
+**Caveat:** các lựa chọn này hay dùng chung, ví dụ Route 53 → CloudFront → ALB.
 
-**Đào sâu:** [../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md).
+## 6. Kết nối mạng
+
+```mermaid
+flowchart TD
+    A{"Nối cái gì?"} -- "on-premises với AWS" --> B{"Cần băng thông riêng, ổn định?"}
+    B -- "có" --> DX["Direct Connect, thêm VPN nếu cần mã hóa IPsec"]
+    B -- "không" --> VPN["Site-to-Site VPN"]
+    A -- "người dùng từ xa" --> CV["Client VPN"]
+    A -- "VPC với VPC" --> C{"Số lượng"}
+    C -- "ít, nối 1-1" --> P["VPC peering"]
+    C -- "nhiều, cần hub" --> T["Transit Gateway"]
+    A -- "chỉ lộ một service" --> PL["PrivateLink"]
+    A -- "tới S3 hoặc DynamoDB" --> GE["Gateway endpoint"]
+```
+
+**Caveat:** một đường Direct Connect đơn lẻ không phải HA. Direct Connect không tự mã hóa (một số cổng hỗ trợ MACsec).
+
+## 7. Disaster recovery
+
+```mermaid
+flowchart TD
+    A{"Phạm vi lỗi"} -- "instance hoặc AZ" --> HA["Thiết kế HA trong Region"]
+    A -- "cả Region" --> B{"RTO và RPO chấp nhận được"}
+    B -- "hàng giờ" --> BR["Backup and restore"]
+    B -- "hàng chục phút" --> PL["Pilot light"]
+    B -- "vài phút" --> WS["Warm standby"]
+    B -- "gần bằng 0" --> AA["Multi-site active/active"]
+```
+
+| Chiến lược | Đang chạy sẵn ở Region DR | Chi phí |
+|---|---|---|
+| Backup and restore | Chỉ bản sao dữ liệu | Thấp nhất |
+| Pilot light | Dữ liệu được replicate, compute tắt | Thấp |
+| Warm standby | Bản thu nhỏ đang phục vụ được | Trung bình |
+| Active/active | Đủ capacity, nhận traffic | Cao nhất |
+
+**Caveat:** mốc thời gian chỉ là khoảng tham khảo. Đề đưa ra RTO, RPO thì chọn phương án rẻ nhất đạt được.
+
+## 8. Secret, key và credential
+
+```mermaid
+flowchart TD
+    A{"Lưu cái gì?"} -- "khóa mã hóa" --> B{"Bắt buộc HSM riêng?"}
+    B -- "có" --> HSM["CloudHSM"]
+    B -- "không" --> KMS["AWS KMS"]
+    A -- "mật khẩu, token cần rotation" --> SM["Secrets Manager"]
+    A -- "tham số cấu hình" --> PS["Parameter Store"]
+    A -- "quyền cho workload" --> ROLE["IAM role, không lưu key"]
+    A -- "certificate TLS" --> ACM["ACM"]
+```
+
+**Caveat:** tốt hơn lưu mật khẩu database là không cần mật khẩu: IAM database authentication khi phù hợp.
+
+## 9. Pricing compute
+
+```mermaid
+flowchart TD
+    A{"Chịu được bị thu hồi?"} -- "có" --> SP["Spot"]
+    A -- "không" --> B{"Tải ổn định 1 đến 3 năm?"}
+    B -- "không" --> OD["On-Demand"]
+    B -- "có" --> C{"Cần linh hoạt family, Region, Fargate, Lambda?"}
+    C -- "có" --> CSP["Compute Savings Plans"]
+    C -- "không" --> ESP["EC2 Instance Savings Plans hoặc Reserved Instances"]
+```
+
+**Caveat:** cần giữ chỗ capacity thì dùng On-Demand Capacity Reservation hoặc zonal RI. Savings Plans không giữ capacity. Database có Database Savings Plans và Reserved Instances riêng.
+
+## 10. Ví dụ đi hết một cây
+
+Đề: "Job chuyển mã video, mỗi file chạy 2 đến 3 giờ, chạy lại được từ checkpoint, cần rẻ nhất."
+
+1. Quá 30 phút: loại Lambda function.
+2. Hàng đợi job: AWS Batch.
+3. Chịu được gián đoạn nhờ checkpoint: compute environment dùng **Spot**.
+
+```bash
+# Ví dụ minh họa: gửi một job vào queue đã tạo sẵn (tên giả)
+aws batch submit-job \
+  --job-name transcode-demo \
+  --job-queue spot-queue \
+  --job-definition transcode:1 \
+  --retry-strategy attempts=3
+```
+
+## 11. Lỗi thường gặp
+
+| ❌ Sai | ✅ Đúng |
+|---|---|
+| Đi theo cây mà bỏ ràng buộc "không sửa code" | Kiểm ràng buộc trước khi vào cây |
+| Chọn FIFO vì "an toàn hơn" | Chỉ chọn khi cần thứ tự hoặc khử trùng |
+| Chọn active/active cho RTO 1 giờ | Chọn phương án rẻ hơn đạt yêu cầu |
+| Dùng Savings Plans để giữ capacity | Dùng Capacity Reservation |
 
 ## Key takeaways
 
-- Decision tree chỉ hiệu quả khi đã xác định đúng non-functional requirement trọng tâm của câu hỏi (xem [01-common-question-patterns.md](./01-common-question-patterns.md)).
-- Mỗi cây quyết định đều có ít nhất 1 caveat quan trọng — đọc kỹ caveat trước khi áp dụng máy móc.
-- Khi đề cho nhiều ràng buộc cùng lúc, đi qua cây quyết định theo đúng thứ tự câu hỏi, không nhảy cóc.
+- Câu hỏi đầu tiên của cây nên chia không gian phương án nhiều nhất.
+- Một kiến trúc thật thường đi qua nhiều cây.
 
 ## Checklist tự ôn
 
-- [ ] Tôi có thể tự vẽ lại cả 7 decision tree mà không cần xem file.
-- [ ] Tôi nhớ được caveat quan trọng của từng cây.
-- [ ] Tôi áp dụng decision tree đúng cho ít nhất 3 câu hỏi mẫu mỗi loại.
+- [ ] Tôi vẽ lại được cây storage, database, compute, messaging.
+- [ ] Tôi nhớ caveat của từng cây.
+
+## 12. Câu hỏi phỏng vấn
+
+> [!question]- Khi nào không dùng Lambda dù workload theo sự kiện?
+> Khi job dài hơn giới hạn, cần phần cứng đặc thù, tải cao đều khiến chi phí lớn hơn container, hoặc downstream không chịu được mức concurrency (cần giới hạn hoặc đệm).
+
+> [!question]- Chọn SQS hay Kinesis cho đơn hàng?
+> Nếu mỗi đơn chỉ cần một worker xử lý: SQS. Nếu nhiều hệ thống cần đọc độc lập và phát lại: Kinesis hoặc MSK.
+
+## Tham khảo
+
+- [AWS Decision Guides](https://aws.amazon.com/getting-started/decision-guides/)
+- [Disaster recovery trên AWS](https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [01-common-question-patterns.md](./01-common-question-patterns.md)
-- [02-exam-traps.md](./02-exam-traps.md)
-- [04-last-minute-revision.md](./04-last-minute-revision.md)
-- [../04-comparison-guides/README.md](../04-comparison-guides/README.md)
-- [README.md](./README.md)
+- [Comparison guides](../04-comparison-guides/README.md)
+- [Cheatsheet kiến trúc](../07-cheatsheets/02-architecture-cheatsheet.md)
+
+---
+
+← [Exam traps](./02-exam-traps.md) · [Ôn phút cuối](./04-last-minute-revision.md) →

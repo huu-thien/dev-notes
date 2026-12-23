@@ -1,115 +1,167 @@
-# Last-Minute Revision
+---
+title: "Ôn phút cuối trước khi thi SAA-C03"
+status: done
+---
 
-Ôn tập rút gọn dành cho 1-2 ngày trước kỳ thi, và checklist nhanh cho 30-60 phút cuối trước khi vào phòng thi. Không đọc lesson chi tiết ở giai đoạn này — chỉ rà lại điểm dễ quên.
+# Ôn phút cuối trước khi thi SAA-C03
 
-## Mục tiêu học
-
-- Có 1 checklist duy nhất để rà soát trước ngày thi, không cần lật nhiều file.
-- Nhớ lại chiến lược làm bài đã học ở `02-exam-strategy.md` dưới dạng rút gọn.
-- Biết chính xác nên đọc gì trong 30-60 phút cuối nếu còn thời gian.
+> [!summary] Tóm tắt 30 giây
+> - 65 câu, 130 phút: khoảng **2 phút mỗi câu**. Đậu từ 720/1000, chấm bù trừ giữa các domain.
+> - Không học kiến thức mới. Chỉ rà các cặp dễ nhầm và vài mốc số.
+> - Không bỏ trống câu nào.
 
 ## Mục lục
 
-- [Must-remember (tối thiểu phải nhớ)](#must-remember-tối-thiểu-phải-nhớ)
-- [Các cặp dễ nhầm phải ôn lại](#các-cặp-dễ-nhầm-phải-ôn-lại)
-- [Checklist rà soát nhanh](#checklist-rà-soát-nhanh)
-- [Chiến lược đọc câu hỏi](#chiến-lược-đọc-câu-hỏi)
-- [Chiến lược phân bổ thời gian](#chiến-lược-phân-bổ-thời-gian)
-- [Khi nào nên mark for review](#khi-nào-nên-mark-for-review)
-- [Lỗi tư duy phổ biến cần tránh](#lỗi-tư-duy-phổ-biến-cần-tránh)
-- [Link đọc nhanh trong 30-60 phút cuối](#link-đọc-nhanh-trong-30-60-phút-cuối)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Khung đề thi](#1-khung-đề-thi)
+- [2. Mỗi domain một nắm ý](#2-mỗi-domain-một-nắm-ý)
+- [3. Mốc số đáng nhớ](#3-mốc-số-đáng-nhớ)
+- [4. Phản xạ một dòng](#4-phản-xạ-một-dòng)
+- [5. Chiến lược trong phòng thi](#5-chiến-lược-trong-phòng-thi)
+- [6. Trước ngày thi](#6-trước-ngày-thi)
+- [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
+- [8. Câu hỏi phỏng vấn](#8-câu-hỏi-phỏng-vấn)
 
-## Must-remember (tối thiểu phải nhớ)
+## 1. Khung đề thi
 
-- 4 domain chính: Design Resilient Architectures, Design High-Performing Architectures, Design Secure Applications and Architectures, Design Cost-Optimized Architectures.
-- Managed/serverless service thường được ưu tiên khi đề nhấn "operational overhead thấp" — nhưng không phải lúc nào cũng đúng, vẫn phải đối chiếu với yêu cầu kỹ thuật cụ thể.
-- HA ≠ Fault Tolerance ≠ DR — ba mức độ chịu lỗi khác nhau, xem lại nếu còn mơ hồ.
-- Backup không phải là HA. HA không phải là DR.
-- Multi-AZ (HA) ≠ Read Replica (read scaling) ≠ DynamoDB partition scaling (read+write scaling tự động).
+| Domain | Trọng số | Ước lượng trên 50 câu tính điểm |
+|---|---|---|
+| Design Secure Architectures | 30% | khoảng 15 |
+| Design Resilient Architectures | 26% | khoảng 13 |
+| Design High-Performing Architectures | 24% | khoảng 12 |
+| Design Cost-Optimized Architectures | 20% | khoảng 10 |
 
-> Cần verify lại theo AWS official exam guide mới nhất — trọng số domain và cấu trúc đề có thể thay đổi theo thời gian.
+15 câu không tính điểm trộn lẫn, không nhận ra được.
 
-## Các cặp dễ nhầm phải ôn lại
+## 2. Mỗi domain một nắm ý
 
-Rà nhanh từng cặp dưới đây — nếu còn phân vân cặp nào, mở [02-exam-traps.md](./02-exam-traps.md) đúng mục đó:
+### Secure
 
-- Security Group vs NACL
-- Internet Gateway vs NAT Gateway
-- S3 vs EBS vs EFS vs FSx
-- Multi-AZ vs Read Replica
-- RDS/Aurora vs DynamoDB
-- Lambda vs ECS/Fargate vs EC2
-- API Gateway vs ALB
-- SQS vs SNS vs EventBridge
-- CloudWatch vs CloudTrail vs Config
-- KMS vs Secrets Manager vs Parameter Store
-- HA vs Fault Tolerance vs DR
-- Route 53 vs CloudFront vs Global Accelerator
+- IAM role thay access key. Explicit deny thắng. SCP chỉ đặt trần.
+- Private subnet, VPC endpoint, không mở cổng quản trị ra internet (dùng Session Manager).
+- Mã hóa at rest bằng KMS, in transit bằng TLS.
+- S3: Block Public Access, CloudFront dùng OAC.
 
-## Checklist rà soát nhanh
+### Resilient
 
-- [ ] Tôi phân biệt được cả 12 cặp trap ở trên trong vòng vài giây mỗi cặp.
-- [ ] Tôi nhớ 4 domain chính và tỷ trọng tương đối của từng domain.
-- [ ] Tôi nhớ ít nhất 5 cụm keyword thường gặp và domain/service tương ứng.
-- [ ] Tôi có chiến lược thời gian rõ ràng (không dừng quá lâu ở 1 câu).
-- [ ] Tôi biết mình sẽ làm gì khi gặp câu hoàn toàn không chắc (loại trừ + đoán có căn cứ, không bỏ trống).
+- Tối thiểu 2 AZ, state ra ngoài instance.
+- Đệm bằng SQS, có DLQ, consumer idempotent.
+- Multi-AZ cho HA, replica khác Region cho DR, backup cho xóa nhầm.
 
-## Chiến lược đọc câu hỏi
+### High-performing
 
-1. Đọc câu hỏi (thường ở cuối đoạn) trước để biết đề đang hỏi gì.
-2. Xác định domain và non-functional requirement trọng tâm (cost / performance / security / operational overhead / availability).
-3. Gạch chân tinh thần các từ khóa ràng buộc: "MOST", "LEAST", "without", "using managed service".
-4. Đọc 4 đáp án, loại theo elimination technique trước khi chọn đáp án cuối.
+- Cache đúng tầng: CloudFront, ElastiCache, DAX.
+- Đọc nhiều: read replica. Nhiều kết nối: RDS Proxy.
+- Partition key phân tán đều.
 
-Xem chi tiết: [../00-overview/02-exam-strategy.md](../00-overview/02-exam-strategy.md).
+### Cost-optimized
 
-## Chiến lược phân bổ thời gian
+- Savings Plans cho tải đều, Spot cho việc chịu gián đoạn.
+- S3 lifecycle và Intelligent-Tiering.
+- Gateway endpoint miễn phí giúp tránh phí xử lý dữ liệu NAT cho S3, DynamoDB.
+- Tắt, xóa tài nguyên không dùng. Cảnh báo bằng AWS Budgets.
 
-- ~65 câu / 130 phút ≈ dưới 2 phút/câu, nhưng đừng chia đều máy móc — câu dễ làm nhanh để dồn thời gian cho câu khó.
-- Câu phân vân: chọn phương án khả dĩ nhất, đánh dấu "flag for review", đi tiếp.
-- Dành 5-10 phút cuối để rà lại các câu đã flag, không mở câu mới trong giai đoạn này.
-- Không bỏ trống câu nào — trắc nghiệm không trừ điểm khi sai.
+## 3. Mốc số đáng nhớ
 
-## Khi nào nên mark for review
+| Service | Mốc |
+|---|---|
+| Lambda | 30 phút, 10.240 MB memory, 1.000 concurrency mặc định |
+| Lambda payload | 6 MB đồng bộ, 1 MB bất đồng bộ |
+| SQS | 1 MiB, giữ 4 ngày (tối đa 14), visibility mặc định 30 giây (tối đa 12 giờ) |
+| SQS delay | tối đa 15 phút |
+| S3 | object 50 TB, một PUT 5 GB, độ bền thiết kế 11 số 9 |
+| DynamoDB | item 400 KB |
+| Aurora | 6 bản dữ liệu trên 3 AZ, tối đa 15 replica |
+| Spot | báo trước 2 phút |
+| VPC subnet | AWS giữ 5 IP mỗi subnet |
+| Gateway endpoint | chỉ S3 và DynamoDB |
 
-- Câu cần đọc lại 2 lần vẫn chưa chắc chắn 100%.
-- Câu có 2 đáp án đều "nghe hợp lý" và cần thêm thời gian so sánh.
-- Câu dùng thuật ngữ/tính năng lạ (ít gặp trong quá trình ôn) — đánh dấu, làm tiếp, quay lại nếu còn thời gian thay vì đoán vội.
+> [!warning]
+> Đề có thể soạn trước khi một giới hạn được nâng. Đừng để một mốc số là lý do duy nhất chọn đáp án.
 
-## Lỗi tư duy phổ biến cần tránh
+## 4. Phản xạ một dòng
 
-- Chọn đáp án "đúng kỹ thuật" nhưng không đúng tiêu chí đề (VD: đúng nhưng không phải "MOST cost-effective").
-- Bỏ sót ràng buộc phụ nằm giữa đoạn đề (VD: "without downtime", "in a different Region").
-- Mặc định "serverless/managed luôn là đáp án đúng" mà không đối chiếu yêu cầu kỹ thuật thực tế.
-- Nhầm lẫn giữa các khái niệm gần giống nhau (xem lại [02-exam-traps.md](./02-exam-traps.md)) do đọc lướt thay vì đọc kỹ điều kiện.
-- Chọn phương án over-engineering (VD: Multi-site Active/Active khi đề chỉ cần Backup & Restore) vì nghe "an toàn nhất" mà bỏ qua tiêu chí cost/complexity.
+| Đề nói | Nghĩ tới |
+|---|---|
+| Static website, toàn cầu, HTTPS | S3 + CloudFront + ACM |
+| UDP, game, IP tĩnh | NLB, Global Accelerator |
+| SQL ad hoc trên log ở S3 | Athena |
+| ETL serverless, data catalog | Glue |
+| Phân quyền data lake | Lake Formation |
+| SSO nhiều account | IAM Identity Center |
+| Áp guardrail toàn tổ chức | Organizations SCP, Control Tower |
+| Chia sẻ subnet giữa các account | AWS RAM |
+| Phát hiện PII trên S3 | Macie |
+| Lọc SQL injection | AWS WAF |
+| Backup tập trung nhiều service | AWS Backup |
+| Chạy lệnh, patch không cần SSH | Systems Manager |
+| Hạ tầng bằng code | CloudFormation |
+| Đường đi của request qua microservice | X-Ray |
 
-## Link đọc nhanh trong 30-60 phút cuối
+## 5. Chiến lược trong phòng thi
 
-Nếu chỉ còn 30-60 phút, đọc theo thứ tự này:
+```mermaid
+flowchart TD
+    A["Đọc câu hỏi và yêu cầu"] --> B{"Chắc chắn trong 2 phút?"}
+    B -- "có" --> C["Chọn, sang câu kế"]
+    B -- "không" --> D["Loại đáp án sai, chọn tạm, flag"]
+    D --> C
+    C --> E{"Hết câu?"}
+    E -- "chưa" --> A
+    E -- "rồi" --> F["Xem lại câu flag, chỉ đổi khi tìm ra lý do cụ thể"]
+```
 
-1. [02-exam-traps.md](./02-exam-traps.md) — rà lại toàn bộ 14 cụm trap.
-2. [03-decision-trees.md](./03-decision-trees.md) — nhắc lại cách ra quyết định nhanh.
-3. [../00-overview/02-exam-strategy.md](../00-overview/02-exam-strategy.md) — nhắc lại chiến lược đọc đề và quản lý thời gian.
-4. [01-common-question-patterns.md](./01-common-question-patterns.md) — nếu còn thời gian, rà lại 8 pattern câu hỏi.
+| Mốc thời gian đã trôi | Nên ở khoảng câu |
+|---|---|
+| 30 phút | 17 |
+| 60 phút | 35 |
+| 90 phút | 52 |
+| 115 phút | 65, còn lại để xem câu flag |
+
+## 6. Trước ngày thi
+
+- [ ] Kiểm tra giấy tờ tùy thân và yêu cầu phòng thi theo email xác nhận.
+- [ ] Thi online: chạy system test, dọn bàn, kiểm tra mạng.
+- [ ] Đọc lại [exam traps](./02-exam-traps.md).
+- [ ] Ngủ đủ, không nhồi mock exam mới vào đêm cuối.
+
+Nếu chỉ có 30-60 phút, đọc theo thứ tự: trang này, [exam traps](./02-exam-traps.md), [decision trees](./03-decision-trees.md).
+
+## 7. Lỗi thường gặp
+
+- ❌ Đổi đáp án vì linh cảm ở phút cuối. ✅ Chỉ đổi khi phát hiện mình đọc sót điều kiện.
+- ❌ Bỏ trống câu khó. ✅ Đoán sau khi loại trừ.
+- ❌ Chọn thiếu ở câu "Choose TWO". ✅ Đếm số đáp án đã chọn trước khi chuyển câu.
+- ❌ Dành 5 phút cho một câu đầu đề. ✅ Flag và đi tiếp.
 
 ## Key takeaways
 
-- Giai đoạn cuối không học kiến thức mới — chỉ củng cố lại trap và chiến lược làm bài.
-- Ưu tiên rà soát các cặp dễ nhầm hơn là đọc lại lesson chi tiết.
-- Quản lý thời gian và elimination technique quan trọng không kém kiến thức service.
+- Điểm đậu tính trên toàn bài, không cần đậu từng domain.
+- Thời gian dư dùng cho câu đã flag.
 
 ## Checklist tự ôn
 
-- [ ] Tôi đã rà lại toàn bộ checklist rà soát nhanh ở trên.
-- [ ] Tôi đã đọc lại 02-exam-traps.md ít nhất 1 lần trong 2 ngày trước thi.
-- [ ] Tôi tự tin về chiến lược thời gian và cách xử lý câu khó.
+- [ ] Tôi nhớ trọng số 4 domain.
+- [ ] Tôi nhớ bảng mốc số.
+- [ ] Tôi có mốc thời gian để tự theo dõi.
+
+## 8. Câu hỏi phỏng vấn
+
+> [!question]- Kể một kiến trúc web HA và chi phí hợp lý trong 2 phút?
+> CloudFront trước ALB, Auto Scaling group hoặc Fargate trên 2-3 AZ, app stateless, Aurora hoặc RDS Multi-AZ, cache, backup, alarm. Nêu điểm có thể cắt giảm nếu SLO thấp hơn.
+
+> [!question]- Chứng chỉ chứng minh điều gì và không chứng minh điều gì?
+> Chứng minh nắm cách chọn service theo yêu cầu. Không thay được kinh nghiệm vận hành, xử lý sự cố và đo chi phí thật.
+
+## Tham khảo
+
+- [SAA-C03 Exam Guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [Trang chứng chỉ SAA](https://aws.amazon.com/certification/certified-solutions-architect-associate/)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [02-exam-traps.md](./02-exam-traps.md)
-- [03-decision-trees.md](./03-decision-trees.md)
-- [../00-overview/02-exam-strategy.md](../00-overview/02-exam-strategy.md)
-- [README.md](./README.md)
+- [Cheatsheets](../07-cheatsheets/README.md)
+- [Mock exam 1](../06-practice/03-mini-mock-exam-1.md)
+
+---
+
+← [Decision trees](./03-decision-trees.md) · [06 · Practice](../06-practice/README.md) →

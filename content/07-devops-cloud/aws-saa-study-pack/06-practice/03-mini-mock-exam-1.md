@@ -1,226 +1,229 @@
+---
+title: Mini Mock Exam 1
+status: done
+---
+
 # Mini Mock Exam 1
 
-Đề thi thử số 1, mô phỏng phong cách AWS SAA-C03, thiên về core services nền tảng: network, storage, database, compute, và messaging cơ bản. 20 câu, chỉ có 1 best answer cho mỗi câu.
+> [!summary] Tóm tắt 30 giây
+> - 20 câu core services: network, storage, database, compute, messaging.
+> - Nhịp 2 phút mỗi câu, bằng đề thật (65 câu trong 130 phút).
+> - Mốc tự đặt: đúng từ 16/20.
 
-## Hướng dẫn làm bài
+Làm một mạch, bấm giờ **40 phút**, ghi đáp án ra giấy rồi mới chấm. Câu nhiều đáp án chỉ tính đúng khi chọn đủ và không thừa. Giải thích từng lựa chọn nằm ở [05-answer-explanations.md](./05-answer-explanations.md).
 
-- **Cách làm:** đọc kỹ từng câu, tự chọn 1 đáp án A/B/C/D trước khi xem đáp án. Không mở `05-answer-explanations.md` khi đang làm bài.
-- **Time-box đề xuất:** 30 phút cho 20 câu (~1.5 phút/câu), mô phỏng nhịp độ đề thi thật.
-- **Cách tự chấm:** làm xong toàn bộ 20 câu, đối chiếu với "Đáp án tóm tắt" ở cuối file, tính % đúng.
-- Chỉ sau khi đã hoàn thành cả 20 câu và tự chấm, mới mở [05-answer-explanations.md](./05-answer-explanations.md) để xem giải thích chi tiết.
-- Mục tiêu tham khảo: đúng từ 16/20 câu (80%) trở lên được xem là đạt.
+## Mục lục
+
+- [Đề thi](#đề-thi)
+- [Đáp án tóm tắt](#đáp-án-tóm-tắt)
+- [Tham khảo](#tham-khảo)
 
 ## Đề thi
 
 ### Câu 1
 
-Một công ty vận hành ứng dụng web trên 1 EC2 instance duy nhất. Ban lãnh đạo yêu cầu hệ thống phải tự động tiếp tục phục vụ người dùng nếu instance hiện tại gặp sự cố phần cứng đột ngột, không cần thao tác thủ công từ đội vận hành.
+Ứng dụng web chạy trên 1 EC2 instance. Yêu cầu: khi phần cứng hỏng đột ngột, hệ thống vẫn phục vụ người dùng mà không cần thao tác thủ công. Chọn 2.
 
-**A.** Đặt EC2 trong Auto Scaling group tối thiểu 2 instance trải trên 2 Availability Zone, phía trước là Application Load Balancer.
-**B.** Nâng cấp instance type lên loại có nhiều vCPU và RAM hơn.
-**C.** Tạo AMI định kỳ từ instance hiện tại để khôi phục nhanh khi cần.
-**D.** Cấu hình CloudWatch alarm gửi email cảnh báo khi instance down để đội vận hành khởi động lại thủ công.
+- **A.** Đổi sang instance type nhiều vCPU và RAM hơn.
+- **B.** Chạy trong Auto Scaling group tối thiểu 2 instance trên 2 AZ.
+- **C.** CloudWatch alarm gửi email để đội vận hành khởi động lại.
+- **D.** Đặt Application Load Balancer phía trước, bật health check.
+- **E.** Tạo AMI định kỳ để dựng lại khi cần.
 
 ### Câu 2
 
-Một hệ thống lưu trữ hàng triệu file ảnh sản phẩm, được truy cập qua ứng dụng web bằng HTTP, không cần thao tác file theo kiểu path/folder truyền thống, và cần độ bền dữ liệu cao với chi phí hợp lý.
+Hàng triệu ảnh sản phẩm được ứng dụng web truy cập qua HTTP, không cần thao tác kiểu file system, cần độ bền cao và chi phí hợp lý.
 
-**A.** Amazon EBS gắn vào 1 EC2 instance làm file server.
-**B.** Amazon S3.
-**C.** Amazon FSx for Windows File Server.
-**D.** Amazon EFS chia sẻ cho nhiều instance.
+- **A.** Amazon S3.
+- **B.** EBS gắn vào một EC2 làm file server.
+- **C.** Amazon FSx for Windows File Server.
+- **D.** Amazon EFS dùng chung cho nhiều web server.
 
 ### Câu 3
 
-Đội phát triển cần 1 tập file dùng chung cho 15 EC2 instance Linux chạy trong cùng Auto Scaling group, mỗi instance đều cần đọc/ghi đồng thời lên cùng dữ liệu.
+15 EC2 instance Linux trong Auto Scaling group cần đọc/ghi đồng thời cùng một tập file qua giao diện file system.
 
-**A.** Amazon S3 với mount thủ công qua FUSE.
-**B.** Amazon EBS với chế độ Multi-Attach mặc định cho mọi loại volume.
-**C.** Amazon EFS.
-**D.** Copy dữ liệu ra từng instance bằng script.
+- **A.** Amazon EFS.
+- **B.** EBS Multi-Attach trên volume gp3.
+- **C.** Script copy dữ liệu sang từng instance.
+- **D.** Mount S3 bằng một công cụ FUSE mã nguồn mở bên thứ ba như s3fs.
 
 ### Câu 4
 
-Một ứng dụng đặt vé máy bay cần đảm bảo không xảy ra tình trạng 2 khách hàng đặt trùng cùng 1 ghế, yêu cầu transaction phải nhất quán (ACID) khi kiểm tra và cập nhật số ghế còn lại.
+Hệ thống đặt vé cần transaction ACID và SQL JOIN giữa chuyến bay, ghế, hành khách để không bán trùng ghế.
 
-**A.** Amazon DynamoDB với eventually consistent read.
-**B.** Amazon S3 với versioning.
-**C.** Amazon ElastiCache.
-**D.** Amazon RDS hoặc Aurora với transaction ACID.
+- **A.** DynamoDB với eventually consistent read.
+- **B.** Amazon Aurora hoặc RDS với transaction và ràng buộc unique.
+- **C.** Amazon S3 bật versioning.
+- **D.** Chỉ dùng Amazon ElastiCache.
 
 ### Câu 5
 
-Một ứng dụng IoT nhận hàng triệu bản ghi cảm biến mỗi phút, mỗi bản ghi đơn giản (device_id, timestamp, value), traffic ghi tăng đột biến không dự đoán trước, không cần JOIN giữa các bảng.
+Hàng triệu bản ghi cảm biến mỗi phút, cấu trúc đơn giản (device_id, timestamp, value), tải ghi tăng vọt khó đoán, truy vấn theo device_id.
 
-**A.** Amazon DynamoDB với on-demand capacity mode.
-**B.** Amazon RDS với Read Replica.
-**C.** Amazon Aurora Multi-AZ.
-**D.** Amazon RDS với vertical scaling định kỳ.
+- **A.** Aurora Multi-AZ.
+- **B.** DynamoDB on-demand với partition key device_id và sort key timestamp.
+- **C.** RDS kèm Read Replica.
+- **D.** RDS và tăng instance class theo lịch.
 
 ### Câu 6
 
-Một database RDS hiện đang có Read Replica phục vụ báo cáo, nhưng gần đây gặp sự cố mất instance chính do lỗi phần cứng và toàn bộ ứng dụng downtime khoảng 20 phút cho tới khi đội vận hành promote Read Replica thủ công. Cần thiết kế lại để giảm downtime này mà không cần can thiệp thủ công.
+RDS có Read Replica cho báo cáo. Primary hỏng, hệ thống ngừng 20 phút chờ người promote replica. Cần giảm downtime, không cần thao tác tay.
 
-**A.** Thêm nhiều Read Replica hơn nữa.
-**B.** Bật Multi-AZ deployment cho instance chính.
-**C.** Tăng tần suất backup tự động.
-**D.** Chuyển toàn bộ hệ thống sang DynamoDB.
+- **A.** Tăng tần suất snapshot.
+- **B.** Thêm nhiều Read Replica.
+- **C.** Bật Multi-AZ deployment.
+- **D.** Chuyển toàn bộ sang DynamoDB.
 
 ### Câu 7
 
-Các EC2 instance trong private subnet cần tải thư viện phần mềm từ internet trong quá trình khởi động, nhưng chính sách bảo mật yêu cầu các instance này không được có địa chỉ IP công khai và không được nhận kết nối trực tiếp từ internet.
+Instance trong private subnet cần tải thư viện từ internet (IPv4) khi khởi động nhưng không được có public IP. Đội chọn dùng NAT gateway kiểu zonal. Chọn 2 bước cần làm.
 
-**A.** Gắn Internet Gateway trực tiếp vào private subnet.
-**B.** Gán Elastic IP cho từng instance.
-**C.** Triển khai NAT Gateway trong public subnet và cập nhật route table của private subnet.
-**D.** Dùng VPC Peering tới 1 VPC public khác.
+- **A.** Gán Elastic IP cho từng instance.
+- **B.** Thêm route 0.0.0.0/0 của private subnet trỏ thẳng tới Internet Gateway.
+- **C.** Tạo NAT gateway trong public subnet và gán Elastic IP cho nó.
+- **D.** VPC peering tới một VPC có public subnet.
+- **E.** Thêm route 0.0.0.0/0 trong route table của private subnet trỏ tới NAT gateway.
 
 ### Câu 8
 
-Một website tĩnh phục vụ người dùng toàn cầu, nội dung ít thay đổi, đội ngũ muốn giảm độ trễ tải trang và giảm tải trực tiếp lên origin server.
+Website tĩnh phục vụ toàn cầu, nội dung ít đổi. Cần giảm thời gian tải và giảm request tới origin.
 
-**A.** Tăng số lượng EC2 instance ở origin.
-**B.** Route 53 weighted routing giữa nhiều origin.
-**C.** AWS Global Accelerator với origin là S3.
-**D.** Amazon CloudFront với origin là S3 hoặc ALB.
+- **A.** Thêm EC2 ở origin.
+- **B.** AWS Global Accelerator trỏ thẳng tới S3 bucket.
+- **C.** CloudFront trước S3 (hoặc ALB).
+- **D.** Route 53 weighted routing giữa hai origin cùng Region.
 
 ### Câu 9
 
-Một hệ thống có nhiều microservice, khi service A gọi trực tiếp service B bằng HTTP request đồng bộ, nếu service B tạm thời quá tải, service A cũng bị chậm/lỗi theo. Cần giảm sự phụ thuộc trực tiếp này khi khối lượng công việc có thể xử lý bất đồng bộ.
+Service A gọi service B đồng bộ; B quá tải làm A lỗi theo. Công việc của B được phép xử lý sau.
 
-**A.** Đưa 1 SQS queue vào giữa, service A đẩy message vào queue, service B poll và xử lý độc lập.
-**B.** Tăng timeout của HTTP request giữa 2 service.
-**C.** Nhân bản service B ra nhiều instance nhưng giữ nguyên giao tiếp đồng bộ.
-**D.** Giảm số lượng request mà service A gửi đi.
+- **A.** Scale B nhiều instance nhưng vẫn đồng bộ.
+- **B.** Đặt SQS queue giữa A và B.
+- **C.** Tăng HTTP timeout.
+- **D.** Giới hạn số request A được gửi.
 
 ### Câu 10
 
-Khi có 1 sự kiện tạo đơn hàng mới, hệ thống cần gửi thông báo đồng thời tới: dịch vụ email, dịch vụ SMS, và dịch vụ ghi log phân tích, mỗi dịch vụ xử lý độc lập.
+Sự kiện tạo đơn phải tới email, SMS và analytics; mỗi dịch vụ xử lý độc lập.
 
-**A.** Amazon SQS Standard queue duy nhất cho cả 3 dịch vụ cùng poll.
-**B.** Amazon SNS với 3 subscriber riêng biệt (fanout).
-**C.** Gọi tuần tự 3 API từ service tạo đơn hàng.
-**D.** Amazon RDS trigger gửi email trực tiếp.
+- **A.** Một SQS queue cho cả 3 dịch vụ cùng poll.
+- **B.** Gọi tuần tự 3 API từ service đơn hàng.
+- **C.** RDS stored procedure gửi trực tiếp tới 3 dịch vụ.
+- **D.** SNS topic với 3 subscription (fanout).
 
 ### Câu 11
 
-Một công ty cần xử lý ảnh ngay khi người dùng upload qua ứng dụng di động, mỗi lần xử lý chỉ mất 2-3 giây, tần suất không đều theo giờ trong ngày, muốn tối thiểu hóa chi phí vận hành khi không có traffic.
+Ảnh upload từ mobile cần xử lý 2-3 giây mỗi ảnh, lưu lượng không đều, không muốn trả tiền khi rảnh.
 
-**A.** Amazon EC2 chạy liên tục 24/7 để xử lý ngay khi có ảnh mới.
-**B.** Amazon ECS service chạy với số lượng task cố định.
-**C.** AWS Lambda được kích hoạt bởi S3 event khi có object mới.
-**D.** Amazon EventBridge lưu trữ và xử lý ảnh trực tiếp.
+- **A.** Dùng EventBridge để xử lý ảnh.
+- **B.** ECS service số task cố định.
+- **C.** EC2 chạy 24/7 chờ ảnh.
+- **D.** Lambda kích hoạt bởi S3 event.
 
 ### Câu 12
 
-Một đối tác bên ngoài cần gọi API của công ty, yêu cầu giới hạn số lượng request mỗi giây (throttling) để tránh làm quá tải hệ thống backend, kèm theo xác thực bằng API key.
+Đối tác gọi API của công ty, cần giới hạn request mỗi giây theo từng đối tác và nhận diện bằng API key.
 
-**A.** Application Load Balancer với target group.
-**B.** Network Load Balancer.
-**C.** Amazon Route 53.
-**D.** Amazon API Gateway.
+- **A.** Amazon Route 53.
+- **B.** Network Load Balancer.
+- **C.** API Gateway REST API với usage plan.
+- **D.** Application Load Balancer.
 
 ### Câu 13
 
-Đội bảo mật cần biết chính xác tài khoản IAM nào đã thay đổi cấu hình 1 Security Group quan trọng trong tuần qua, kèm thời gian và địa chỉ IP nguồn.
+Cần biết principal IAM nào đã sửa một security group trong tuần trước, kèm thời gian và IP nguồn.
 
-**A.** AWS CloudTrail.
-**B.** Amazon CloudWatch Logs.
-**C.** AWS Config.
-**D.** Amazon Inspector.
+- **A.** Chỉ xem AWS Config rule compliance.
+- **B.** AWS CloudTrail.
+- **C.** Amazon CloudWatch Logs của ứng dụng.
+- **D.** Amazon Inspector.
 
 ### Câu 14
 
-Ứng dụng cần lưu trữ mật khẩu kết nối RDS, có yêu cầu rotation tự động định kỳ mà không cần thay đổi code ứng dụng khi mật khẩu đổi.
+Mật khẩu kết nối RDS phải tự rotate định kỳ mà không sửa hay deploy lại ứng dụng mỗi lần đổi.
 
-**A.** AWS Systems Manager Parameter Store (String).
-**B.** AWS Secrets Manager với rotation configuration cho RDS.
-**C.** Biến môi trường trong user data của EC2.
-**D.** AWS KMS.
+- **A.** Secrets Manager với rotation cho RDS, ứng dụng đọc secret lúc chạy.
+- **B.** Đặt mật khẩu trong user data.
+- **C.** AWS KMS.
+- **D.** Parameter Store kiểu String.
 
 ### Câu 15
 
-Một hệ thống hiện đang chạy ổn định trên EC2 On-Demand 24/7, đội tài chính xác nhận workload này sẽ tiếp tục chạy ổn định trong ít nhất 2 năm tới. Mục tiêu là giảm chi phí compute tối đa mà không thay đổi kiến trúc.
+Workload EC2 ổn định 24/7 ít nhất 2 năm. Giảm chi phí compute nhiều nhất mà không đổi kiến trúc hay chấp nhận bị thu hồi.
 
-**A.** Chuyển sang Spot Instances.
-**B.** Giữ nguyên On-Demand vì linh hoạt.
-**C.** Mua Reserved Instances hoặc Savings Plans phù hợp với baseline capacity.
-**D.** Giảm số lượng instance đang chạy.
+- **A.** Mua Savings Plans hoặc Reserved Instances cho tải baseline.
+- **B.** Giảm số instance.
+- **C.** Spot Instances.
+- **D.** Giữ On-Demand.
 
 ### Câu 16
 
-Một ứng dụng 3 tầng cần: tầng web tiếp xúc internet, tầng app và database hoàn toàn không có route ra internet, và Security Group giữa các tầng chỉ cho phép traffic từ tầng liền kề.
+Ứng dụng 3 tầng: web nhận traffic internet, app và database không có route ra internet, chỉ giao tiếp với tầng liền kề.
 
-**A.** Đặt cả 3 tầng trong 1 subnet duy nhất, dùng NACL để phân tách.
-**B.** Đặt cả 3 tầng ở public subnet nhưng chặn toàn bộ traffic bằng NACL deny-all.
-**C.** Dùng chung 1 Security Group cho cả 3 tầng để đơn giản hóa.
-**D.** Đặt web tier ở public subnet, app/database tier ở private subnet riêng, cấu hình Security Group least privilege giữa các tầng.
+- **A.** Một security group chung cho cả 3 tầng.
+- **B.** Cả 3 tầng ở public subnet với NACL deny-all.
+- **C.** Cả 3 tầng trong một subnet, chỉ tách bằng NACL.
+- **D.** ALB/web ở public subnet, app và database ở private subnet, security group tham chiếu nhau theo tầng.
 
 ### Câu 17
 
-Một dữ liệu log truy cập gần như không bao giờ được đọc lại sau 60 ngày nhưng cần lưu tối thiểu 2 năm để tuân thủ pháp lý. Team muốn tối ưu chi phí lưu trữ mà vẫn giữ đủ dữ liệu.
+Log gần như không đọc lại sau 60 ngày nhưng phải giữ 2 năm. Lấy lại trong vòng 12 giờ là đủ.
 
-**A.** Thiết lập S3 Lifecycle policy chuyển log sang Glacier/Glacier Deep Archive sau 60 ngày.
-**B.** Giữ nguyên trên S3 Standard toàn bộ thời gian.
-**C.** Xóa log sau 60 ngày để tiết kiệm chi phí.
-**D.** Chuyển log sang EBS snapshot định kỳ.
+- **A.** Chuyển thành EBS snapshot định kỳ.
+- **B.** Xóa sau 60 ngày.
+- **C.** Lifecycle chuyển sang S3 Glacier Deep Archive sau 60 ngày, expire sau 2 năm.
+- **D.** Để ở S3 Standard.
 
 ### Câu 18
 
-Một ứng dụng cần mã hóa file lưu trên S3, có yêu cầu kiểm soát quyền sử dụng key riêng cho từng phòng ban và ghi lại lịch sử ai đã dùng key để giải mã.
+File trên S3 cần mã hóa, mỗi phòng ban có quyền dùng key riêng và phải ghi lại ai đã decrypt. Chọn 2.
 
-**A.** AWS Secrets Manager.
-**B.** AWS KMS với customer managed key.
-**C.** AWS Systems Manager Parameter Store SecureString.
-**D.** Tự triển khai mã hóa AES trong ứng dụng.
+- **A.** Dùng SSE-KMS với một customer managed key cho mỗi phòng ban.
+- **B.** Lưu khóa trong Secrets Manager và để ứng dụng tự mã hóa.
+- **C.** Dùng SSE-S3 cho mọi object.
+- **D.** Dùng Parameter Store String chứa khóa.
+- **E.** Dùng CloudTrail để theo dõi các lời gọi KMS như Decrypt.
 
 ### Câu 19
 
-Một ứng dụng thanh toán cần chạy 1 tác vụ nền dài (khoảng 45 phút) để đối chiếu giao dịch hàng đêm, không có yêu cầu event-driven tức thời nhưng cần toàn quyền kiểm soát runtime.
+Tác vụ đối soát ban đêm chạy liền khoảng 3 giờ, đóng gói thành container, chỉ chạy một lần mỗi ngày, không muốn quản server.
 
-**A.** AWS Lambda với timeout tối đa.
-**B.** Amazon API Gateway với integration timeout mở rộng.
-**C.** Amazon EC2 hoặc ECS/Fargate task chạy theo lịch.
-**D.** Amazon SNS trigger.
+- **A.** ECS task trên Fargate được EventBridge Scheduler khởi chạy.
+- **B.** API Gateway với integration timeout tăng.
+- **C.** Một Lambda function với timeout tối đa.
+- **D.** EC2 On-Demand bật 24/7 chạy cron.
 
 ### Câu 20
 
-Một công ty cần cấu hình mạng để 2 VPC ở 2 tài khoản AWS khác nhau có thể giao tiếp nội bộ với nhau qua địa chỉ IP private, không đi qua internet.
+Hai VPC ở hai account (CIDR không trùng) cần giao tiếp bằng IP private, không qua internet, chỉ cần nối đúng 2 VPC này.
 
-**A.** Amazon CloudFront giữa 2 VPC.
-**B.** AWS Direct Connect.
-**C.** Route 53 Resolver rule duy nhất, không cần kết nối mạng khác.
-**D.** VPC Peering hoặc AWS Transit Gateway giữa 2 VPC.
+- **A.** AWS Direct Connect.
+- **B.** Chỉ tạo Route 53 Resolver rule.
+- **C.** Đặt CloudFront giữa hai VPC.
+- **D.** VPC peering giữa hai VPC và cập nhật route table, security group.
 
 ## Đáp án tóm tắt
 
-| Câu | Đáp án |
-|---|---|
-| 1 | A |
-| 2 | B |
-| 3 | C |
-| 4 | D |
-| 5 | A |
-| 6 | B |
-| 7 | C |
-| 8 | D |
-| 9 | A |
-| 10 | B |
-| 11 | C |
-| 12 | D |
-| 13 | A |
-| 14 | B |
-| 15 | C |
-| 16 | D |
-| 17 | A |
-| 18 | B |
-| 19 | C |
-| 20 | D |
+> [!note]- Mở sau khi làm xong
+> | Câu | Đáp án | Câu | Đáp án |
+> |---|---|---|---|
+> | 1 | B, D | 11 | D |
+> | 2 | A | 12 | C |
+> | 3 | A | 13 | B |
+> | 4 | B | 14 | A |
+> | 5 | B | 15 | A |
+> | 6 | C | 16 | D |
+> | 7 | C, E | 17 | C |
+> | 8 | C | 18 | A, E |
+> | 9 | B | 19 | A |
+> | 10 | D | 20 | D |
 
-Xem giải thích chi tiết tại: [05-answer-explanations.md](./05-answer-explanations.md#mini-mock-exam-1--answer-explanations).
+## Tham khảo
 
-## Xem tiếp / Liên kết liên quan
+- [SAA-C03 Exam Guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
 
-- [04-mini-mock-exam-2.md](./04-mini-mock-exam-2.md)
-- [05-answer-explanations.md](./05-answer-explanations.md)
-- [README.md](./README.md)
+---
+
+← Bài trước: [Topic-Based Questions](./02-topic-based-questions.md) · Bài sau: [Mini Mock Exam 2](./04-mini-mock-exam-2.md) →

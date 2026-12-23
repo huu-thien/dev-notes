@@ -1,82 +1,296 @@
-# 📚 Kiến thức về Nginx
+---
+title: "Nginx: kiến trúc, cấu hình và phục vụ file tĩnh"
+status: done
+---
 
-## 1. 🧠 **Khái niệm cơ bản**
-- **Nginx** là một phần mềm máy chủ web mã nguồn mở, nổi tiếng với khả năng xử lý lượng truy cập cao và hiệu suất tốt.
-- Nginx có thể được sử dụng như một **Web Server** (máy chủ web), **Reverse Proxy** (proxy ngược), **Load Balancer** (cân bằng tải), **Mail Proxy** và **HTTP Cache**.
+# Nginx: kiến trúc, cấu hình và phục vụ file tĩnh
 
-## 2. 🌐 **Các vai trò của Nginx**
-- **Web Server**: Nginx có thể phục vụ các file tĩnh như HTML, CSS, JavaScript và hình ảnh.
-- **Reverse Proxy**: Nginx có thể hoạt động như một reverse proxy, chuyển tiếp yêu cầu từ khách hàng tới các máy chủ ứng dụng hoặc máy chủ web khác.
-- **Load Balancer**: Nginx có thể phân phối lưu lượng đến nhiều máy chủ backend để cải thiện khả năng mở rộng và tính sẵn sàng.
-- **HTTP Cache**: Nginx có thể lưu trữ các bản sao tĩnh của nội dung để giảm tải cho các máy chủ backend và tăng tốc độ truy cập.
+> [!summary] Tóm tắt 30 giây
+> - Nginx là **web server, reverse proxy, load balancer, HTTP cache** và proxy TCP/UDP, mail.
+> - Một **master** quản lý vài **worker**; mỗi worker xử lý hàng nghìn kết nối bằng event loop.
+> - Cấu hình là cây **context**: `main → events / http → server → location`.
+> - Chọn `server` theo `listen` rồi `server_name`; chọn `location` theo exact → prefix dài nhất → regex.
+> - Bản mới nhất (12/2026): mainline **1.31.11**, stable **1.30.9**.
 
-## 3. ⚙️ **Cấu trúc Nginx**
-Nginx có cấu hình chia thành các phần sau:
-- **Main**: Cấu hình toàn cục cho Nginx.
-- **HTTP**: Cấu hình cho phần HTTP, như server blocks, reverse proxy, cache, v.v.
-- **Server**: Cấu hình cho mỗi server ảo trong Nginx.
-- **Location**: Cấu hình cho các URL cụ thể trong server block.
+## Mục lục
 
-## 4. 🛠️ **Các tính năng của Nginx**
+- [1. Kiến trúc](#1-kiến-trúc)
+- [2. Cấu trúc file cấu hình](#2-cấu-trúc-file-cấu-hình)
+- [3. Chọn server block](#3-chọn-server-block)
+- [4. location](#4-location)
+- [5. File tĩnh và SPA](#5-file-tĩnh-và-spa)
+- [6. Biến, return, rewrite, map](#6-biến-return-rewrite-map)
+- [7. Basic auth, chặn IP](#7-basic-auth-chặn-ip)
+- [8. Chạy bằng Docker](#8-chạy-bằng-docker)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-### **Reverse Proxy**
-- **Proxy Requests**: Nginx chuyển tiếp yêu cầu từ người dùng tới các máy chủ backend (như ứng dụng web hoặc API) và trả kết quả về cho người dùng.
-- **Load Balancing**: Nginx có thể phân phối lưu lượng yêu cầu đến nhiều máy chủ backend bằng các thuật toán như round-robin, least_conn, IP hash, v.v.
-  
-### **Caching**
-- **HTTP Cache**: Nginx có thể làm cache các file tĩnh hoặc kết quả từ backend để tăng hiệu suất.
-- **Proxy Cache**: Cache các phản hồi từ các máy chủ backend trong bộ nhớ đệm hoặc trên đĩa.
+> [!note]
+> Các cấu hình trong chủ đề này được đối chiếu với tài liệu nginx.org, **chưa chạy thử** bằng binary nginx.
 
-### **SSL/TLS Termination**
-- **SSL Termination**: Nginx có thể xử lý kết nối HTTPS, giải mã các yêu cầu mã hóa và chuyển tiếp chúng tới các máy chủ backend qua HTTP.
-- **TLS Offloading**: Nginx giảm tải công việc mã hóa SSL từ các máy chủ backend, cải thiện hiệu suất.
+## 1. Kiến trúc
 
-### **WebSocket Support**
-- Nginx hỗ trợ WebSocket, cho phép các kết nối thời gian thực giữa client và server.
+```mermaid
+flowchart TB
+    M["Master (root): đọc config, mở port, quản lý worker"] --> W1["Worker 1: event loop (epoll)"]
+    M --> W2["Worker 2"]
+    M --> CM["Cache manager, cache loader"]
+    W1 --> C1["Hàng nghìn kết nối client và upstream"]
+    W1 -.-> SHM["Shared memory: upstream zone, limit, cache keys"]
+    W2 -.-> SHM
+```
 
-## 5. 🔧 **Các chỉ thị cấu hình Nginx**
-Nginx sử dụng một hệ thống cấu hình mô-đun, với các chỉ thị chính:
-- **server**: Định nghĩa các máy chủ ảo và cấu hình của từng máy chủ.
-- **location**: Xử lý các yêu cầu HTTP đối với các URL cụ thể.
-- **proxy_pass**: Được sử dụng trong cấu hình reverse proxy để chuyển tiếp yêu cầu tới máy chủ backend.
-- **listen**: Xác định các cổng và địa chỉ mà Nginx lắng nghe.
-- **root**: Định nghĩa thư mục gốc của web server, nơi Nginx sẽ tìm kiếm các file tĩnh.
+Worker không chặn chờ một kết nối: kernel báo socket nào sẵn sàng thì xử lý. Vì vậy số worker chỉ cần bằng số CPU (`worker_processes auto;`), khác mô hình mỗi kết nối một thread/process.
 
-## 6. 📈 **Nginx với Load Balancing**
-Nginx có thể thực hiện cân bằng tải (load balancing) giữa nhiều máy chủ backend để phân phối lưu lượng và cải thiện hiệu suất. Có một số phương pháp cân bằng tải:
-- **Round Robin**: Phân phối đều lưu lượng yêu cầu tới các máy chủ backend.
-- **Least Connections**: Chuyển yêu cầu tới máy chủ có ít kết nối đang mở.
-- **IP Hash**: Cân bằng tải dựa trên địa chỉ IP của người dùng, giúp đảm bảo rằng các yêu cầu từ cùng một IP luôn được chuyển tới cùng một backend.
+**Reload không rớt request**: master kiểm cấu hình, mở worker mới, worker cũ xử lý xong kết nối đang có rồi thoát. Cấu hình lỗi thì giữ nguyên bản cũ.
 
-## 7. 🧑‍💻 **Nginx với SSL/TLS**
-Nginx có thể được cấu hình để xử lý kết nối SSL/TLS, giúp bảo mật dữ liệu truyền tải giữa client và server. Việc cấu hình SSL cho phép mã hóa dữ liệu và giúp bảo vệ sự riêng tư của người dùng khi truy cập các dịch vụ web.
+```bash
+nginx -t                 # kiểm cú pháp
+nginx -T                 # in toàn bộ cấu hình đã gộp include
+nginx -s reload          # hoặc: systemctl reload nginx
+nginx -s quit            # tắt êm (SIGQUIT); -s stop là tắt ngay
+nginx -V                 # phiên bản và module đã build
+```
 
-## 8. 🔄 **Cấu hình Nginx cho WebSocket**
-Nginx có thể cấu hình để hỗ trợ các kết nối WebSocket, giúp duy trì kết nối thời gian thực giữa client và server. WebSocket là một giao thức giúp các ứng dụng web thực hiện giao tiếp hai chiều mà không cần phải gửi lại yêu cầu HTTP mới. Để hỗ trợ WebSocket, Nginx cần được cấu hình để duy trì kết nối dài hạn và xử lý các yêu cầu upgrade từ HTTP lên WebSocket.
+| Nhánh | Đặc điểm | Chọn khi |
+|---|---|---|
+| **mainline** (số lẻ: 1.31.x) | Nhận tính năng mới và mọi bản sửa | Mặc định nên dùng |
+| **stable** (số chẵn: 1.30.x) | Chỉ sửa lỗi nghiêm trọng, bảo mật | Cần ít thay đổi |
 
-## 9. 💾 **Nginx và Caching**
-Nginx có thể làm cache các phản hồi từ máy chủ backend hoặc từ các file tĩnh để giảm tải và tăng tốc độ truy cập. Việc sử dụng cache giúp tiết kiệm tài nguyên của máy chủ backend và tăng tốc độ phục vụ các yêu cầu của người dùng. Cache trong Nginx có thể được thiết lập để lưu trữ các phản hồi HTTP, và các file tĩnh như hình ảnh, CSS, và JavaScript, giúp cải thiện hiệu suất tổng thể của hệ thống.
+Gói của distro thường cũ hơn nhiều; kiểm `nginx -v` trước khi copy cấu hình.
 
-## 10. 🚀 **Tối ưu hiệu suất Nginx**
-Nginx cung cấp một số cách để tối ưu hóa hiệu suất của các ứng dụng web:
-- **Keep-Alive**: Giữ kết nối mở giữa client và server để giảm thiểu độ trễ khi thực hiện nhiều yêu cầu từ cùng một client.
-- **Gzip Compression**: Nginx có thể nén dữ liệu trước khi gửi về client, giúp giảm băng thông và cải thiện tốc độ tải trang.
-- **Caching**: Nginx hỗ trợ caching các tài nguyên tĩnh hoặc phản hồi từ các máy chủ backend, giúp giảm tải cho các máy chủ gốc và cải thiện tốc độ phục vụ.
+## 2. Cấu trúc file cấu hình
 
-## 11. 🛡️ **Bảo mật trong Nginx**
-Nginx cung cấp các tính năng bảo mật để bảo vệ ứng dụng và hệ thống:
-- **Rate Limiting**: Giới hạn số lượng yêu cầu từ một client trong một khoảng thời gian nhất định để ngăn chặn các cuộc tấn công từ chối dịch vụ (DoS).
-- **IP Blocking**: Chặn các địa chỉ IP không mong muốn hoặc không hợp lệ để ngăn chặn các cuộc tấn công.
-- **Basic Authentication**: Cung cấp khả năng xác thực người dùng với tên người dùng và mật khẩu cho các phần của website.
-  
-## 12. 🌍 **Nginx và Microservices**
-Nginx là một giải pháp lý tưởng cho việc triển khai microservices, đặc biệt khi cần hỗ trợ các tính năng như reverse proxy, load balancing và bảo mật. Trong môi trường microservices, Nginx có thể làm nhiệm vụ như một cổng vào duy nhất (API Gateway), điều phối các yêu cầu và phân phối lưu lượng giữa các dịch vụ khác nhau. Việc sử dụng Nginx giúp đơn giản hóa việc quản lý các dịch vụ nhỏ trong hệ thống và cung cấp các tính năng mở rộng dễ dàng.
+```text
+user nginx;
+worker_processes auto;
+error_log /var/log/nginx/error.log warn;
 
-## 13. 📈 **Giám sát và Logging**
-Nginx cung cấp các tính năng giám sát và logging mạnh mẽ để theo dõi các yêu cầu HTTP và tình trạng của máy chủ:
-- **Access Logs**: Ghi lại các yêu cầu HTTP từ client, giúp bạn theo dõi những gì đang xảy ra trên server.
-- **Error Logs**: Ghi lại các lỗi hoặc sự cố trong quá trình xử lý các yêu cầu, giúp dễ dàng xác định nguyên nhân gây ra các vấn đề.
-- **Status Monitoring**: Nginx có thể được cấu hình để giám sát các yêu cầu, hiệu suất và trạng thái của máy chủ, giúp đảm bảo rằng dịch vụ luôn hoạt động ổn định.
+events {
+    worker_connections 4096;
+}
 
-## 14. 🏗️ **Nginx và Docker**
-Nginx có thể được triển khai trong các container Docker để phục vụ các ứng dụng hoặc làm reverse proxy cho các dịch vụ trong môi trường microservices. Docker giúp đóng gói và triển khai nhanh chóng các ứng dụng và dịch vụ, và Nginx làm công cụ kết nối, quản lý lưu lượng và cung cấp các tính năng như load balancing và bảo mật cho các container trong môi trường Docker. Sự kết hợp này giúp dễ dàng quản lý và mở rộng hệ thống ứng dụng của bạn.
+http {
+    include       mime.types;
+    default_type  application/octet-stream;
+
+    log_format main '$remote_addr "$request" $status $body_bytes_sent '
+                    'rt=$request_time urt=$upstream_response_time rid=$request_id';
+    access_log /var/log/nginx/access.log main;
+
+    sendfile on;
+    tcp_nopush on;
+    keepalive_timeout 65s;
+    server_tokens off;
+
+    include conf.d/*.conf;
+}
+```
+
+- **Directive đơn** kết thúc bằng `;`, **block** dùng `{}`.
+- Con **kế thừa** cha, trừ khi khai lại. Với các directive dạng mảng (`add_header`, `proxy_set_header`), khai một dòng ở con là **mất toàn bộ** dòng ở cha.
+- Kết nối tối đa xấp xỉ `worker_processes × worker_connections`, tính cả kết nối tới upstream và bị chặn bởi `ulimit -n` (`worker_rlimit_nofile`).
+
+## 3. Chọn server block
+
+1. Khớp địa chỉ và port theo `listen`.
+2. So `Host`/SNI với `server_name`: tên chính xác → wildcard đầu dài nhất (`*.example.com`) → wildcard cuối dài nhất (`www.example.*`) → regex đầu tiên.
+3. Không khớp: dùng `default_server` của port đó (nếu không chỉ định là block đầu tiên).
+
+```text
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    return 444;                      # đóng kết nối với Host lạ
+}
+
+server {
+    listen 80;
+    server_name example.com www.example.com;
+    return 301 https://example.com$request_uri;
+}
+```
+
+## 4. location
+
+| Cú pháp | Kiểu | Ghi chú |
+|---|---|---|
+| `location = /path` | Khớp chính xác | Dừng ngay |
+| `location ^~ /path/` | Prefix, chặn regex | |
+| `location ~ regex` | Regex phân biệt hoa thường | Xét theo **thứ tự viết** |
+| `location ~* regex` | Regex không phân biệt | |
+| `location /path/` | Prefix thường | Chọn cái dài nhất |
+| `location @name` | Nội bộ | Cho `try_files`, `error_page` |
+| `location $biến` | Predicate (từ 1.31.5) | Khớp khi biến khác rỗng và khác `0` |
+
+```mermaid
+flowchart TD
+    A["URI đã chuẩn hoá"] --> B{"Có location = khớp?"}
+    B -- "có" --> Z["Dùng nó"]
+    B -- "không" --> C["Nhớ prefix dài nhất"]
+    C --> D{"Prefix đó có ^~?"}
+    D -- "có" --> P["Dùng prefix"]
+    D -- "không" --> E{"Regex nào khớp đầu tiên?"}
+    E -- "có" --> R["Dùng regex"]
+    E -- "không" --> F["Predicate (1.31.5+), nếu không thì prefix đã nhớ"]
+```
+
+Ví dụ:
+
+```text
+location = /            { }   # A
+location /              { }   # B
+location /documents/    { }   # C
+location ^~ /images/    { }   # D
+location ~* \.(gif|jpg|jpeg)$ { }  # E
+```
+
+| Request | Chọn |
+|---|---|
+| `/` | A |
+| `/index.html` | B |
+| `/documents/document.html` | C |
+| `/images/1.gif` | D (`^~` bỏ qua regex) |
+| `/documents/1.jpg` | E (regex thắng prefix thường) |
+
+## 5. File tĩnh và SPA
+
+### 5.1. root và alias
+
+```text
+location /static/ { root  /var/www/app; }     # /static/a.css → /var/www/app/static/a.css
+location /static/ { alias /var/www/assets/; } # /static/a.css → /var/www/assets/a.css
+```
+
+`root` **nối thêm** URI vào đường dẫn; `alias` **thay** phần khớp của location.
+
+> [!warning] Path traversal với alias
+> `location /static { alias /var/www/assets/; }` (location thiếu `/` cuối) cho phép request `/static../secret` thoát ra thư mục cha. Luôn để location và alias cùng kết thúc bằng `/`.
+
+### 5.2. Single Page Application
+
+```text
+server {
+    listen 80;
+    server_name app.example.com;
+    root /var/www/app/dist;
+    index index.html;
+
+    location /assets/ {                 # file có hash trong tên
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache" always;
+    }
+}
+```
+
+`try_files` thử lần lượt từng đường dẫn; tham số cuối là URI chuyển hướng nội bộ hoặc `=404`. `no-cache` nghĩa là được lưu nhưng phải hỏi lại server trước khi dùng.
+
+### 5.3. Nén
+
+```text
+gzip on;
+gzip_comp_level 5;
+gzip_min_length 1024;
+gzip_vary on;
+gzip_proxied any;
+gzip_types text/css application/javascript application/json image/svg+xml;   # text/html luôn được nén
+```
+
+Brotli và zstd cần module ngoài. Hoặc nén sẵn lúc build rồi bật `gzip_static on;`.
+
+## 6. Biến, return, rewrite, map
+
+```text
+map $http_accept_language $lang {
+    default en;
+    ~^vi    vi;
+}
+
+location = / { return 302 /$lang/; }
+location /old/ { rewrite ^/old/(.*)$ /new/$1 permanent; }
+```
+
+| | `return` | `rewrite` |
+|---|---|---|
+| Dùng | Redirect, trả status đơn giản | Cần regex biến đổi URI |
+| Hiệu năng | Rẻ, rõ ràng | Đắt hơn, dễ lặp |
+
+`if` trong `location` hành xử khó đoán (chỉ an toàn với `return` và `rewrite ... last`). Ưu tiên `map` và `try_files`.
+
+## 7. Basic auth, chặn IP
+
+```text
+location /internal/ {
+    satisfy all;
+    allow 10.0.0.0/8;
+    deny all;
+    auth_basic "Internal";
+    auth_basic_user_file /etc/nginx/.htpasswd;   # tạo bằng htpasswd, không commit
+}
+```
+
+`satisfy all` yêu cầu qua cả IP lẫn mật khẩu, `satisfy any` chỉ cần một. Basic auth phải đi trên HTTPS.
+
+## 8. Chạy bằng Docker
+
+```yaml
+# compose.yaml
+services:
+  web:
+    image: nginx:1.30
+    ports: ["8080:80"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./dist:/var/www/app/dist:ro
+```
+
+Image chính thức ghi access log ra stdout, error log ra stderr. Image chạy không cần root: `nginxinc/nginx-unprivileged` (nghe port 8080).
+
+Trong Kubernetes: **`ingress-nginx`** (controller của cộng đồng Kubernetes) đã ngừng phát triển từ 03/2026. Đó là dự án khác với nginx và với NGINX Ingress Controller của F5. Cụm mới nên xem Gateway API, chi tiết ở [Kubernetes](../kubernetes/01-k8s.md).
+
+## 9. Lỗi thường gặp
+
+❌ Sửa cấu hình rồi `restart` luôn: lỗi cú pháp làm chết cả dịch vụ.
+
+✅ `nginx -t && systemctl reload nginx`.
+
+❌ Khai `add_header` trong `location` và tưởng header bảo mật ở `server` vẫn còn.
+
+✅ Khai lại, hoặc gom vào file `include`.
+
+❌ Đặt `root` trong từng `location` rồi quên một chỗ (rơi về thư mục mặc định).
+
+✅ Đặt `root` ở `server`.
+
+❌ `403 Forbidden` thì `chmod 777`.
+
+✅ Xem `error.log`, kiểm quyền `x` của mọi thư mục cha với user `nginx` (`namei -l`), và SELinux.
+
+## 10. Câu hỏi phỏng vấn
+
+> [!question]- Vì sao nginx chịu được nhiều kết nối đồng thời với ít RAM?
+> Mỗi worker dùng event loop không chặn, một kết nối chỉ tốn một cấu trúc nhỏ và buffer, không tốn một thread.
+
+> [!question]- Reload hoạt động thế nào?
+> Master đọc và kiểm cấu hình mới, mở worker mới, báo worker cũ ngừng nhận và thoát khi xong. Kết nối dài (WebSocket) có thể giữ worker cũ rất lâu; giới hạn bằng `worker_shutdown_timeout`.
+
+> [!question]- `root` khác `alias`?
+> `root` ghép cả URI vào sau, `alias` thay phần prefix.
+
+## Tham khảo
+
+- [Beginner's guide](https://nginx.org/en/docs/beginners_guide.html)
+- [How nginx processes a request](https://nginx.org/en/docs/http/request_processing.html)
+- [ngx_http_core_module](https://nginx.org/en/docs/http/ngx_http_core_module.html)
+- [Download và phiên bản](https://nginx.org/en/download.html)
+- [CHANGES](https://nginx.org/en/CHANGES)
+
+---
+
+← Bài trước: [Kubernetes](../kubernetes/01-k8s.md) | Bài sau: [Nginx làm reverse proxy và load balancer](02-reverse-proxy-load-balancing.md) →

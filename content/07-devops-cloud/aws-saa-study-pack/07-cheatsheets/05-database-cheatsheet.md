@@ -1,110 +1,136 @@
+---
+title: "Database Cheatsheet"
+status: done
+---
+
 # Database Cheatsheet
 
-Tóm tắt siêu nhanh RDS/Aurora/DynamoDB, Multi-AZ vs Read Replica, GSI/LSI/DAX. Xem [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md) và [../02-core-services/05-dynamodb.md](../02-core-services/05-dynamodb.md) để đào sâu.
+Tra nhanh. Cách chọn: [bài so sánh database](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
 
-## Mục tiêu sử dụng cheatsheet
-
-- Rà nhanh relational vs NoSQL mindset.
-- Phân biệt Multi-AZ (HA) vs Read Replica (read scaling).
-- Nhớ lại GSI/LSI/DAX dùng khi nào.
+> [!summary] Tóm tắt 30 giây
+> - SQL → RDS, Aurora. Key-value scale lớn → DynamoDB. Phân tích → Redshift, Athena.
+> - Multi-AZ = HA. Read Replica = đọc. Cross-Region = DR.
+> - Restore luôn tạo tài nguyên mới.
 
 ## Mục lục
 
-- [Relational vs NoSQL mindset](#relational-vs-nosql-mindset)
-- [RDS vs Aurora](#rds-vs-aurora)
-- [Multi-AZ vs Read Replica](#multi-az-vs-read-replica)
-- [DynamoDB: GSI vs LSI vs DAX](#dynamodb-gsi-vs-lsi-vs-dax)
-- [Read scaling vs HA](#read-scaling-vs-ha)
-- [Must remember](#must-remember)
-- [Common traps / easy confusion](#common-traps--easy-confusion)
-- [Exam keywords](#exam-keywords)
-- [Quick decision hints](#quick-decision-hints)
-- [Checklist tự rà soát](#checklist-tự-rà-soát)
+- [Chọn theo nhu cầu](#chọn-theo-nhu-cầu)
+- [RDS](#rds)
+- [Aurora](#aurora)
+- [DynamoDB](#dynamodb)
+- [Cache](#cache)
+- [Di chuyển và tích hợp](#di-chuyển-và-tích-hợp)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Relational vs NoSQL mindset
+## Chọn theo nhu cầu
 
-| Tiêu chí | Relational (RDS/Aurora) | NoSQL (DynamoDB) |
-|---|---|---|
-| Schema | Cố định, cần định nghĩa trước | Linh hoạt (key-value/document) |
-| Query | JOIN phức tạp, ad-hoc query | Truy vấn theo key/access pattern định sẵn |
-| Transaction | ACID mạnh | Hỗ trợ transaction nhưng thiết kế theo access pattern là chính |
-| Scale | Chủ yếu scale đọc qua Read Replica, scale ghi giới hạn hơn | Scale đọc/ghi gần như không giới hạn (on-demand/auto scaling) |
-| Latency | Ổn định, ms tới chục ms | Single-digit millisecond, rất ổn định ở scale lớn |
+| Nhu cầu | Dịch vụ |
+|---|---|
+| OLTP quan hệ | RDS, Aurora |
+| Cần quyền OS cho Oracle, SQL Server | RDS Custom |
+| Key-value, document serverless | DynamoDB |
+| MongoDB compatible | DocumentDB |
+| Graph | Neptune |
+| Cassandra | Keyspaces |
+| Time series | Timestream (InfluxDB) |
+| Cache | ElastiCache |
+| In-memory bền vững | MemoryDB |
+| Data warehouse | Redshift |
+| Search | OpenSearch |
 
-## RDS vs Aurora
+```mermaid
+flowchart TD
+  a{"Cần gì?"} -->|"Giao dịch SQL"| r["RDS hoặc Aurora"]
+  a -->|"Key-value rất lớn"| d["DynamoDB"]
+  a -->|"Phân tích"| rs["Redshift hoặc Athena"]
+  a -->|"Cache"| e["ElastiCache hoặc DAX"]
+```
 
-| Tiêu chí | RDS | Aurora |
-|---|---|---|
-| Compatibility | MySQL, PostgreSQL, MariaDB, Oracle, SQL Server | Tương thích MySQL/PostgreSQL |
-| Hiệu năng | Chuẩn managed relational | Cao hơn (tuyên bố ~3-5x MySQL chuẩn tùy trường hợp) |
-| HA | Multi-AZ (1 standby) | Tự nhân bản dữ liệu nhiều AZ (kiến trúc storage phân tán) |
-| Chi phí | Thấp hơn | Cao hơn RDS chuẩn, đổi lại hiệu năng/HA tốt hơn |
+## RDS
 
-## Multi-AZ vs Read Replica
+| Mục | Giá trị |
+|---|---|
+| Engine | MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, Db2 |
+| Read Replica | Mặc định tối đa 15 mỗi primary |
+| Multi-AZ instance | 1 standby, không đọc, failover 60 tới 120 giây |
+| Multi-AZ cluster | 2 standby đọc được, thường dưới 35 giây, MySQL và PostgreSQL |
+| Automated backup | 0 tới 35 ngày |
+| Storage autoscaling | Tự tăng, không tự giảm |
+| Proxy | RDS Proxy: pool connection |
 
-| Tiêu chí | Multi-AZ | Read Replica |
-|---|---|---|
-| Mục đích | High Availability (failover tự động) | Read scaling (giảm tải đọc khỏi primary) |
-| Đồng bộ | Đồng bộ (synchronous) | Bất đồng bộ (asynchronous) |
-| Failover | Tự động khi primary lỗi | Không tự động — cần promote thủ công hoặc tự động hóa qua runbook riêng |
-| Có thể đọc từ standby? | Không (standby chỉ dùng khi failover) | Có — Read Replica phục vụ đọc trực tiếp |
-| Cross-Region? | Có thể (một số engine hỗ trợ) | Có — phổ biến dùng cho DR cross-Region |
+## Aurora
 
-> Trap kinh điển: Multi-AZ ≠ giải pháp read scaling. Read Replica ≠ giải pháp HA tự động failover.
+| Mục | Giá trị |
+|---|---|
+| Storage | 6 bản ở 3 AZ, tự tăng tới 256 TiB (tuỳ version) |
+| Chịu lỗi | Ghi vẫn được khi mất 2 bản, đọc khi mất 3 bản |
+| Replica | Tối đa 15, có auto scaling |
+| Endpoint | Cluster, reader, custom, instance |
+| Failover | Thường dưới 60 giây, hay dưới 30 |
+| Serverless v2 | 0 tới 256 ACU |
+| Global Database | Tối đa 10 Region phụ, lag thường dưới 1 giây |
+| Khác | Cloning, Backtrack (MySQL), I/O-Optimized |
 
-## DynamoDB: GSI vs LSI vs DAX
+## DynamoDB
 
-| Tính năng | Vai trò | Giới hạn/lưu ý |
-|---|---|---|
-| GSI (Global Secondary Index) | Query theo partition key/sort key khác với bảng gốc | Có thể tạo/xóa sau khi bảng đã tồn tại, eventually consistent |
-| LSI (Local Secondary Index) | Query theo cùng partition key nhưng sort key khác | Phải khai báo lúc tạo bảng, giới hạn 10GB/partition key |
-| DAX | In-memory cache cho DynamoDB, giảm latency đọc xuống microsecond | Chỉ cache cho DynamoDB, không thay thế ElastiCache cho use case khác |
+| Mục | Giá trị |
+|---|---|
+| Item tối đa | 400 KB |
+| Partition | Khoảng 3.000 RCU và 1.000 WCU |
+| 1 RCU | 1 strong read hoặc 2 eventual read mỗi giây, tới 4 KB |
+| 1 WCU | 1 write mỗi giây, tới 1 KB |
+| Transaction | Tối đa 100 item, tốn gấp đôi capacity |
+| LSI | 5, tạo cùng bảng, cùng partition key, item collection 10 GB |
+| GSI | 20 (mặc định), thêm sau được, chỉ eventual |
+| PITR | Tối đa 35 ngày |
+| Streams | 24 giờ |
+| Capacity | On-demand hoặc provisioned + auto scaling |
+| Table class | Standard, Standard-IA |
+| Global tables | MREC (mặc định) hoặc MRSC (strong) |
 
-## Read scaling vs HA
+Ví dụ tính: đọc strong 10 item/giây, mỗi item 6 KB → làm tròn 8 KB = 2 RCU mỗi item → **20 RCU**. Eventual thì 10 RCU.
 
-- Read scaling: thêm Read Replica hoặc dùng DAX để giảm tải đọc, tăng throughput đọc.
-- HA: Multi-AZ cho RDS, hoặc kiến trúc phân tán multi-AZ tự nhiên của Aurora/DynamoDB.
-- 2 mục tiêu này độc lập — 1 hệ thống có thể cần cả 2 nhưng phải dùng đúng công cụ cho đúng mục tiêu.
+## Cache
 
-## Must remember
+| | ElastiCache Valkey, Redis OSS | ElastiCache Memcached | DAX |
+|---|---|---|---|
+| Cấu trúc dữ liệu | Phong phú | Key-value | API DynamoDB |
+| Replication, failover | Có | Không | Có |
+| Độ trễ | Dưới ms | Dưới ms | Microsecond |
+| Đổi code | Có | Có | Rất ít |
 
-- Chọn relational khi cần transaction/JOIN; chọn DynamoDB khi access pattern đơn giản và cần scale cực lớn.
-- Multi-AZ = HA (failover tự động, đồng bộ). Read Replica = read scaling (bất đồng bộ, không tự failover).
-- Aurora là lựa chọn "relational nâng cao" khi cần hiệu năng/HA tốt hơn RDS chuẩn.
-- DAX chỉ dùng cho DynamoDB, không phải cache đa năng như ElastiCache.
+ElastiCache có tuỳ chọn serverless. DAX không giúp strongly consistent read.
 
-## Common traps / easy confusion
+## Di chuyển và tích hợp
 
-- Nghĩ Multi-AZ giúp scale đọc — sai, đó là vai trò của Read Replica.
-- Nghĩ Read Replica tự động failover khi primary lỗi — sai, cần promote thủ công/tự động hóa riêng.
-- Nghĩ DynamoDB không hỗ trợ transaction — sai, DynamoDB có transaction API nhưng thiết kế chính vẫn theo access pattern.
-- Nhầm GSI và LSI — GSI tạo được sau khi bảng tồn tại và có index key riêng biệt hoàn toàn; LSI phải khai báo từ đầu và dùng chung partition key.
+| Cần | Dùng |
+|---|---|
+| Migrate ít downtime | DMS + CDC |
+| Đổi engine | DMS Schema Conversion, SCT |
+| Phản ứng khi item đổi | DynamoDB Streams + Lambda |
+| Đưa dữ liệu sang Redshift gần real-time | Zero-ETL integration |
 
-## Exam keywords
+## Lỗi thường gặp
 
-- "transaction ACID", "JOIN" → RDS/Aurora
-- "traffic ghi tăng đột biến không dự đoán trước" → DynamoDB
-- "tự động failover khi primary lỗi" → Multi-AZ
-- "giảm tải đọc khỏi primary" → Read Replica
-- "cross-Region DR cho database" → Read Replica (cross-Region) + promote runbook
-- "cache đọc cho DynamoDB, latency microsecond" → DAX
+- ❌ Dùng Redshift cho OLTP. ✅ RDS, Aurora.
+- ❌ Bật DAX cho tải ghi nhiều. ✅ DAX giúp đọc.
+- ❌ Đặt RDS ở public subnet. ✅ Private subnet, SG chỉ cho tầng app.
+- ❌ Mong mã hoá instance đang chạy bằng một nút. ✅ Snapshot, copy có mã hoá, restore.
 
-## Quick decision hints
+## Câu hỏi phỏng vấn
 
-- Đề hỏi "khôi phục tự động khi database lỗi" → Multi-AZ.
-- Đề hỏi "giảm tải đọc, nhiều truy vấn SELECT" → Read Replica.
-- Đề hỏi "schema linh hoạt, scale ghi cực lớn" → DynamoDB.
-- Đề hỏi "cần hiệu năng cao hơn RDS chuẩn nhưng vẫn tương thích MySQL/PostgreSQL" → Aurora.
+> [!question]- GSI và LSI khác gì?
+> LSI dùng chung partition key, sort key khác, chỉ tạo lúc đầu, hỗ trợ strong read. GSI có key riêng, capacity riêng, tạo sau được, chỉ eventual.
 
-## Checklist tự rà soát
+> [!question]- Vì sao restore tạo instance mới?
+> Backup khôi phục thành bản sao tại thời điểm đó, không ghi đè bản đang chạy. Phải đổi endpoint hoặc đổi tên.
 
-- [ ] Tôi phân biệt được Multi-AZ vs Read Replica theo cả mục đích và cơ chế đồng bộ.
-- [ ] Tôi biết khi nào chọn DynamoDB thay vì RDS/Aurora.
-- [ ] Tôi phân biệt được GSI vs LSI.
-- [ ] Tôi nhớ DAX chỉ áp dụng cho DynamoDB.
+## Tham khảo
 
-## Xem tiếp / Liên kết liên quan
+- [RDS quotas](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/CHAP_Limits.html)
+- [Aurora high availability](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraHighAvailability.html)
+- [DynamoDB quotas](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html)
 
-- [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md)
-- [04-storage-cheatsheet.md](./04-storage-cheatsheet.md)
-- [README.md](./README.md)
+← [Storage Cheatsheet](./04-storage-cheatsheet.md) · [Network Cheatsheet](./06-network-cheatsheet.md) →

@@ -1,135 +1,258 @@
-# RDS/Aurora vs DynamoDB
+---
+title: "RDS vs Aurora vs DynamoDB"
+status: done
+---
 
-So sánh relational database (RDS/Aurora) và NoSQL (DynamoDB) để chọn đúng đáp án theo đặc điểm dữ liệu và tải.
+# RDS vs Aurora vs DynamoDB
 
-## Mục tiêu học
+Đọc sau [RDS và Aurora](../02-core-services/04-rds-aurora.md) và [DynamoDB](../02-core-services/05-dynamodb.md).
 
-- Phân biệt mindset relational vs NoSQL.
-- Biết khi nào chọn DynamoDB thay vì RDS/Aurora và ngược lại.
-- Tránh bẫy Multi-AZ vs Read Replica vs DynamoDB scaling.
+> [!summary] Tóm tắt 30 giây
+> - Cần SQL, JOIN, ad-hoc query → **RDS** hoặc **Aurora**. Truy cập theo key đã biết trước, scale rất lớn → **DynamoDB**.
+> - **Aurora** là MySQL, PostgreSQL compatible với storage phân tán 6 bản ở 3 AZ. **RDS** có thêm Oracle, SQL Server, MariaDB, Db2.
+> - **Multi-AZ** để sống sót khi lỗi. **Read Replica** để chịu tải đọc. **Cross-Region** để DR hoặc phục vụ người dùng xa.
+> - DynamoDB **có** transaction. Cái nó không có là JOIN và truy vấn tuỳ ý hiệu quả.
 
-## Khi nào nên đọc file này
+## Mục lục
 
-Sau khi đã đọc [`../02-core-services/04-rds-aurora.md`](../02-core-services/04-rds-aurora.md) và [`../02-core-services/05-dynamodb.md`](../02-core-services/05-dynamodb.md).
+- [Bảng so sánh nhanh](#bảng-so-sánh-nhanh)
+- [Khác nhau ở kiến trúc](#khác-nhau-ở-kiến-trúc)
+- [High Availability và read scaling](#high-availability-và-read-scaling)
+- [Scale](#scale)
+- [Consistency và transaction](#consistency-và-transaction)
+- [Khi nào chọn cái nào](#khi-nào-chọn-cái-nào)
+- [Ví dụ hoàn chỉnh: thiết kế key cho DynamoDB](#ví-dụ-hoàn-chỉnh-thiết-kế-key-cho-dynamodb)
+- [Backup và khôi phục](#backup-và-khôi-phục)
+- [Must know for exam](#must-know-for-exam)
+- [Common traps](#common-traps)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Mini scenario](#mini-scenario)
+- [Key takeaways](#key-takeaways)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
 ## Bảng so sánh nhanh
 
 | Tiêu chí | RDS | Aurora | DynamoDB |
 |---|---|---|---|
-| Mô hình dữ liệu | Relational (SQL) | Relational (SQL) | NoSQL key-value/document |
-| Schema | Cố định, có quan hệ (JOIN) | Cố định, có quan hệ (JOIN) | Linh hoạt, không JOIN |
-| HA | Multi-AZ (đồng bộ, failover) | Multi-AZ mặc định theo kiến trúc storage phân tán | Tự động nhiều AZ, có sẵn |
-| Scale đọc | Read Replica | Read Replica (tối ưu hơn RDS) | Tự động scale (partition) |
-| Scale ghi | Giới hạn bởi 1 write instance | Tốt hơn RDS nhưng vẫn giới hạn 1 writer (trừ Aurora multi-master ít gặp trong đề) | Scale ghi tốt nhờ phân vùng theo partition key |
-| Consistency | Strong (ACID) | Strong (ACID) | Eventually consistent (mặc định) hoặc strongly consistent (tùy chọn) |
+| Mô hình | Relational | Relational | Key-value, document |
+| Engine | MySQL, PostgreSQL, MariaDB, Oracle, SQL Server, Db2 | MySQL, PostgreSQL compatible | Riêng của AWS |
+| Ghi | 1 primary | 1 writer | Phân tán theo partition key |
+| Đọc thêm | Read Replica (mặc định tối đa 15) | Tối đa 15 Aurora Replica | Tự scale, DAX để cache |
+| Storage tối đa | 64 TiB mỗi volume | 256 TiB (phiên bản mới, bản cũ 128 TiB) | Không giới hạn thực tế |
+| Quản lý server | Chọn instance class | Instance hoặc Serverless v2 | Không có server |
 
-## So sánh theo tiêu chí ra đề thi
+## Khác nhau ở kiến trúc
 
-- **Cần transaction phức tạp, quan hệ dữ liệu (JOIN nhiều bảng)** → RDS/Aurora.
-- **Cần scale ghi/đọc cực lớn, độ trễ thấp, schema linh hoạt** → DynamoDB.
-- **Muốn dùng SQL nhưng cần hiệu năng/HA tốt hơn RDS "classic"** → Aurora.
-- **Ứng dụng serverless, event-driven, cần tích hợp Lambda trực tiếp** → DynamoDB thường được ưu tiên hơn RDS/Aurora.
+```mermaid
+flowchart TD
+  subgraph rds["RDS Multi-AZ instance"]
+    p["Primary AZ-a"] -->|"sync"| s["Standby AZ-b"]
+    p -->|"async"| r["Read Replica"]
+  end
+  subgraph aur["Aurora"]
+    w["Writer"] --> v[("Cluster volume 6 bản ở 3 AZ")]
+    rd["Reader 1..15"] --> v
+  end
+  subgraph ddb["DynamoDB"]
+    req["Request theo partition key"] --> pa["Partition A"]
+    req --> pb["Partition B"]
+  end
+```
 
-🧠 **Bài toán cốt lõi mỗi service giải quyết:** RDS giải quyết "cần 1 database quan hệ chuẩn, nhiều engine lựa chọn, quản lý vận hành đỡ tốn công hơn tự cài". Aurora giải quyết đúng bài toán đó nhưng ở mức hiệu năng/HA cao hơn nhờ kiến trúc storage phân tán riêng của AWS — **về bản chất vẫn là relational**, không phải một database khác loại. DynamoDB giải quyết bài toán hoàn toàn khác: "truy cập theo key với độ trễ cực thấp, scale ngang gần như không giới hạn, không cần JOIN". Ranh giới quyết định nằm ở **có cần quan hệ dữ liệu (JOIN/transaction đa bảng) hay không**, không nằm ở "cái nào serverless/hiện đại hơn".
+- **RDS**: mỗi instance có storage EBS riêng. Replica phải nhận và áp lại thay đổi nên có lag.
+- **Aurora**: tách compute khỏi storage. Writer và reader dùng chung cluster volume, nên thêm reader không phải copy dữ liệu và failover nhanh. AWS công bố throughput tới 5 lần MySQL tiêu chuẩn, con số hay được nhắc trong đề.
+- **DynamoDB**: dữ liệu chia partition theo hash của partition key, mỗi partition nhân bản ở 3 AZ.
 
-## Keyword nhận diện trong đề
+## High Availability và read scaling
 
-| Keyword trong đề | Service gợi ý |
-|---|---|
-| "relational", "JOIN", "complex queries", "ACID transaction" | RDS/Aurora |
-| "MySQL/PostgreSQL compatible with better performance", "5x throughput" | Aurora |
-| "key-value", "single-digit millisecond latency", "massive scale", "serverless" | DynamoDB |
-| "unpredictable/spiky traffic", "no schema management" | DynamoDB on-demand |
-| "read replica for reporting" | RDS/Aurora Read Replica |
+| Kiểu | Đồng bộ | Đọc được standby | Failover tự động | Ghi chú |
+|---|---|---|---|---|
+| RDS Multi-AZ **instance** (1 standby) | Synchronous | Không | Có, thường 60 tới 120 giây | Mọi engine chính |
+| RDS Multi-AZ **cluster** (2 standby) | Semisynchronous | Có | Có, thường dưới 35 giây | Chỉ MySQL, PostgreSQL |
+| RDS Read Replica | Asynchronous | Có | Không, phải promote | Cùng Region hoặc cross-Region |
+| Aurora Replica | Chung storage | Có | Có, thường dưới 60 giây, hay dưới 30 | Ưu tiên theo promotion tier 0 tới 15 |
+| Aurora Global Database | Asynchronous | Có (Region phụ) | Switchover hoặc failover có quản lý | 1 primary, tối đa 10 secondary |
 
-## Khi nào chọn A / B / C
+> [!warning] "Multi-AZ không đọc được" chỉ đúng một nửa
+> Đúng với Multi-AZ **instance** deployment. Với Multi-AZ **cluster**, hai standby phục vụ đọc qua reader endpoint. Đọc kỹ đề nói loại nào; đề chỉ viết "Multi-AZ" thường là loại 1 standby.
 
-- Chọn **RDS** khi: cần engine cụ thể (MySQL/PostgreSQL/MariaDB/Oracle/SQL Server) và không cần hiệu năng tối đa, ngân sách vừa phải.
-- Chọn **Aurora** khi: cần tương thích MySQL/PostgreSQL nhưng muốn hiệu năng, HA, và khả năng phục hồi tốt hơn RDS "classic".
-- Chọn **DynamoDB** khi: dữ liệu dạng key-value/document, cần scale ghi/đọc lớn, độ trễ thấp ổn định, không cần quan hệ phức tạp giữa bảng.
+### Endpoint cần biết
 
-| Tín hiệu trong đề | Dẫn tới |
-|---|---|
-| ⚠️ "JOIN", "foreign key", "complex reporting queries" | RDS/Aurora — loại DynamoDB ngay dù các tiêu chí khác có vẻ hợp DynamoDB |
-| ⚠️ "millions of writes per second", "unpredictable traffic spike" | DynamoDB — loại RDS/Aurora vì giới hạn ở write instance chính |
-| 🧠 "need better performance/availability than standard RDS but keep MySQL/PostgreSQL compatibility" | Aurora |
-| 🧠 "single-table design", "access by primary key", "serverless integration with Lambda" | DynamoDB |
+- RDS failover đổi DNS của cùng một endpoint. Ứng dụng phải reconnect và không cache DNS quá lâu (lưu ý JVM).
+- Aurora có **cluster endpoint** (writer), **reader endpoint** (chia tải giữa reader), **custom endpoint** và instance endpoint.
+- Serverless hoặc nhiều kết nối ngắn (Lambda) → đặt **RDS Proxy** để pool connection và rút ngắn failover.
 
-## Khi nào không nên chọn
+## Scale
 
-- Không chọn DynamoDB khi ứng dụng cần JOIN nhiều bảng hoặc transaction phức tạp nhiều bước liên quan nhiều entity khác nhau.
-- Không chọn RDS/Aurora khi cần scale ghi cực lớn không dự đoán được (traffic pattern kiểu IoT/gaming leaderboard) — RDS/Aurora vẫn giới hạn bởi write instance chính.
-- Không chọn DynamoDB "chỉ vì nó serverless" nếu bài toán thực sự cần dữ liệu quan hệ.
-
-### Why-not reasoning: vì sao đáp án "nghe hợp lý" vẫn sai
-
-- **"DynamoDB serverless, không cần quản lý gì, nên luôn chọn để giảm ops effort"** nghe hợp lý vì giảm ops effort đúng là mục tiêu tốt, nhưng sai nếu dữ liệu có quan hệ (JOIN, transaction đa bảng) — DynamoDB **không hỗ trợ chức năng đó**, chọn nó sẽ buộc phải tự dựng lại logic JOIN ở tầng ứng dụng, làm tăng độ phức tạp thay vì giảm.
-- **"Read Replica giúp tăng khả năng chịu lỗi/HA"** nghe hợp lý vì Read Replica cũng là "một bản sao dữ liệu ở nơi khác", nhưng sai vì Read Replica phục vụ **read scaling** (bất đồng bộ, không tự động failover chỉ định làm primary), trong khi HA thực sự cần **Multi-AZ** (đồng bộ, failover tự động). Nếu đề yêu cầu HA mà đáp án chỉ đưa Read Replica, đó là "possible-sounding" nhưng sai mục đích.
-- **"Aurora luôn tốt hơn RDS nên luôn chọn Aurora"**: đúng về mặt hiệu năng/HA trong đa số trường hợp, nhưng nếu đề yêu cầu engine không được Aurora hỗ trợ (VD: Oracle, SQL Server) hoặc yêu cầu ngân sách tối thiểu cho workload nhỏ không cần hiệu năng cao, RDS "classic" vẫn là best answer — "tốt hơn về hiệu năng" không đồng nghĩa "luôn là đáp án đúng".
-
-## Trade-offs
-
-| Lựa chọn | Đánh đổi |
-|---|---|
-| RDS/Aurora | Hỗ trợ quan hệ/transaction mạnh nhưng scale ghi giới hạn hơn DynamoDB |
-| DynamoDB | Scale ghi/đọc tốt, độ trễ thấp nhưng phải thiết kế partition key kỹ, không hỗ trợ JOIN |
-| Aurora thay RDS | Hiệu năng/HA tốt hơn nhưng chỉ hỗ trợ MySQL/PostgreSQL compatible, không hỗ trợ mọi engine như RDS |
-
-## Anti-patterns / lựa chọn sai thường gặp
-
-| Anti-pattern | Vì sao người học hay nhầm | Hậu quả | Cách loại nhanh trong đề |
+| Nhu cầu | RDS | Aurora | DynamoDB |
 |---|---|---|---|
-| ❌ Chọn DynamoDB chỉ vì "nó serverless, nghe hiện đại hơn" | Serverless tạo cảm giác luôn là lựa chọn tối ưu, giảm ops effort | Không triển khai được logic JOIN/transaction đa bảng phức tạp mà nghiệp vụ yêu cầu, phải tự dựng logic phức tạp ở tầng ứng dụng | Thấy "relational data", "JOIN", "complex reporting" → chọn RDS/Aurora |
-| ❌ Chọn RDS khi access pattern rõ ràng là key-value đơn giản, cần scale ghi cực lớn | RDS quen thuộc, "an toàn" hơn với người có nền tảng SQL | Gặp giới hạn throughput ở write instance chính, không scale được theo traffic tăng đột biến | Thấy "massive write throughput", "unpredictable spiky traffic", "single table access by key" → chọn DynamoDB |
-| ❌ Chọn Read Replica khi yêu cầu chính là HA/failover | Read Replica cũng "thêm 1 bản sao dữ liệu" nên nghe giống giải pháp dự phòng | Read Replica không tự động failover thành primary theo cơ chế Multi-AZ — hệ thống vẫn downtime khi primary gặp sự cố | Thấy "automatic failover", "high availability requirement" → chọn Multi-AZ, không phải Read Replica |
-| ❌ Luôn chọn Aurora dù không thực sự cần hiệu năng cao hơn RDS | Aurora được xem là "phiên bản nâng cấp toàn diện" của RDS | Có thể không hỗ trợ engine đề bài yêu cầu (Oracle/SQL Server), hoặc tốn kém không cần thiết cho workload nhỏ | Thấy tên engine không được Aurora hỗ trợ, hoặc yêu cầu ngân sách tối thiểu cho workload nhỏ → cân nhắc RDS "classic" |
+| Tăng tải đọc | Read Replica | Aurora Replica + Auto Scaling | Tự scale hoặc DAX |
+| Tăng tải ghi | Scale up instance | Scale up writer | Thêm throughput, thiết kế key tốt |
+| Tải thất thường | Kém nhất | Serverless v2 (xuống 0 ACU, tối đa 256 ACU) | On-demand mode |
+| Multi-Region ghi | Không | Không (write forwarding về primary) | Global tables |
+
+- DynamoDB **hot partition**: mỗi partition chịu tối đa khoảng 3.000 RCU và 1.000 WCU mỗi giây. Key ít giá trị (ví dụ `status`) sẽ bị throttle dù tổng capacity còn thừa.
+- Aurora có **Aurora DSQL** (distributed SQL, PostgreSQL compatible, active-active) là dịch vụ riêng, ít xuất hiện trong đề SAA.
+
+## Consistency và transaction
+
+- RDS, Aurora: ACID đầy đủ theo engine. Đọc từ replica có thể thấy dữ liệu cũ.
+- DynamoDB: đọc mặc định **eventually consistent**, có thể chọn **strongly consistent** (tốn gấp đôi RCU, không dùng được trên GSI).
+- DynamoDB `TransactWriteItems` và `TransactGetItems`: tối đa 100 item mỗi transaction.
+- **Global tables** có hai chế độ: **MREC** (eventual, mặc định, xung đột giải theo last-writer-wins) và **MRSC** (strong consistency đa Region, RPO bằng 0, chỉ cùng account, chọn lúc tạo và không đổi được).
+
+## Khi nào chọn cái nào
+
+```mermaid
+flowchart TD
+  a{"Biết trước mọi access pattern theo key?"} -->|"Có, cần scale lớn"| d["DynamoDB"]
+  a -->|"Không, cần SQL và JOIN"| b{"Cần Oracle, SQL Server, Db2, MariaDB?"}
+  b -->|"Có"| r["RDS"]
+  b -->|"Không, MySQL hoặc PostgreSQL"| c{"Cần failover nhanh, nhiều reader, đa Region?"}
+  c -->|"Có"| au["Aurora"]
+  c -->|"Không, ưu tiên rẻ và đơn giản"| r
+```
+
+| Yêu cầu trong đề | Chọn |
+|---|---|
+| Lift-and-shift Oracle, ít thay đổi | RDS for Oracle (cần quyền OS: RDS Custom hoặc EC2) |
+| MySQL đang chạy, cần HA và đọc nhiều hơn | Aurora MySQL |
+| Tải bằng 0 ban đêm, dev hoặc SaaS nhiều tenant | Aurora Serverless v2 |
+| DR cross-Region, RPO tính bằng giây, RTO phút | Aurora Global Database |
+| Session store, giỏ hàng, IoT, leaderboard | DynamoDB (leaderboard cần sắp xếp tức thời: ElastiCache) |
+| Đọc DynamoDB cần microsecond | DAX |
+| Phân tích, báo cáo trên TB tới PB | Không phải cả ba: Redshift hoặc Athena |
+
+## Ví dụ hoàn chỉnh: thiết kế key cho DynamoDB
+
+Bảng đơn hàng, cần: lấy đơn của một khách theo thời gian, và tìm đơn theo trạng thái.
+
+```json
+{
+  "PK": "CUSTOMER#c-1001",
+  "SK": "ORDER#2026-12-23T08:15:00Z#o-9001",
+  "orderId": "o-9001",
+  "total": 450000,
+  "GSI1PK": "STATUS#PENDING#3",
+  "GSI1SK": "2026-12-23T08:15:00Z"
+}
+```
+
+- Query theo khách: `PK = CUSTOMER#c-1001` và `SK begins_with ORDER#2026-12`.
+- Query theo trạng thái: GSI1. Hậu tố `#3` là shard (0 tới 9) để `PENDING` không thành hot partition, đổi lại phải query 10 lần rồi gộp.
+
+Cùng nhu cầu trong SQL chỉ cần index, và thêm truy vấn mới không phải thiết kế lại:
+
+```sql
+CREATE INDEX idx_orders_customer ON orders (customer_id, created_at DESC);
+CREATE INDEX idx_orders_pending ON orders (created_at) WHERE status = 'PENDING';
+```
+
+## Backup và khôi phục
+
+| | RDS và Aurora | DynamoDB |
+|---|---|---|
+| Point-in-time recovery | Automated backup, retention tối đa 35 ngày | PITR, tối đa 35 ngày |
+| Backup giữ lâu | Manual snapshot | On-demand backup, AWS Backup |
+| Kết quả restore | Luôn là instance hoặc cluster **mới** | Luôn là bảng **mới** |
+
+Aurora MySQL còn có **Backtrack** (tua ngược tại chỗ) và **cloning** nhanh theo copy-on-write.
+
+## Must know for exam
+
+- Multi-AZ cho HA, Read Replica cho read scaling, hai thứ dùng đồng thời được.
+- Read Replica không tự failover trong RDS. Aurora Replica thì vừa đọc vừa là đích failover.
+- DynamoDB on-demand cho tải khó đoán, provisioned + auto scaling cho tải ổn định.
+- Bật mã hoá cho RDS đang không mã hoá: snapshot, copy snapshot có mã hoá, restore.
+
+### Important
+
+- LSI chỉ tạo lúc tạo bảng và giới hạn item collection 10 GB. GSI thêm lúc nào cũng được.
+- DynamoDB item tối đa 400 KB; dữ liệu lớn để ở S3, lưu key trong item.
+- RDS Proxy cho Lambda gọi RDS.
+
+### Nice to know
+
+- DynamoDB Streams giữ thay đổi 24 giờ. TTL xoá item hết hạn không tốn WCU.
+- DynamoDB global tables hỗ trợ cả multi-account.
 
 ## Common traps
 
-### ⚠️ Trap: Multi-AZ vs Read Replica vs DynamoDB scaling
-Multi-AZ (RDS/Aurora) phục vụ HA (đồng bộ, failover), Read Replica phục vụ tăng read throughput (bất đồng bộ), còn DynamoDB tự động phân tán dữ liệu qua partition để scale cả đọc lẫn ghi mà không cần cấu hình riêng như hai khái niệm kia. Ba khái niệm không thể dùng thay thế nhau khi trả lời câu hỏi.
+### Trap: thấy "nhanh" là chọn DynamoDB
+Nếu đề nói dữ liệu quan hệ, báo cáo phức tạp, hoặc "không đổi code SQL", DynamoDB sai dù nhanh.
 
-### ⚠️ Trap: RDS/Aurora vs DynamoDB chỉ vì "muốn nhanh"
-Tốc độ không phải tiêu chí duy nhất — nếu dữ liệu có quan hệ phức tạp, DynamoDB dù nhanh vẫn không phải lựa chọn đúng vì thiếu khả năng JOIN/transaction đa bảng.
+### Trap: Read Replica là phương án HA
+Replica bất đồng bộ, promote thủ công và đổi endpoint. Đề yêu cầu "automatic failover" thì chọn Multi-AZ.
 
-### ⚠️ Trap: nghĩ backup RDS thay thế được HA
-Automated backup/snapshot phục vụ khôi phục dữ liệu, không cung cấp failover tức thời — cần Multi-AZ riêng cho mục đích HA.
+### Trap: Multi-AZ là DR
+Multi-AZ chỉ trong một Region. Mất Region cần cross-Region replica, Global Database hoặc snapshot copy.
 
-## Mini scenarios
+### Trap: replication chống được xoá nhầm
+`DELETE` cũng được nhân bản sang replica. Cần PITR hoặc snapshot.
 
-🧪 **Scenario 1 — Leaderboard game với traffic ghi cực lớn**
+## Lỗi thường gặp
 
-**Tình huống:** Ứng dụng game lưu leaderboard với hàng triệu lượt ghi điểm mỗi giây, mỗi bản ghi đơn giản (player_id, score, timestamp), traffic tăng giảm thất thường không dự đoán được.
-**Đáp án đúng:** DynamoDB với chế độ on-demand.
-**Vì sao:** Dữ liệu đơn giản, không cần quan hệ phức tạp, traffic ghi cực lớn và thất thường là kịch bản kinh điển cho DynamoDB; RDS/Aurora sẽ gặp giới hạn ở write instance chính.
+- ❌ Dùng `Scan` kèm filter cho màn hình chính. ✅ Thiết kế key hoặc GSI để `Query`; filter chỉ áp sau khi đã đọc và tính tiền.
+- ❌ Đọc ngay từ replica sau khi ghi rồi báo "mất dữ liệu". ✅ Đọc từ writer cho luồng cần read-your-writes.
+- ❌ Lambda mở connection mới mỗi invocation tới RDS. ✅ Dùng RDS Proxy và tái sử dụng connection ngoài handler.
+- ❌ Đặt partition key là ngày hiện tại. ✅ Chọn key nhiều giá trị, phân bố đều.
 
-🧪 **Scenario 2 — Hệ thống ERP cần báo cáo đa bảng**
+## Mini scenario
 
-**Tình huống:** Hệ thống ERP nội bộ cần chạy báo cáo tài chính join dữ liệu từ 6 bảng khác nhau (đơn hàng, khách hàng, kho, hoá đơn, thanh toán, nhân viên), yêu cầu tính nhất quán ACID cho giao dịch tài chính.
-**Đáp án đúng:** Amazon Aurora (MySQL hoặc PostgreSQL compatible).
-**Vì sao:** Yêu cầu JOIN nhiều bảng và ACID transaction loại trừ DynamoDB ngay từ đầu; chọn Aurora thay vì RDS "classic" vì cần hiệu năng/HA tốt hơn cho hệ thống tài chính quan trọng.
+**Tình huống:** Ứng dụng Aurora MySQL phục vụ toàn cầu, người dùng ở châu Âu đọc chậm, cần khôi phục trong vài phút nếu mất Region chính.
+**Đáp án đúng:** Aurora Global Database với secondary cluster ở Region châu Âu.
+**Vì sao:** Đọc cục bộ độ trễ thấp và có sẵn cluster để failover. Cross-Region read replica thông thường lag và khôi phục chậm hơn.
 
-🧪 **Scenario 3 — Anti-pattern: chọn Read Replica để "đảm bảo HA"**
-
-**Tình huống:** Một đội kỹ sư triển khai RDS với 1 Read Replica ở AZ khác, và báo cáo rằng hệ thống đã "có khả năng chịu lỗi/high availability" vì đã có bản sao dữ liệu dự phòng.
-**Đáp án đúng:** Cần bật Multi-AZ deployment cho RDS/Aurora để có failover tự động thực sự; Read Replica chỉ nên dùng bổ sung cho mục đích tăng read throughput, không thay thế Multi-AZ.
-**Vì sao đây là anti-pattern cần tránh:** Read Replica là bản sao bất đồng bộ, không tự động promote thành primary khi instance chính gặp sự cố — nếu không có Multi-AZ, hệ thống vẫn downtime hoàn toàn khi database chính gặp lỗi, dù đã "có vẻ" dự phòng dữ liệu.
+**Tình huống:** Báo cáo cuối tháng làm chậm database production PostgreSQL.
+**Đáp án đúng:** Tạo Read Replica, trỏ công cụ báo cáo vào đó.
+**Vì sao:** Tách tải đọc mà không đổi ứng dụng chính. Multi-AZ instance không đọc được.
 
 ## Key takeaways
 
-- RDS/Aurora cho dữ liệu quan hệ, transaction phức tạp; DynamoDB cho key-value, scale lớn, độ trễ thấp.
-- Aurora là bản nâng cấp hiệu năng/HA của RDS cho engine MySQL/PostgreSQL compatible, không thay thế mọi engine RDS hỗ trợ.
-- Multi-AZ (HA), Read Replica (read scaling), và DynamoDB partition scaling là ba cơ chế khác nhau, không hoán đổi cho nhau.
+- Chọn theo access pattern trước, giá và vận hành sau.
+- HA, read scaling, DR là ba bài toán khác nhau với ba cơ chế khác nhau.
+- Aurora không thay được mọi engine RDS.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Vì sao Aurora failover nhanh hơn RDS Multi-AZ instance?
+> Reader của Aurora dùng chung cluster volume, chỉ cần được nâng làm writer. RDS phải chuyển sang standby và chạy crash recovery trên storage của nó.
+
+> [!question]- DynamoDB scale ghi bằng cách nào?
+> Hash partition key để chia item vào nhiều partition, thêm partition khi tải hoặc dung lượng tăng. Vì thế phân bố key quyết định khả năng scale.
+
+> [!question]- Strongly consistent read và eventually consistent read khác gì?
+> Strong đọc bản mới nhất đã ghi thành công, tốn gấp đôi capacity và không có trên GSI. Eventual có thể trả bản cũ trong khoảng ngắn.
+
+> [!question]- Khi nào không nên dùng DynamoDB?
+> Khi access pattern chưa rõ, cần truy vấn tuỳ ý, aggregate, hoặc quan hệ nhiều bảng thay đổi thường xuyên.
+
+> [!question]- Ứng dụng cần giảm tải đọc: thêm replica hay thêm cache?
+> Cache (ElastiCache) khi cùng dữ liệu được đọc lặp lại và chấp nhận cũ theo TTL. Replica khi truy vấn đa dạng, báo cáo, và không muốn đổi code nhiều.
 
 ## Checklist tự ôn
 
-- [ ] Tôi chọn đúng service cho ít nhất 3 kịch bản dữ liệu khác nhau.
-- [ ] Tôi phân biệt được Multi-AZ, Read Replica, và DynamoDB scaling.
-- [ ] Tôi biết vì sao DynamoDB không phù hợp khi cần JOIN nhiều bảng.
+- [ ] Vẽ được khác nhau giữa Multi-AZ instance, Multi-AZ cluster, Read Replica.
+- [ ] Giải thích được hot partition và cách tránh.
+- [ ] Chọn đúng phương án DR cross-Region cho từng loại database.
+
+## Tham khảo
+
+- [RDS Multi-AZ](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html)
+- [Multi-AZ DB cluster](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html)
+- [RDS read replicas](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ReadRepl.html)
+- [Aurora high availability](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Concepts.AuroraHighAvailability.html)
+- [Aurora Global Database](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-global-database.html)
+- [DynamoDB quotas](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html)
+- [DynamoDB global tables](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GlobalTables.html)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md)
-- [../02-core-services/05-dynamodb.md](../02-core-services/05-dynamodb.md)
-- [../03-architecture-patterns/03-scalability.md](../03-architecture-patterns/03-scalability.md)
-- [README.md](./README.md)
+- [Database Cheatsheet](../07-cheatsheets/05-database-cheatsheet.md)
+- [Scalability](../03-architecture-patterns/03-scalability.md)
+- [Disaster Recovery](../03-architecture-patterns/07-disaster-recovery.md)
+
+← [S3 vs EBS vs EFS vs FSx](./01-s3-vs-ebs-vs-efs-vs-fsx.md) · [SQS vs SNS vs EventBridge](./03-sqs-vs-sns-vs-eventbridge.md) →

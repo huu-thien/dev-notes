@@ -1,184 +1,215 @@
-# KMS, Secrets Manager, and Parameter Store
+---
+title: "KMS, Secrets Manager và Parameter Store"
+status: done
+---
 
-Ba dịch vụ liên quan bảo mật dữ liệu nhưng phục vụ mục đích khác nhau: **quản lý encryption key** (KMS), **quản lý secret có vòng đời/rotation** (Secrets Manager), và **lưu trữ cấu hình/tham số** (Parameter Store).
+# KMS, Secrets Manager và Parameter Store
+
+> [!summary] Tóm tắt 30 giây
+> - **KMS** quản lý **khoá mã hoá**, không phải kho chứa password.
+> - **Secrets Manager** lưu secret và **xoay vòng tự động**.
+> - **Parameter Store** lưu cấu hình và secret đơn giản (`SecureString`), tầng standard miễn phí, không có rotation sẵn.
+> - Dữ liệu lớn được mã hoá bằng **envelope encryption**: data key mã hoá dữ liệu, KMS key mã hoá data key.
+> - Dùng KMS key chéo account cần **cả key policy và IAM policy**, và phải là customer managed key.
 
 ## Mục lục
 
-- [Mục tiêu học](#mục-tiêu-học)
-- [Practical understanding](#practical-understanding)
-- [Decision logic](#decision-logic)
-- [Exam focus](#exam-focus)
-- [Use cases](#use-cases)
-- [Khi nào nên dùng / không nên dùng](#khi-nào-nên-dùng--không-nên-dùng)
-- [Bảng so sánh nhanh](#bảng-so-sánh-nhanh)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
-- [Common traps](#common-traps)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Các loại KMS key](#1-các-loại-kms-key)
+- [2. Envelope encryption](#2-envelope-encryption)
+- [3. Quyền trên KMS key](#3-quyền-trên-kms-key)
+- [4. Secrets Manager](#4-secrets-manager)
+- [5. Parameter Store](#5-parameter-store)
+- [6. So sánh và chọn](#6-so-sánh-và-chọn)
+- [7. Tình huống thiết kế](#7-tình-huống-thiết-kế)
+- [8. Lỗi thường gặp](#8-lỗi-thường-gặp)
+- [9. Câu hỏi phỏng vấn](#9-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Mục tiêu học
+## 1. Các loại KMS key
 
-- Hiểu **key management** mindset của KMS và vì sao nó khác với việc lưu trữ secret ứng dụng.
-- Phân biệt rõ Secrets Manager và Parameter Store — bẫy rất hay gặp trong đề thi.
-- Biết chọn đúng dịch vụ cho từng nhu cầu bảo mật cụ thể.
+| Loại | Ai quản lý | Phí | Sửa key policy | Rotation |
+|---|---|---|---|---|
+| AWS owned | AWS, dùng chung, không thấy trong account | 0 | Không | AWS lo |
+| AWS managed (`aws/s3`, `aws/ebs`) | AWS, thấy trong account | 0 phí lưu, có phí request | Không | hằng năm |
+| Customer managed | Bạn | 1 USD/tháng/key, cộng request | Có | tuỳ chọn |
 
-## Practical understanding
+- **Symmetric** (mặc định, AES-256), **asymmetric** (ký hoặc mã hoá, public key tải ra được), **HMAC**.
+- Automatic rotation: chu kỳ **90 đến 2560 ngày**, mặc định 365, chỉ cho symmetric key do KMS sinh. Có **on-demand rotation** (tối đa 25 lần mỗi key). Key ID, ARN giữ nguyên, khoá cũ vẫn giải mã được dữ liệu cũ, **không** mã hoá lại dữ liệu.
+- **Multi-Region key**: bản sao cùng key material ở region khác, giải mã không cần gọi chéo region (DR, DynamoDB global table).
+- **Xoá key**: chờ 7 đến 30 ngày (mặc định 30). Xoá rồi là mất dữ liệu. Có thể **disable** trước để thử.
+- Key material: KMS sinh, **import** của bạn, hoặc **custom key store** (CloudHSM, hoặc external key store ngoài AWS).
 
-### KMS — key management
+## 2. Envelope encryption
 
-**AWS KMS (Key Management Service)** quản lý **cryptographic key** dùng để **encryption at rest** cho các service khác (EBS, S3, RDS...). KMS **không lưu trữ secret ứng dụng** (password, API key) theo nghĩa thông thường — vai trò của nó là quản lý và bảo vệ **key** dùng để mã hoá/giải mã dữ liệu.
+KMS `Encrypt` chỉ nhận tối đa **4 KB**. Dữ liệu lớn đi theo đường này:
 
-- **AWS managed keys**: key do AWS tự tạo và quản lý vòng đời, dùng mặc định khi bật encryption cho nhiều service (không cấu hình key policy chi tiết được).
-- **Customer managed keys (CMK)**: key do người dùng tạo trong KMS, kiểm soát được key policy, rotation, và quyền sử dụng (least privilege ở cấp key) — phù hợp khi cần kiểm soát chặt hoặc chia sẻ quyền dùng key giữa nhiều account/service cụ thể.
-- **Envelope encryption**: mô hình mã hoá phổ biến trong AWS — dữ liệu được mã hoá bằng một **data key**, và data key đó lại được mã hoá bằng **key chính (CMK)** lưu trong KMS. Cách này giúp mã hoá lượng dữ liệu lớn hiệu quả mà vẫn kiểm soát chặt key gốc.
+```mermaid
+sequenceDiagram
+    participant A as Ứng dụng
+    participant K as KMS
+    participant S as Kho dữ liệu
+    A->>K: GenerateDataKey
+    K-->>A: Data key dạng plaintext và dạng đã mã hoá
+    A->>A: Mã hoá dữ liệu bằng plaintext key rồi xoá key khỏi RAM
+    A->>S: Lưu ciphertext kèm encrypted data key
+    Note over A,S: Khi đọc
+    A->>K: Decrypt encrypted data key
+    K-->>A: Plaintext data key
+```
 
-### Key management vs secret lifecycle management
+S3, EBS, RDS làm đúng quy trình này. **S3 Bucket Keys** giảm mạnh số request KMS (và chi phí) cho SSE-KMS. KMS có request quota theo region: workload gọi quá nhiều sẽ bị throttle.
 
-🧠 Đây là phân biệt quan trọng nhất của cả 3 dịch vụ: **KMS quản lý "chìa khoá" (key)**, còn **Secrets Manager quản lý "giá trị bí mật" (secret) cùng vòng đời của nó**.
+**Encryption context** là cặp key-value không bí mật được ràng buộc vào ciphertext, phải đưa đúng khi giải mã và hiện trong CloudTrail.
 
-- **Key management (KMS)**: quản lý ai được phép **dùng key** để mã hoá/giải mã, key được xoay vòng (rotate) như thế nào ở tầng hạ tầng — bản thân key không phải là thứ ứng dụng "biết" hay dùng trực tiếp như password.
-- **Secret lifecycle management (Secrets Manager)**: quản lý **giá trị bí mật cụ thể** (VD: chuỗi password thật) — bao gồm tạo, lưu trữ, cấp quyền đọc, và **rotation theo lịch trình nghiệp vụ** (đổi password RDS mỗi 30 ngày).
+## 3. Quyền trên KMS key
 
-Hai khái niệm liên quan (Secrets Manager dùng KMS để encrypt secret lưu trữ) nhưng giải quyết 2 bài toán khác nhau — nhầm lẫn giữa chúng là một trong những bẫy phổ biến nhất của nhóm dịch vụ này.
+Key policy là bắt buộc. IAM policy chỉ có tác dụng nếu key policy cho phép account dùng IAM. **Grant** cấp quyền tạm, thường do AWS service tạo.
 
-### Encryption at rest mindset
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "EnableIAM", "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::111111111111:root" },
+      "Action": "kms:*", "Resource": "*" },
+    { "Sid": "AllowAnalyticsDecrypt", "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::222222222222:role/analytics" },
+      "Action": ["kms:Decrypt", "kms:DescribeKey"], "Resource": "*" }
+  ]
+}
+```
 
-Khi đề thi nhắc "encrypt dữ liệu lưu trữ" (EBS volume, S3 object, RDS storage), tư duy đúng luôn là: **service đó dùng KMS key phía sau để encrypt**, không phải tự ứng dụng tự mã hoá dữ liệu bằng thư viện riêng. KMS là lớp nền tảng chung cho encryption at rest trên hầu hết service AWS — kể cả Secrets Manager và Parameter Store SecureString cũng dùng KMS phía sau, không "tự có" cơ chế mã hoá riêng.
+Role ở account 222222222222 vẫn cần IAM policy cho phép các action đó trên ARN của key.
 
-### Secrets Manager — secret với vòng đời
+> [!tip] Snapshot mã hoá chia sẻ chéo account
+> Snapshot EBS/RDS mã hoá bằng AWS managed key **không chia sẻ được**. Copy snapshot sang customer managed key, cấp quyền key cho account đích, rồi chia sẻ.
 
-**AWS Secrets Manager** lưu trữ secret (database password, API key, token) và hỗ trợ **rotation** — tự động thay đổi secret theo lịch (VD: đổi password RDS mỗi 30 ngày) mà không cần sửa code ứng dụng thủ công. Secrets Manager tích hợp sẵn rotation cho một số dịch vụ AWS phổ biến (RDS, Redshift...).
+## 4. Secrets Manager
 
-### Rotation requirements — khi nào đề bài đang test điều này
+- Giá trị tối đa **64 KB** (65.536 byte), mã hoá bằng KMS, có version và staging label (`AWSCURRENT`, `AWSPREVIOUS`).
+- Phí khoảng 0,40 USD mỗi secret mỗi tháng và 0,05 USD mỗi 10.000 API call.
+- Rotation theo lịch, dày nhất **mỗi 4 giờ**. **Managed rotation** cho master password của RDS, Aurora (không cần Lambda). Loại khác dùng Lambda rotation.
+- **Replicate** secret sang region khác cho DR. Resource policy để chia sẻ chéo account (cần customer managed key).
+- Xoá có recovery window 7 đến 30 ngày.
 
-Khi đề mô tả: "password/credential phải tự động đổi định kỳ", "compliance yêu cầu xoay vòng secret", "không muốn hardcode credential trong code" → đây là tín hiệu rõ ràng cho **Secrets Manager**, không phải KMS (KMS không quản lý giá trị secret) và cũng không phải Parameter Store thuần (không có cơ chế rotation tích hợp mạnh tương đương, đặc biệt cho database credentials).
+```js
+import { SecretsManagerClient, GetSecretValueCommand } from '@aws-sdk/client-secrets-manager';
 
-### Parameter Store — cấu hình/tham số
+const client = new SecretsManagerClient({});
+let cache;
 
-**AWS Systems Manager Parameter Store** lưu trữ cấu hình dạng key-value, bao gồm cả secret dạng **SecureString** (được encrypt bằng KMS). Parameter Store phù hợp cho cấu hình ứng dụng (connection string, feature flag, cấu hình môi trường) và không có tính năng rotation tự động tích hợp sẵn như Secrets Manager (`Cần verify lại theo AWS official docs mới nhất` vì AWS có bổ sung khả năng tích hợp rotation qua Lambda tuỳ thời điểm).
+export async function getDbSecret() {
+  if (cache && cache.expires > Date.now()) return cache.value;
+  const res = await client.send(new GetSecretValueCommand({ SecretId: 'prod/app/db' }));
+  cache = { value: JSON.parse(res.SecretString), expires: Date.now() + 5 * 60_000 };
+  return cache.value; // khi lỗi xác thực: xoá cache và đọc lại
+}
+```
 
-### SecureString role — encrypt nhưng không phải rotation
+Cache là bắt buộc trong thực tế (tiền và throttle). Có sẵn caching library và Lambda extension.
 
-**SecureString** là kiểu tham số của Parameter Store được **encrypt bằng KMS** — vai trò của nó chỉ là bảo vệ **tính bảo mật khi lưu trữ** (dữ liệu không đọc được ở dạng plaintext nếu bị truy cập trái phép), **không** đi kèm cơ chế rotation nghiệp vụ như Secrets Manager. Đây là điểm dễ nhầm: SecureString "được mã hoá" không có nghĩa là "có vòng đời secret được quản lý tự động".
+## 5. Parameter Store
 
-### App config vs secret — ranh giới chọn dịch vụ
+Thuộc Systems Manager. Kiểu: `String`, `StringList`, `SecureString` (mã hoá KMS). Đặt tên theo đường dẫn để phân quyền IAM và đọc theo nhóm:
 
-🧠 **Exam mindset:** tự hỏi "đây là **cấu hình ứng dụng** (endpoint, feature flag, tham số môi trường) hay **giá trị bí mật cần bảo vệ và xoay vòng** (password, API key, token)?"
+```bash
+aws ssm put-parameter --name /prod/api/db-host --type String --value db.internal.example
+aws ssm get-parameters-by-path --path /prod/api --recursive --with-decryption
+```
 
-- Cấu hình thông thường, ít nhạy cảm, không cần rotation → **Parameter Store** (Standard tier, miễn phí).
-- Cấu hình nhạy cảm nhưng không cần rotation tự động phức tạp → **Parameter Store SecureString**.
-- Giá trị bí mật cần rotation định kỳ theo nghiệp vụ (đặc biệt database credentials) → **Secrets Manager**.
-
-## Decision logic
-
-| Câu hỏi cần trả lời | Chỉ báo trong đề | Hướng quyết định |
+| | Standard | Advanced |
 |---|---|---|
-| Cần bảo vệ/kiểm soát quyền dùng key mã hoá dữ liệu? | "encrypt at rest", "kiểm soát ai được decrypt" | KMS (customer managed key nếu cần policy tuỳ biến) |
-| Cần tự động đổi password/credential định kỳ? | "rotate tự động", "compliance yêu cầu đổi định kỳ" | Secrets Manager |
-| Cần lưu cấu hình ứng dụng ít nhạy cảm, chi phí thấp? | "feature flag", "connection string không nhạy cảm" | Parameter Store (Standard) |
-| Cần lưu giá trị nhạy cảm nhưng không cần rotation phức tạp, ưu tiên tiết kiệm? | "cấu hình nhạy cảm", "chi phí thấp", không nhắc rotation | Parameter Store SecureString |
-| Cần chia sẻ quyền dùng key across account/service có kiểm soát chi tiết? | "chia sẻ key giữa nhiều account", "custom key policy" | KMS customer managed key |
+| Số parameter | 10.000 | 100.000 |
+| Kích thước | 4 KB | 8 KB |
+| Parameter policy (hết hạn, nhắc đổi) | Không | Có |
+| Phí lưu | 0 | khoảng 0,05 USD/tháng |
 
-## Exam focus
+Throughput mặc định 40 request/giây (chung cho các lệnh get), bật higher throughput (tính phí) được tới 10.000 với `GetParameter`. CloudFormation, ECS, Lambda tham chiếu trực tiếp parameter. AWS cũng công bố public parameter, ví dụ AMI mới nhất.
 
-### Must know for exam
-
-- KMS quản lý **key** dùng để mã hoá dữ liệu — không phải nơi lưu trữ secret ứng dụng dạng "password của tôi là gì".
-- Secrets Manager = secret + **rotation tự động** — chọn khi cần thay đổi định kỳ (đặc biệt database credentials).
-- Parameter Store = cấu hình/tham số, có hỗ trợ SecureString (encrypt bằng KMS) nhưng **không có rotation tích hợp sẵn** mạnh như Secrets Manager.
-- Secrets Manager thường có **chi phí cao hơn** Parameter Store — nếu không cần rotation, Parameter Store (SecureString) là lựa chọn tiết kiệm hơn cho cấu hình nhạy cảm đơn giản.
-
-### Important
-
-- Cả Secrets Manager và Parameter Store SecureString đều dùng KMS phía sau để encrypt — KMS là lớp nền tảng chung, không cạnh tranh trực tiếp với hai dịch vụ kia.
-- Least Privilege vẫn áp dụng: quyền đọc secret/parameter phải giới hạn theo IAM policy, không cấp quyền rộng hơn cần thiết.
-
-### Nice to know
-
-- Chi tiết cấu hình Lambda rotation function tùy biến cho Secrets Manager — không cần thuộc lòng cho kỳ thi.
-
-## Use cases
-
-- **KMS**: bật encryption at rest cho EBS volume, S3 bucket, RDS instance bằng customer managed key để kiểm soát quyền dùng key.
-- **Secrets Manager**: lưu trữ và tự động xoay vòng password kết nối RDS cho ứng dụng.
-- **Parameter Store**: lưu cấu hình môi trường (endpoint URL, feature flag) và một vài giá trị nhạy cảm không cần rotation thường xuyên.
-
-## Khi nào nên dùng / không nên dùng
-
-| Nhu cầu | Nên dùng | Không nên dùng |
-|---|---|---|
-| Quản lý key mã hoá dữ liệu at rest | KMS | Secrets Manager/Parameter Store (không phải vai trò của chúng) |
-| Cần rotation tự động cho secret (đặc biệt DB credentials) | Secrets Manager | Parameter Store (không có rotation tích hợp mạnh tương đương) |
-| Lưu cấu hình ứng dụng, ít nhạy cảm hoặc không cần rotation | Parameter Store | Secrets Manager (chi phí cao hơn không cần thiết) |
-| Cần chia sẻ quyền dùng key mã hoá across account/service có kiểm soát | KMS customer managed key | AWS managed key (không tùy biến policy được) |
-
-## Bảng so sánh nhanh
+## 6. So sánh và chọn
 
 | Tiêu chí | KMS | Secrets Manager | Parameter Store |
 |---|---|---|---|
-| Vai trò chính | Quản lý cryptographic key | Quản lý secret + rotation | Lưu cấu hình/tham số (kèm SecureString) |
-| Rotation tự động | Không áp dụng (quản lý key, không phải secret) | Có, tích hợp sẵn cho nhiều AWS service | Hạn chế / cần tự cấu hình thêm |
-| Chi phí | Theo số key + API call | Cao hơn (theo secret + API call) | Thấp hơn (tier miễn phí rộng) |
-| Encryption | Là nền tảng encryption cho service khác | Dùng KMS phía sau | Dùng KMS cho SecureString |
+| Lưu gì | khoá | secret | cấu hình, secret đơn giản |
+| Rotation sẵn | xoay key material | có | không |
+| Chia sẻ chéo account | key policy | resource policy | advanced parameter qua RAM |
+| Replicate region | multi-Region key | có | không tự động |
+| Chi phí | theo key và request | theo secret và request | rẻ nhất |
 
-## Anti-patterns / lựa chọn sai thường gặp
+```mermaid
+flowchart TD
+    Q{Cần lưu gì?} -->|Khoá mã hoá| K[KMS]
+    Q -->|Giá trị bí mật| R{Cần tự đổi định kỳ hoặc replicate?}
+    R -->|Có| SM[Secrets Manager]
+    R -->|Không, ưu tiên rẻ| PS[Parameter Store SecureString]
+    Q -->|Cấu hình thường| P2[Parameter Store String]
+```
 
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Lưu app secret (password, API key) "bằng KMS" theo kiểu tự mã hoá thủ công trong code | KMS nghe như dịch vụ bảo mật cao nhất, có vẻ dùng cho mọi thứ nhạy cảm | KMS chỉ quản lý **key**, không phải kho lưu trữ secret có sẵn API để "get secret theo tên" như Secrets Manager/Parameter Store — tự làm vậy nghĩa là tự xây lại toàn bộ lớp lưu trữ + quản lý quyền truy cập, tốn công và dễ sai |
-| ❌ Dùng Parameter Store khi đề bài nhấn mạnh automatic rotation cho database credentials | Parameter Store "cũng lưu SecureString, cũng encrypt được" | Parameter Store không có cơ chế rotation tích hợp sẵn mạnh như Secrets Manager (đặc biệt cho RDS) — chọn nó khi đề yêu cầu rotation là chọn nhầm dịch vụ dù kỹ thuật vẫn "lưu được" giá trị |
-| ❌ Nhầm "encryption service" (KMS) với "secret storage service" (Secrets Manager/Parameter Store) | Cả 3 đều liên quan tới bảo mật dữ liệu nên dễ gộp chung | KMS trả lời câu hỏi "ai được phép mã hoá/giải mã", còn 2 dịch vụ kia trả lời câu hỏi "giá trị bí mật cụ thể được lưu và cấp phát ở đâu" — nhầm vai trò dẫn tới chọn sai dịch vụ khi đề yêu cầu 1 trong 2 mục đích |
-| ❌ Luôn chọn Secrets Manager "cho chắc" vì nó mạnh hơn Parameter Store | Nghe có vẻ Secrets Manager "an toàn hơn" trong mọi trường hợp | Nếu đề không có tín hiệu cần rotation và nhấn mạnh chi phí thấp, Secrets Manager là lựa chọn tốn kém không cần thiết — Parameter Store SecureString mới là "MOST cost-effective" |
+Cần HSM riêng, tự quản khoá: [CloudHSM](./17-security-identity-services.md). Xem thêm [Secrets Manager vs Parameter Store](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md).
 
-## Common traps
+## 7. Tình huống thiết kế
 
-### ⚠️ Trap: nghĩ KMS là nơi lưu secret ứng dụng
-KMS quản lý **key** dùng để mã hoá/giải mã, không phải kho lưu trữ password/API key theo nghĩa ứng dụng truy vấn trực tiếp — vai trò đó thuộc về Secrets Manager/Parameter Store.
+### Lambda kết nối RDS không chứa password
 
-### ⚠️ Trap: Secrets Manager vs Parameter Store
-Đây là bẫy rất hay gặp — Secrets Manager có rotation tích hợp mạnh (đặc biệt cho RDS) và chi phí cao hơn; Parameter Store rẻ hơn, phù hợp cấu hình chung, SecureString cũng encrypt được nhưng thiếu rotation mạnh như Secrets Manager. Đề thi thường hỏi "chi phí thấp, không cần rotation" → Parameter Store; "cần tự động đổi password định kỳ" → Secrets Manager.
+1. Bật managed master user password của RDS: secret được tạo và tự xoay trong Secrets Manager.
+2. Role của Lambda chỉ có `secretsmanager:GetSecretValue` trên đúng ARN và `kms:Decrypt` trên key.
+3. Nhiều kết nối ngắn thì đặt **RDS Proxy** ở giữa, proxy đọc secret, Lambda dùng IAM authentication.
 
-### ⚠️ Trap: nhầm key management với secret lifecycle management
-Quản lý key (KMS) là việc bảo vệ và kiểm soát quyền dùng "chìa khoá mã hoá"; quản lý secret (Secrets Manager) là việc quản lý vòng đời của "giá trị bí mật cụ thể" (password, token) bao gồm cả rotation — hai khái niệm liên quan nhưng không đồng nhất.
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:ap-southeast-1:123456789012:secret:prod/db-*" },
+    { "Effect": "Allow", "Action": "kms:Decrypt",
+      "Resource": "arn:aws:kms:ap-southeast-1:123456789012:key/11111111-2222-3333-4444-555555555555",
+      "Condition": { "StringEquals": {
+        "kms:ViaService": "secretsmanager.ap-southeast-1.amazonaws.com" } } }
+  ]
+}
+```
 
-## Mini scenarios
+### S3 dùng chung giữa account production và analytics
 
-🧪 **Scenario 1 — Rotation tự động cho database credentials**
+Bucket ở production mã hoá SSE-KMS bằng customer managed key. Cần đủ ba lớp: bucket policy cho role analytics đọc, **key policy** cho role đó `kms:Decrypt`, và IAM policy ở account analytics cho cả hai. Thiếu một lớp là `AccessDenied`.
 
-**Tình huống:** Ứng dụng cần kết nối RDS bằng password, yêu cầu bảo mật là password phải tự động đổi mỗi 30 ngày mà không cần deploy lại ứng dụng.
-**Đáp án đúng:** Secrets Manager với rotation configuration.
-**Vì sao:** Đây là ví dụ điển hình của "cần rotation tự động cho secret" — Parameter Store không có khả năng rotation tích hợp mạnh tương đương, và KMS không phải nơi lưu secret.
+### Tạo key và bật rotation
 
-🧪 **Scenario 2 — Kiểm soát quyền dùng key mã hoá across account**
+```bash
+aws kms create-key --description "app data key"
+aws kms create-alias --alias-name alias/app-data --target-key-id 11111111-2222-3333-4444-555555555555
+aws kms enable-key-rotation --key-id alias/app-data --rotation-period-in-days 180
+```
 
-**Tình huống:** Một tổ chức có nhiều AWS account (dev, staging, production) cần chia sẻ 1 key mã hoá để giải mã dữ liệu S3 dùng chung giữa account production và account phân tích dữ liệu, nhưng phải kiểm soát chặt account nào được decrypt và account nào chỉ được encrypt.
-**Đáp án đúng:** Tạo Customer Managed Key (CMK) trong KMS với key policy tuỳ biến cấp quyền chi tiết theo từng account/role.
-**Vì sao:** AWS managed key không cho phép tuỳ biến key policy chi tiết theo nhu cầu chia sẻ có kiểm soát across account — CMK là lựa chọn đúng khi cần kiểm soát quyền dùng key ở mức chi tiết như vậy.
+Lệnh `enable-key-rotation` nhận key ID hoặc ARN, không nhận alias: thay `alias/app-data` bằng key ID khi chạy.
 
-🧪 **Scenario 3 — Anti-pattern: lưu secret bằng KMS thủ công**
+## 8. Lỗi thường gặp
 
-**Tình huống:** Một đội kỹ sư quyết định tự viết code gọi KMS `Encrypt`/`Decrypt` API để mã hoá password ứng dụng, rồi lưu chuỗi đã mã hoá trong file cấu hình trên EC2, thay vì dùng Secrets Manager hay Parameter Store.
-**Đáp án đúng:** Nên chuyển sang Secrets Manager (nếu cần rotation) hoặc Parameter Store SecureString (nếu không cần rotation) — cả hai đã tích hợp sẵn KMS phía sau và có API quản lý vòng đời/quyền truy cập rõ ràng.
-**Vì sao đây là anti-pattern cần tránh:** Tự gọi KMS trực tiếp để "tự chế" một kho lưu secret nghĩa là phải tự xây lại toàn bộ lớp quản lý (versioning, quyền truy cập theo IAM, rotation, audit) mà Secrets Manager/Parameter Store đã cung cấp sẵn — tốn công sức, dễ sai sót bảo mật, và không phải best practice AWS khuyến nghị.
+- ❌ Hardcode password trong code, AMI, biến môi trường commit vào git. ✅ Đọc từ Secrets Manager bằng IAM role.
+- ❌ Tự gọi `kms:Encrypt` rồi lưu chuỗi mã hoá trong file cấu hình như một "kho secret". ✅ Dùng Secrets Manager hoặc SecureString.
+- ❌ Cấp `kms:*` trên `*`. ✅ Giới hạn principal, action, `kms:ViaService`.
+- ❌ Gọi `GetSecretValue` mỗi request. ✅ Cache.
+- ❌ Lên lịch xoá key để "dọn dẹp" khi chưa biết còn dữ liệu nào dùng. ✅ Disable trước, theo dõi CloudTrail.
+- ❌ Nghĩ bật rotation KMS là dữ liệu cũ được mã hoá lại. ✅ Không, cần re-encrypt nếu muốn.
 
-## Key takeaways
+## 9. Câu hỏi phỏng vấn
 
-- KMS = quản lý key mã hoá (encryption at rest), không phải kho secret ứng dụng.
-- Secrets Manager = secret + rotation tự động, chi phí cao hơn, mạnh cho database credentials.
-- Parameter Store = cấu hình/tham số, chi phí thấp, SecureString dùng KMS nhưng thiếu rotation mạnh.
-- Least Privilege áp dụng cho quyền đọc key/secret/parameter như mọi resource khác.
+> [!question]- Envelope encryption giải quyết gì?
+> Tránh gửi dữ liệu lớn tới KMS (giới hạn 4 KB, độ trễ, chi phí). Key chính không rời HSM. Thu hồi quyền dùng KMS key là chặn được việc giải data key.
 
-## Checklist tự ôn
+> [!question]- Đổi password database mà không downtime thế nào?
+> Rotation kiểu **alternating users**: hai user DB luân phiên, `AWSCURRENT` trỏ sang user mới sau khi test, kết nối cũ vẫn chạy. Ứng dụng đọc lại secret khi lỗi xác thực. RDS Proxy cũng giúp ẩn việc đổi.
 
-- [ ] Tôi phân biệt được vai trò của KMS so với Secrets Manager/Parameter Store.
-- [ ] Tôi biết khi nào chọn Secrets Manager thay vì Parameter Store.
-- [ ] Tôi hiểu envelope encryption ở mức khái niệm.
-- [ ] Tôi giải thích được sự khác nhau giữa key management và secret lifecycle management.
+> [!question]- Có `AdministratorAccess` mà vẫn bị `AccessDenied` khi decrypt?
+> Key policy không cho phép account hoặc principal, SCP/RCP chặn, hoặc key đang disabled hay chờ xoá.
 
-## Xem tiếp / Liên kết liên quan
+## Tham khảo
 
-- [13-cloudwatch-cloudtrail-config.md](./13-cloudwatch-cloudtrail-config.md)
-- [../04-comparison-guides/06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md)
-- [../03-architecture-patterns/06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md)
-- [../01-foundation/02-iam-basics.md](../01-foundation/02-iam-basics.md)
+- [Rotate AWS KMS keys](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)
+- [Key policies](https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html)
+- [Secrets Manager quotas](https://docs.aws.amazon.com/secretsmanager/latest/userguide/reference_limits.html)
+- [Systems Manager quotas](https://docs.aws.amazon.com/general/latest/gr/ssm.html)
+
+---
+
+← [13. CloudWatch, CloudTrail, Config](./13-cloudwatch-cloudtrail-config.md) · [15. ECS, EKS, Fargate](./15-ecs-eks-fargate.md) →

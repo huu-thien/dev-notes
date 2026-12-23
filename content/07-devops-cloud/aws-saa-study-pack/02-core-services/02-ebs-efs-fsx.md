@@ -1,201 +1,210 @@
-# EBS, EFS, FSx
+---
+title: "EBS, EFS, FSx và instance store"
+status: done
+---
 
-Block storage (EBS), file storage (EFS), và managed file system chuyên biệt (FSx) — ba lựa chọn lưu trữ gắn kèm compute, khác với object storage (S3).
+# EBS, EFS, FSx và instance store
+
+> [!summary] Tóm tắt 30 giây
+> - **EBS**: block storage, gắn vào instance **cùng AZ**. Mặc định chọn `gp3`, cần IOPS cao và bền chọn `io2`.
+> - **EFS**: file system **NFS** co giãn tự động, nhiều AZ, cho **Linux**.
+> - **FSx**: Windows File Server (SMB), Lustre (HPC, ML), NetApp ONTAP, OpenZFS.
+> - **Instance store**: nhanh nhất, **tạm thời**.
+> - Câu hỏi quyết định: **bao nhiêu máy cùng truy cập, bằng giao thức nào**.
 
 ## Mục lục
 
-- [Mục tiêu học](#mục-tiêu-học)
-- [Practical understanding](#practical-understanding)
-- [Exam focus](#exam-focus)
-- [Use cases](#use-cases)
-- [Khi nào nên dùng / không nên dùng](#khi-nào-nên-dùng--không-nên-dùng)
-- [Bảng so sánh nhanh](#bảng-so-sánh-nhanh)
-- [Decision logic](#decision-logic)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
-- [Common traps](#common-traps)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Block, file, object](#1-block-file-object)
+- [2. EBS volume type](#2-ebs-volume-type)
+- [3. Vận hành EBS](#3-vận-hành-ebs)
+- [4. Snapshot](#4-snapshot)
+- [5. Mã hoá EBS](#5-mã-hoá-ebs)
+- [6. Instance store](#6-instance-store)
+- [7. EFS](#7-efs)
+- [8. FSx](#8-fsx)
+- [9. So sánh](#9-so-sánh)
+- [10. Chẩn đoán hiệu năng EBS](#10-chẩn-đoán-hiệu-năng-ebs)
+- [11. Lỗi thường gặp](#11-lỗi-thường-gặp)
+- [12. Câu hỏi phỏng vấn](#12-câu-hỏi-phỏng-vấn)
 
-## Mục tiêu học
+## 1. Block, file, object
 
-- Phân biệt mindset block storage / file storage / shared storage.
-- Biết chọn đúng loại EBS volume, khi nào dùng EFS, khi nào dùng FSx.
-- Nhận diện exam keyword tương ứng với từng dịch vụ.
+| Kiểu | Đơn vị truy cập | Ví dụ AWS | Đặc điểm |
+|---|---|---|---|
+| Block | Block đĩa, OS tự tạo file system | EBS, instance store | Độ trễ thấp, một máy sở hữu |
+| File | File, thư mục qua mạng | EFS, FSx | Nhiều máy chia sẻ |
+| Object | Cả object qua HTTP API | [S3](./03-s3.md) | Quy mô rất lớn |
 
-## Practical understanding
+```mermaid
+flowchart TD
+    A{"Dữ liệu tạm,<br/>tái tạo được?"} -->|"Có, cần nhanh nhất"| IS["Instance store"]
+    A -->|Không| B{"Nhiều máy<br/>cùng đọc ghi?"}
+    B -->|Không| EBS["EBS"]
+    B -->|Có| C{"Giao thức và nhu cầu"}
+    C -->|"Linux NFS đơn giản, co giãn"| EFS["EFS"]
+    C -->|"SMB, Active Directory"| W["FSx for Windows"]
+    C -->|"HPC, ML, nối S3"| L["FSx for Lustre"]
+    C -->|"Đa giao thức, tính năng NetApp"| N["FSx for NetApp ONTAP"]
+    C -->|"Chuyển ZFS, NFS độ trễ thấp"| Z["FSx for OpenZFS"]
+```
 
-### Mindset: Block vs File vs Shared storage
+## 2. EBS volume type
 
-🧠 **Exam mindset:** câu hỏi thực sự đề đang test không phải "dịch vụ nào rẻ hơn" mà là "**access pattern** của workload là gì" — 1 instance cần disk riêng (block), hay nhiều instance cần nhìn thấy cùng 1 tập file (shared file system)? Trả lời đúng câu này gần như chọn được đáp án ngay.
+| Type | Dung lượng | IOPS tối đa | Throughput tối đa | Durability | Boot | Dùng cho |
+|---|---|---|---|---|---|---|
+| **gp3** | 1 GiB - 64 TiB | 80.000 | 2.000 MiB/s | 99,8-99,9% | Có | Mặc định |
+| gp2 | 1 GiB - 16 TiB | 16.000 | 250 MiB/s | 99,8-99,9% | Có | Thế hệ cũ, nên chuyển gp3 |
+| **io2** Block Express | 4 GiB - 64 TiB | 256.000 | 4.000 MiB/s | **99,999%** | Có | Database quan trọng |
+| io1 | 4 GiB - 16 TiB | 64.000 | 1.000 MiB/s | 99,8-99,9% | Có | Cũ, dùng io2 |
+| **st1** (HDD) | 125 GiB - 16 TiB | 500 | 500 MiB/s | 99,8-99,9% | **Không** | Log, big data đọc tuần tự |
+| **sc1** (HDD) | 125 GiB - 16 TiB | 250 | 250 MiB/s | 99,8-99,9% | **Không** | Dữ liệu lạnh, rẻ nhất |
 
-- **Block storage (EBS)**: lưu trữ dạng khối dữ liệu thô, gắn với **1 instance tại 1 thời điểm** (trừ loại multi-attach đặc biệt), giống như một ổ cứng rời gắn vào 1 máy. ✅ Dùng khi mỗi instance cần disk riêng, không chia sẻ. ❌ Không dùng khi nhiều instance cần cùng đọc/ghi 1 tập dữ liệu.
-- **File storage (EFS/FSx)**: cung cấp file system có thể **mount đồng thời từ nhiều instance/AZ**, quản lý theo cấu trúc thư mục/file quen thuộc. ✅ Dùng khi yêu cầu "shared", "concurrent access", "nhiều instance cùng truy cập". ❌ Không dùng khi chỉ 1 instance cần disk hiệu năng cao (dư overhead không cần thiết).
-- **Instance Store**: nhắc lại ngắn — ổ đĩa vật lý gắn trực tiếp host, ephemeral, đã trình bày chi tiết ở [01-ec2.md](./01-ec2.md). ⚠️ Giới hạn tư duy nếu chọn sai: nếu đề cần dữ liệu **sống sót qua việc dừng/khởi động lại instance**, Instance Store luôn sai vì dữ liệu mất khi instance stop.
+Các con số là trần của volume. Instance type cũng có trần EBS riêng: volume mạnh gắn vào máy nhỏ không phát huy được.
 
-### EBS (Elastic Block Store) — volume types mức thi SAA-C03
+> [!note] Số cũ cần sửa
+> Tài liệu cũ ghi gp3 tối đa 16 TiB, 16.000 IOPS, 1.000 MiB/s. AWS đã nâng lên 64 TiB, 80.000 IOPS, 2.000 MiB/s. Câu hỏi thi có thể còn viết theo số cũ, hãy chọn theo **tính chất** của volume.
 
-| Loại | Đặc điểm | Phù hợp |
-|---|---|---|
-| gp3/gp2 (General Purpose SSD) | Cân bằng giá/hiệu năng, IOPS cấu hình độc lập (gp3) | Đa số workload phổ thông, boot volume |
-| io2/io1 (Provisioned IOPS SSD) | IOPS cao, độ trễ thấp, độ bền cao | Database tải cao, ứng dụng cần IOPS ổn định |
-| st1 (Throughput Optimized HDD) | Thông lượng cao, chi phí thấp hơn SSD, không dùng làm boot volume | Big data, log processing |
-| sc1 (Cold HDD) | Chi phí thấp nhất, truy cập ít thường xuyên | Dữ liệu lưu trữ lạnh, ít truy cập |
+**gp3** có baseline 3.000 IOPS và 125 MiB/s, mua thêm IOPS và throughput **độc lập với dung lượng**. **gp2** thì IOPS tỷ lệ dung lượng (3 IOPS/GiB) và burst bằng credit.
 
-> Cần verify lại theo AWS official docs mới nhất — thông số IOPS/throughput cụ thể của từng loại volume thay đổi theo thời gian.
+Cuối 2026 AWS còn có **Adaptive Volumes** (`gp3a`, `io2a`, chỉ trả cho dữ liệu thực dùng) và **volume Multi-AZ** cho gp3/io2 (ghi đồng bộ sang AZ thứ hai, ghi chậm hơn). Kiểm tra Region hỗ trợ trước khi thiết kế.
 
-### EBS volume type — decision logic
+## 3. Vận hành EBS
 
-🧠 **Cách chọn nhanh:** hỏi 2 câu — (1) workload cần **IOPS ổn định/độ trễ thấp** hay **throughput tuần tự lớn**? (2) đây có phải **boot volume** không (st1/sc1 không dùng làm boot volume)?
+- Volume thường nằm trong **một AZ** và chỉ gắn cho instance cùng AZ.
+- **Elastic Volumes**: tăng dung lượng, đổi type, IOPS khi đang chạy (không thu nhỏ được). Sau đó mở rộng partition và file system trong OS.
 
-- ✅ Database production, transactional workload cần IOPS ổn định → io2/io1.
-- ✅ Đa số workload phổ thông, dev/test, boot volume → gp3 (mặc định hợp lý nếu đề không có yêu cầu đặc biệt).
-- ✅ Big data, log processing, đọc/ghi tuần tự lớn, không cần làm boot volume → st1.
-- ⚠️ Nếu đề nhắc "cold data", "rarely accessed", "chi phí thấp nhất" → sc1, nhưng không dùng làm boot volume.
+```bash
+aws ec2 modify-volume --volume-id vol-EXAMPLE --size 200 --volume-type gp3 --iops 6000
+# Trong instance, sau khi modification chuyển sang optimizing
+sudo growpart /dev/nvme0n1 1
+sudo xfs_growfs -d /      # ext4 thì dùng: sudo resize2fs /dev/nvme0n1p1
+```
 
-### EBS Snapshots
+- **Multi-Attach**: chỉ `io1`/`io2`, tối đa 16 instance Nitro cùng AZ. Phải dùng **cluster file system** (GFS2, OCFS2). Gắn ext4 cho hai máy sẽ hỏng dữ liệu.
 
-Bản sao lưu point-in-time của volume, lưu trên S3 (quản lý bởi AWS, không thấy trực tiếp trong S3 console), incremental (chỉ lưu phần thay đổi so với snapshot trước) — dùng để backup, tạo volume mới, hoặc copy sang Region/AZ khác.
+## 4. Snapshot
 
-🧠 **Exam reasoning:** snapshot giải quyết bài toán **backup/restore** và **di chuyển dữ liệu giữa AZ/Region** — nó không phải giải pháp High Availability. Nếu đề cần instance tự động failover khi 1 AZ chết, câu trả lời không phải "restore từ snapshot" (quá chậm, cần thao tác thủ công) mà là kiến trúc Multi-AZ chủ động (xem [08-elb-and-auto-scaling.md](./08-elb-and-auto-scaling.md)).
+- Point-in-time, **incremental**, lưu trên hạ tầng S3 do AWS quản lý (không thấy trong bucket của bạn). Xoá snapshot giữa chuỗi không làm hỏng snapshot khác.
+- Theo **Region**: tạo volume ở bất kỳ AZ nào, copy sang Region hoặc account khác.
+- Snapshot khi đang chạy chỉ đảm bảo crash-consistent. Database nên flush hoặc dùng công cụ application-consistent.
+- Volume tạo từ snapshot nạp block dần từ S3 nên lần đọc đầu chậm. Khắc phục bằng **Fast Snapshot Restore** hoặc đặt tốc độ khởi tạo volume.
+- **Snapshot Archive**: rẻ hơn nhiều, khôi phục mất 24-72 giờ. **Recycle Bin**: giữ snapshot bị xoá nhầm.
+- Tự động hoá bằng **Data Lifecycle Manager** hoặc [AWS Backup](./19-migration-transfer-backup.md).
 
-### Encryption (EBS)
+Snapshot là backup, **không phải HA**: khôi phục cần thời gian.
 
-EBS hỗ trợ **encryption at rest** tích hợp với AWS KMS; volume đã tạo không mã hoá không thể bật mã hoá trực tiếp — phải tạo snapshot rồi copy sang volume mới có mã hoá. Chi tiết KMS xem ở [`14-kms-secrets-manager-parameter-store.md`](./14-kms-secrets-manager-parameter-store.md).
+## 5. Mã hoá EBS
 
-### EFS (Elastic File System)
+Dùng [KMS](./14-kms-secrets-manager-parameter-store.md). Mã hoá dữ liệu trên volume, đường truyền tới instance, và snapshot. Bật **EBS encryption by default** (theo Region).
 
-Managed **NFS file system**, có thể mount đồng thời từ nhiều EC2 instance ở nhiều AZ trong cùng Region, tự động co giãn dung lượng theo dữ liệu thực tế (không cần provision trước dung lượng cố định). Phù hợp workload Linux cần **shared storage**.
+Volume chưa mã hoá **không bật tại chỗ được**:
 
-✅ Dùng khi: "nhiều EC2 Linux cần cùng truy cập 1 thư mục", "content management system", "shared home directory".
-❌ Không dùng khi: workload Windows cần SMB (EFS không hỗ trợ SMB native — đây là bẫy phổ biến), hoặc chỉ 1 instance cần disk hiệu năng cao (EFS có độ trễ cao hơn EBS cho single-instance access pattern).
+```mermaid
+flowchart LR
+    V1["Volume chưa mã hoá"] --> S1["Snapshot"] --> S2["Copy snapshot<br/>kèm KMS key"] --> V2["Volume mới đã mã hoá"]
+```
 
-### FSx
+## 6. Instance store
 
-Managed file system chuyên biệt cho các nhu cầu cụ thể:
+Đĩa NVMe vật lý trên host: IOPS và độ trễ tốt nhất, đã gồm trong giá instance. Reboot thì còn, **stop, hibernate, terminate hoặc hỏng host thì mất**. Dùng cho cache, scratch, buffer, hoặc node của cụm tự replicate (Cassandra, Kafka).
 
-- **FSx for Windows File Server**: file system tương thích SMB protocol, phù hợp ứng dụng Windows cần shared storage, tích hợp Active Directory.
-- **FSx for Lustre**: file system hiệu năng cao cho **High Performance Computing (HPC)**, machine learning, xử lý dữ liệu lớn — tích hợp trực tiếp với S3 để xử lý dữ liệu song song tốc độ cao.
+## 7. EFS
 
-🧠 **FSx for Windows vs FSx for Lustre — keyword nhận diện:**
+- **NFS v4**, mount đồng thời từ rất nhiều EC2, container, Lambda, và on-premises (qua Direct Connect hoặc VPN).
+- Tạo một **mount target** mỗi AZ. Security Group mở TCP **2049**.
+- Không provision dung lượng, trả theo dữ liệu.
+- **Không hỗ trợ Windows** làm client.
 
-| Keyword trong đề | Chọn |
+```bash
+sudo dnf install -y amazon-efs-utils
+sudo mount -t efs -o tls fs-EXAMPLE:/ /mnt/shared
+```
+
+| Trục cấu hình | Lựa chọn |
 |---|---|
-| "Windows", "SMB", "Active Directory", "file share nội bộ .NET" | FSx for Windows File Server |
-| "HPC", "machine learning training", "xử lý dữ liệu song song tốc độ cao", "tích hợp S3 làm nguồn dữ liệu tính toán" | FSx for Lustre |
+| Loại file system | **Regional** (nhiều AZ) hoặc **One Zone** (rẻ hơn, một AZ) |
+| Storage class | Standard, **Infrequent Access**, **Archive**, chuyển tự động bằng lifecycle |
+| Throughput mode | **Elastic** (khuyên dùng), Provisioned (biết trước nhu cầu), Bursting (theo dung lượng) |
+| Performance mode | **General Purpose** (khuyên dùng), Max I/O là thế hệ cũ, độ trễ cao hơn |
 
-## Exam focus
+**Access point** ép user, group và thư mục gốc cho từng ứng dụng. **EFS Replication** sao sang Region khác.
 
-### Must know for exam
+## 8. FSx
 
-- EBS chỉ gắn được với 1 instance tại 1 thời điểm (trừ trường hợp Multi-Attach đặc biệt cho io1/io2) — cần shared storage nhiều instance thì không dùng EBS.
-- EFS dùng cho Linux, hỗ trợ mount nhiều AZ đồng thời.
-- FSx for Windows File Server khi đề nhắc "Windows" + "SMB" + "Active Directory".
-- FSx for Lustre khi đề nhắc "HPC" + "machine learning" + xử lý dữ liệu lớn tốc độ cao.
-- Snapshot là incremental, lưu trên S3 nhưng không thao tác trực tiếp qua S3 API.
-
-### Important
-
-- gp3 tách rời cấu hình IOPS/throughput khỏi dung lượng — linh hoạt hơn gp2.
-- st1/sc1 không dùng làm boot volume.
-
-### Nice to know
-
-- Chi tiết throughput/IOPS chính xác của từng loại volume — không cần nhớ số tuyệt đối cho kỳ thi.
-
-## Use cases
-
-- **EBS**: boot volume cho EC2, database volume cần IOPS ổn định (io2), log storage giá rẻ (st1).
-- **EFS**: content management system chạy trên nhiều EC2 Linux cần chung 1 file system, home directory dùng chung.
-- **FSx for Windows**: ứng dụng .NET/Windows cần file share nội bộ dùng SMB.
-- **FSx for Lustre**: training model machine learning trên tập dữ liệu lớn lưu ở S3, xử lý video rendering song song.
-
-## Khi nào nên dùng / không nên dùng
-
-| Nhu cầu | Nên dùng | Không nên dùng |
-|---|---|---|
-| Boot volume / database cần IOPS cao, chỉ 1 instance | EBS (gp3/io2) | EFS (overhead không cần thiết) |
-| Nhiều EC2 Linux cần cùng truy cập 1 file system | EFS | EBS (không mount đa instance được) |
-| Ứng dụng Windows cần SMB file share | FSx for Windows File Server | EFS (không hỗ trợ SMB native) |
-| Xử lý dữ liệu lớn tốc độ cao tích hợp S3 (HPC/ML) | FSx for Lustre | EBS/EFS (không tối ưu cho khối lượng tính toán song song lớn) |
-| Dữ liệu tạm thời, cần tốc độ cực cao, chấp nhận mất khi dừng instance | Instance Store | EBS (nếu cần tốc độ tối đa và không cần bền vững) |
-
-## Bảng so sánh nhanh
-
-| Tiêu chí | EBS | EFS | FSx | Instance Store |
+| | Windows File Server | Lustre | NetApp ONTAP | OpenZFS |
 |---|---|---|---|---|
-| Loại storage | Block | File (NFS) | File (SMB/Lustre) | Block (ephemeral) |
-| Gắn nhiều instance cùng lúc | Không (trừ Multi-Attach) | Có | Có | Không |
-| Đa AZ | Cần snapshot/replicate thủ công | Có, native | Tuỳ loại (Windows: Multi-AZ có; Lustre: theo cấu hình) | Không |
-| Bền vững khi instance dừng | Có | Có | Có | Không (mất dữ liệu) |
-| Use case điển hình | Boot volume, database | Shared Linux storage | Windows SMB / HPC-ML | Cache tạm, buffer tốc độ cao |
+| Giao thức | SMB | Lustre (client Linux) | NFS, SMB, iSCSI, NVMe | NFS |
+| Multi-AZ | Có | Không (một AZ) | Có | Có |
+| Nổi bật | Active Directory, DFS, quyền NTFS | Throughput cực lớn, liên kết S3 | Tiering sang capacity pool, dedup, SnapMirror, FlexClone | Snapshot, clone |
+| Từ khoá | "Windows", "SMB", "AD" | "HPC", "ML training", "S3" | "đang dùng NetApp", "NFS và SMB cùng lúc" | "đang dùng ZFS" |
 
-## Decision logic
+**Lustre deployment**: **Scratch** (không replicate, rẻ, cho job ngắn) và **Persistent** (replicate trong AZ). Liên kết S3 bucket: file xuất hiện từ object, nạp khi cần, ghi kết quả về S3.
 
-| Câu hỏi cần trả lời | ✅ Keyword nghĩ ngay tới | ⚠️ Keyword nên loại |
+Ngoài ra, **S3 Files** (từ 4/2026) cho phép mount một S3 bucket qua NFS, xem [S3](./03-s3.md). Đề SAA-C03 về "shared POSIX file system" vẫn hướng tới EFS hoặc FSx.
+
+## 9. So sánh
+
+| Tiêu chí | Instance store | EBS | EFS | FSx |
+|---|---|---|---|---|
+| Sống sau khi stop | Không | Có | Có | Có (Lustre scratch không bảo đảm khi phần cứng hỏng) |
+| Nhiều máy | Không | Chỉ Multi-Attach | Có | Có |
+| Đa AZ | Không | Snapshot hoặc volume Multi-AZ | Regional | Tuỳ loại |
+| Dung lượng | Cố định theo type | Provision trước | Tự co giãn | Provision (ONTAP có tier co giãn) |
+
+Xem thêm [S3 vs EBS vs EFS vs FSx](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
+
+## 10. Chẩn đoán hiệu năng EBS
+
+Ba con số liên quan nhau: **throughput = IOPS × kích thước I/O**.
+
+```js
+const mibPerSec = (iops, ioKiB) => (iops * ioKiB) / 1024;
+console.log(mibPerSec(3000, 16));  // 46.875 -> gp3 baseline, I/O 16 KiB: trần là IOPS
+console.log(mibPerSec(3000, 256)); // 750    -> vượt 125 MiB/s: trần là throughput
+```
+
+| Triệu chứng | Metric hoặc kiểm tra | Hướng xử lý |
 |---|---|---|
-| Chỉ 1 instance cần disk, cần IOPS ổn định | "database volume", "boot volume", "low latency single instance" → EBS io2/gp3 | "multiple instances", "shared" → loại EBS thường |
-| Nhiều EC2 Linux cần chung 1 thư mục | "shared file system", "multiple EC2 Linux", "concurrent access" → EFS | "Windows", "SMB" → loại EFS |
-| Ứng dụng Windows cần file share | "Windows", "SMB", "Active Directory" → FSx for Windows | "Linux", "NFS" → loại FSx for Windows |
-| Xử lý dữ liệu lớn/HPC/ML tích hợp S3 | "HPC", "machine learning", "parallel processing", "tích hợp S3 tốc độ cao" → FSx for Lustre | workload thông thường không cần tính toán song song → loại Lustre |
-| Dữ liệu tạm, cần tốc độ cực cao, chấp nhận mất | "temporary cache", "buffer", "chấp nhận mất khi instance dừng" → Instance Store | "phải bền vững", "persist sau khi stop/terminate" → loại Instance Store |
+| Latency cao khi tải lớn | `VolumeQueueLength` cao, IOPS chạm trần | Tăng IOPS |
+| Đọc tuần tự chậm | Throughput chạm trần | Tăng throughput, hoặc st1 cho log lớn |
+| Volume còn dư mà vẫn chậm | Trần EBS của instance | Đổi instance type lớn hơn |
+| `gp2` chậm định kỳ | `BurstBalance` về 0 | Chuyển `gp3` |
+| Chậm ngay sau restore | Block đang nạp từ snapshot | Fast Snapshot Restore |
 
-## Anti-patterns / lựa chọn sai thường gặp
+Cần nhiều hơn một volume thì ghép **RAID 0** (tăng hiệu năng, hỏng một volume là mất cả) trong OS.
 
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Dùng EBS cho workload nhiều instance cùng truy cập 1 file system | EBS cũng là "storage được gắn vào EC2" nên nghe như dùng được | EBS chỉ attach 1 instance tại 1 thời điểm (trừ Multi-Attach io1/io2 rất hẹp use case) — không phải shared file system, sẽ không cho phép nhiều instance đọc/ghi đồng thời như yêu cầu |
-| ❌ Dùng EFS cho workload Windows cần SMB | EFS cũng là "managed file storage" nên nghe như dùng chung được cho mọi hệ điều hành | EFS chỉ hỗ trợ giao thức **NFS** (Linux), không hỗ trợ SMB native — Windows cần FSx for Windows File Server |
-| ❌ Dùng Instance Store cho dữ liệu cần persistence (database, file quan trọng) | Instance Store rất nhanh nên nghe hấp dẫn cho "high performance storage" | Instance Store là ephemeral — dữ liệu **mất hoàn toàn** khi instance stop/terminate/di chuyển host, không phù hợp với bất kỳ yêu cầu "durable"/"persist" nào |
-| ❌ Chọn loại storage chỉ dựa trên từ khoá "storage" mà không xét access pattern | Đề có chữ "storage" khiến người học nghĩ ngay tới S3/EBS mà không phân tích kỹ | Từ "storage" không nói lên access pattern — phải hỏi "1 instance hay nhiều instance", "cần shared hay không" mới chọn đúng giữa EBS/EFS/FSx/S3 |
+## 11. Lỗi thường gặp
 
-## Common traps
+| ❌ Sai | ✅ Đúng |
+|---|---|
+| Một EBS volume cho nhiều AZ | Dùng EFS, FSx, hoặc replicate |
+| EFS cho Windows | FSx for Windows |
+| Chọn st1/sc1 làm boot volume | Boot phải là SSD |
+| Database trên instance store không có bản sao | EBS io2/gp3 |
+| Tăng IOPS volume mà máy vẫn chậm | Kiểm tra trần EBS của instance, metric `VolumeQueueLength` |
+| Xoá instance là hết phí đĩa | Volume phụ có thể còn lại, rà volume `available` |
 
-### ⚠️ Trap: dùng EBS khi cần nhiều instance cùng truy cập 1 file system
-EBS chỉ gắn 1 instance (thông thường) — đề bài yêu cầu "shared access từ nhiều instance" luôn trỏ tới EFS hoặc FSx, không phải EBS.
+## 12. Câu hỏi phỏng vấn
 
-### ⚠️ Trap: nhầm EFS dùng được cho Windows
-EFS dùng giao thức NFS, dành cho Linux. Ứng dụng Windows cần SMB → phải là FSx for Windows File Server.
+> [!question]- Chuyển volume sang AZ khác thế nào?
+> Snapshot rồi tạo volume mới từ snapshot ở AZ đích.
 
-### ⚠️ Trap: nghĩ snapshot EBS là full backup mỗi lần
-Snapshot là **incremental** — chỉ lưu phần thay đổi so với snapshot gần nhất, giúp tiết kiệm chi phí lưu trữ.
+> [!question]- gp3 hay io2?
+> gp3 đủ cho đa số. io2 khi cần độ trễ dưới mili giây ổn định, hơn 80.000 IOPS, durability 99,999% hoặc Multi-Attach.
 
-## Mini scenarios
+> [!question]- Web farm Linux cần chung thư mục upload?
+> EFS. Nhưng nếu chỉ là file upload/download, để thẳng S3 thường rẻ và đơn giản hơn.
 
-🧪 **Scenario 1 — Shared file system nhiều AZ**
+> [!question]- Snapshot incremental thì xoá bản đầu có mất dữ liệu không?
+> Không. AWS giữ lại block mà snapshot sau còn tham chiếu.
 
-**Tình huống:** Một ứng dụng chạy trên nhiều EC2 Linux instance ở 2 AZ khác nhau, cần truy cập chung một thư mục dữ liệu và tự động mở rộng dung lượng khi dữ liệu tăng.
-**Đáp án đúng:** Sử dụng Amazon EFS, mount vào các EC2 instance ở cả 2 AZ.
-**Vì sao:** Yêu cầu shared access nhiều instance/nhiều AZ + tự động co giãn dung lượng là đặc trưng của EFS — EBS không đáp ứng được (chỉ gắn 1 instance, phải provision dung lượng cố định).
+## Tham khảo
 
-🧪 **Scenario 2 — HPC training job tích hợp S3**
+- [EBS volume types](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volume-types.html)
+- [EBS snapshots](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-snapshots.html)
+- [EFS performance](https://docs.aws.amazon.com/efs/latest/ug/performance.html)
+- [FSx for NetApp ONTAP](https://docs.aws.amazon.com/fsx/latest/ONTAPGuide/what-is-fsx-ontap.html)
 
-**Tình huống:** Đội Data Science cần chạy training job machine learning trên tập dữ liệu vài trăm TB đang lưu ở S3, đòi hỏi throughput đọc/ghi cực cao và xử lý song song trên nhiều compute node.
-**Đáp án đúng:** Dùng FSx for Lustre, liên kết trực tiếp với S3 bucket chứa dữ liệu để load/sync dữ liệu tốc độ cao.
-**Vì sao:** Đây đúng use case cốt lõi của FSx for Lustre — file system hiệu năng cao tích hợp sẵn với S3 cho khối lượng tính toán song song lớn; EFS/EBS không được thiết kế cho throughput/IOPS ở quy mô HPC này.
+---
 
-🧪 **Scenario 3 — Anti-pattern: dùng Instance Store cho database production**
-
-**Tình huống:** Một đội kỹ sư chọn Instance Store cho volume chứa database production vì "Instance Store nhanh nhất, giảm chi phí so với EBS io2".
-**Đáp án đúng:** Nên dùng EBS (io2 hoặc gp3 tuỳ mức IOPS cần) làm volume cho database, không dùng Instance Store.
-**Vì sao đây là anti-pattern cần tránh:** Instance Store là ephemeral — nếu instance bị stop, terminate, hoặc di chuyển sang host vật lý khác (do AWS maintenance), toàn bộ dữ liệu trên Instance Store **mất vĩnh viễn**. Một database production luôn cần storage bền vững (durable), việc chọn Instance Store để "tiết kiệm chi phí" đổi lấy rủi ro mất dữ liệu hoàn toàn không tương xứng.
-
-## Key takeaways
-
-- EBS = block storage, 1 instance, cần snapshot để backup/di chuyển.
-- EFS = file storage cho Linux, shared multi-AZ, tự co giãn dung lượng.
-- FSx = file storage chuyên biệt: Windows File Server (SMB) hoặc Lustre (HPC/ML tích hợp S3).
-- Instance Store nhanh nhất nhưng ephemeral, không dùng cho dữ liệu cần Durability.
-
-## Checklist tự ôn
-
-- [ ] Tôi chọn đúng loại EBS volume cho ít nhất 3 tình huống khác nhau (boot, database IOPS cao, log giá rẻ).
-- [ ] Tôi phân biệt được khi nào dùng EFS và khi nào dùng FSx (Windows vs Lustre).
-- [ ] Tôi giải thích được vì sao EBS không phù hợp cho shared access nhiều instance.
-
-## Xem tiếp / Liên kết liên quan
-
-- [01-ec2.md](./01-ec2.md)
-- [03-s3.md](./03-s3.md)
-- [14-kms-secrets-manager-parameter-store.md](./14-kms-secrets-manager-parameter-store.md)
-- [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md)
+[← EC2](./01-ec2.md) | [S3 →](./03-s3.md)

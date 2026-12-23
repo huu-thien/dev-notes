@@ -1,137 +1,267 @@
-# Lambda vs ECS/Fargate vs EC2
+---
+title: "Lambda vs ECS, EKS, Fargate vs EC2"
+status: done
+---
 
-So sánh 3 lựa chọn compute để chọn đúng đáp án theo đặc điểm workload: event-driven, containerized, hay full control VM.
+# Lambda vs ECS vs EC2
 
-## Mục tiêu học
+Đọc sau [EC2](../02-core-services/01-ec2.md) và [Lambda](../02-core-services/09-lambda.md).
 
-- Phân biệt event-driven compute (Lambda), containerized service (ECS/Fargate), và VM truyền thống (EC2).
-- Biết khi nào Lambda không phù hợp và cần chuyển sang container/EC2.
-- Tránh bẫy "serverless luôn là lựa chọn tốt nhất".
+> [!summary] Tóm tắt 30 giây
+> - **Lambda**: chạy code theo sự kiện, trả tiền theo lần gọi và thời gian chạy. Function thường timeout tối đa **30 phút**.
+> - **ECS, EKS**: orchestrator cho container. **Fargate** là capacity không cần quản server, dùng được cho cả ECS và EKS.
+> - **EC2**: toàn quyền OS, GPU hay phần cứng đặc thù, license theo host.
+> - ECS và Fargate không phải hai lựa chọn ngang hàng: ECS là "ai điều phối", Fargate là "chạy trên đâu".
 
-## Khi nào nên đọc file này
+## Mục lục
 
-Sau khi đã đọc [`../02-core-services/01-ec2.md`](../02-core-services/01-ec2.md) và [`../02-core-services/09-lambda.md`](../02-core-services/09-lambda.md). ECS/Fargate chưa có lesson riêng trong study pack (nhắc ở mức đủ so sánh, sẽ mở rộng ở phần sau nếu cần).
+- [Bảng so sánh nhanh](#bảng-so-sánh-nhanh)
+- [Trách nhiệm vận hành](#trách-nhiệm-vận-hành)
+- [Lambda: các giới hạn quyết định](#lambda-các-giới-hạn-quyết-định)
+- [Scaling](#scaling)
+- [Chi phí và mô hình mua](#chi-phí-và-mô-hình-mua)
+- [Khi nào chọn cái nào](#khi-nào-chọn-cái-nào)
+- [Ví dụ hoàn chỉnh](#ví-dụ-hoàn-chỉnh)
+- [Must know for exam](#must-know-for-exam)
+- [Common traps](#common-traps)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Mini scenario](#mini-scenario)
+- [Key takeaways](#key-takeaways)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
 ## Bảng so sánh nhanh
 
-| Tiêu chí | Lambda | ECS/Fargate | EC2 |
+| Tiêu chí | Lambda | Container trên Fargate | EC2 |
 |---|---|---|---|
-| Mô hình | Event-driven, function-as-a-service | Container orchestration (ECS) + serverless container compute (Fargate) | Virtual machine truyền thống |
-| Quản lý OS/server | Không (AWS quản lý hoàn toàn) | Không với Fargate; ECS trên EC2 vẫn cần quản lý instance | Có (khách hàng quản lý OS, patching) |
-| Thời gian chạy tối đa | Giới hạn (theo timeout cấu hình, tối đa vài phút) | Không giới hạn (chạy dài hạn liên tục) | Không giới hạn |
-| Scaling | Tự động theo số lượng invocation song song | Tự động theo task/service scaling policy | Auto Scaling Group (cần cấu hình) |
-| Kiểm soát môi trường | Thấp (runtime AWS quản lý) | Trung bình-cao (kiểm soát container image) | Cao nhất (toàn quyền OS) |
-| Ops overhead | Thấp nhất | Trung bình | Cao nhất |
+| Đơn vị triển khai | Function (zip hoặc image) | Task hoặc pod | Instance |
+| Bạn quản | Code | Image, task definition | OS, patch, scaling |
+| Thời gian chạy | Tối đa 30 phút | Không giới hạn | Không giới hạn |
+| Kích thước tối đa | 10.240 MB memory | 32 vCPU, 244 GB | Tới hàng trăm vCPU |
+| Tính tiền | Request + GB-giây | vCPU và memory theo giây | Instance theo giây hoặc giờ |
 
-## So sánh theo tiêu chí ra đề thi
+> [!warning] "Lambda tối đa 15 phút" đã lỗi thời
+> Giới hạn hiện tại là 1.800 giây (30 phút). Đề soạn trước thay đổi có thể vẫn coi 15 phút là mốc. Gặp job vài giờ thì loại Lambda function thường trong mọi trường hợp.
 
-- **Workload event-driven, ngắn hạn, traffic không liên tục** → Lambda.
-- **Ứng dụng đã đóng gói dạng container, cần chạy dài hạn nhưng không muốn quản lý server** → Fargate.
-- **Cần kiểm soát container orchestration chi tiết, có sẵn EC2 capacity muốn tận dụng** → ECS trên EC2.
-- **Cần toàn quyền kiểm soát OS, cài đặt phần mềm đặc thù, hoặc workload chạy liên tục dài hạn không phù hợp container** → EC2.
+## Trách nhiệm vận hành
 
-🧠 **Bài toán cốt lõi mỗi lựa chọn giải quyết:** Lambda giải quyết "chạy code phản ứng theo sự kiện, ngắn hạn, không cần quản lý gì phía dưới". ECS/Fargate giải quyết "ứng dụng đã đóng gói dạng container, cần chạy ổn định/dài hạn, muốn giảm gánh nặng quản lý hạ tầng nhưng vẫn cần kiểm soát runtime nhiều hơn Lambda". EC2 giải quyết "cần toàn quyền OS/kernel, hoặc workload không phù hợp với 2 mô hình trên". Ranh giới quyết định thực sự nằm ở 3 trục: **thời gian chạy** (ngắn hạn vs dài hạn), **tính stateful** (stateless vs cần giữ state cục bộ), và **mức độ kiểm soát cần thiết** (không cần vs cần toàn quyền OS) — không nằm ở "cái nào mới/serverless hơn".
+```mermaid
+flowchart LR
+  ec2["EC2: bạn lo OS, runtime, scaling"] --> ecsec2["ECS trên EC2: bạn lo instance và container"]
+  ecsec2 --> mi["ECS Managed Instances: AWS lo instance trên EC2 của bạn"]
+  mi --> fg["Fargate: bạn lo container"]
+  fg --> la["Lambda: bạn lo code"]
+```
 
-## Keyword nhận diện trong đề
+Càng sang phải, càng ít việc vận hành và ít quyền kiểm soát.
 
-| Keyword trong đề | Compute gợi ý |
+### Lựa chọn cho container
+
+| Lựa chọn | Khi nào |
 |---|---|
-| "event-driven", "run code without provisioning servers", "short-lived function" | Lambda |
-| "containerized application", "microservices", "no server management for containers" | Fargate |
-| "container orchestration with existing EC2 capacity" | ECS on EC2 |
-| "full control over OS", "long-running process", "custom kernel/software" | EC2 |
+| ECS + Fargate | Mặc định cho microservice trên AWS, ít vận hành |
+| ECS + EC2 | Cần GPU, daemon, instance type đặc thù, tận dụng Reserved capacity |
+| ECS Managed Instances | Cần khả năng của EC2 nhưng không muốn tự quản fleet |
+| ECS Express Mode | Đưa web app hoặc API từ image lên nhanh: tự tạo Fargate service, ALB, HTTPS, auto scaling |
+| EKS | Đã dùng Kubernetes, cần portability và hệ sinh thái K8s |
 
-## Khi nào chọn A / B / C
+**AWS App Runner** đã đóng với khách hàng mới từ 30/04/2026, hướng thay thế là ECS Express Mode.
 
-- Chọn **Lambda** khi: xử lý event ngắn hạn (vài giây tới vài phút), không cần giữ state giữa các lần gọi, tích hợp trực tiếp với S3/EventBridge/API Gateway/SQS.
-- Chọn **ECS/Fargate** khi: ứng dụng đã container hoá, cần chạy liên tục dài hạn nhưng muốn giảm gánh nặng quản lý server (Fargate) hoặc tận dụng EC2 sẵn có (ECS on EC2).
-- Chọn **EC2** khi: cần toàn quyền OS, phần mềm đặc thù không container hoá được, hoặc workload không phù hợp mô hình event-driven/container.
+## Lambda: các giới hạn quyết định
 
-| Tín hiệu trong đề | Dẫn tới |
+| Giới hạn | Giá trị |
 |---|---|
-| 🧠 "triggered by an event", "run for a few seconds", "no server management at all" | Lambda |
-| 🧠 "containerized microservices", "long-running service", "no EC2 to manage" | Fargate |
-| 🧠 "container orchestration", "existing EC2 reserved capacity to utilize" | ECS on EC2 |
-| ⚠️ "runs longer than 15 minutes", "requires persistent local state", "custom OS-level configuration" | Loại Lambda ngay, xét ECS/Fargate hoặc EC2 |
-| ⚠️ "needs full control over the operating system/kernel" | Loại Lambda và Fargate, chọn EC2 (hoặc ECS on EC2 nếu cần orchestration) |
+| Timeout | 1.800 giây |
+| Memory (CPU tỉ lệ theo memory) | 128 MB tới 10.240 MB |
+| `/tmp` | 512 MB tới 10.240 MB |
+| Payload đồng bộ, bất đồng bộ | 6 MB, 1 MB |
+| Response streaming | Tới 200 MB |
+| Concurrency mặc định mỗi account mỗi Region | 1.000 (xin tăng được) |
 
-## Khi nào không nên chọn
+- **Cold start**: tạo execution environment mới. Giảm bằng **Provisioned Concurrency**, **SnapStart** (Java, Python, .NET), gói nhỏ.
+- **Reserved concurrency**: vừa bảo đảm vừa giới hạn một function, bảo vệ database phía sau.
+- Mở rộng mới: **Durable Functions** (workflow dài có checkpoint), **Lambda Managed Instances** (chạy trên EC2 của bạn do Lambda quản). Workflow nhiều bước trong đề SAA thường trả lời bằng **Step Functions**.
 
-- Không chọn Lambda cho workload chạy dài liên tục (vượt giới hạn timeout) hoặc cần giữ state cục bộ giữa các request.
-- Không chọn EC2 chỉ vì "quen thuộc" nếu ứng dụng đã container hoá và không cần kiểm soát OS sâu — Fargate thường giảm ops overhead hơn.
-- Không chọn "serverless" (Lambda) mặc định cho mọi bài toán compute — cold start, giới hạn thời gian chạy, và giới hạn tài nguyên là các ràng buộc thực tế cần cân nhắc.
+## Scaling
 
-### Why-not reasoning: vì sao đáp án "nghe hợp lý" vẫn sai
+| | Cơ chế | Tốc độ |
+|---|---|---|
+| Lambda | Mỗi request đồng thời một environment | Rất nhanh, 1.000 environment mỗi 10 giây mỗi function |
+| ECS, Fargate | Service Auto Scaling (target tracking, step, scheduled) | Chờ khởi động task |
+| EC2 | Auto Scaling Group + Launch Template | Chậm nhất, giảm bằng warm pool, AMI dựng sẵn |
 
-- **"Lambda serverless nên luôn chọn để giảm ops effort tối đa"** nghe hợp lý vì giảm ops effort đúng là mục tiêu chung, nhưng sai nếu workload chạy dài hạn (vượt timeout tối đa) hoặc cần giữ state — Lambda **không đáp ứng được functional requirement**, dù "possible" về mặt lý thuyết cho phần việc ngắn, nó không phải "best answer" cho toàn bộ workload dài hạn.
-- **"EC2 kiểm soát nhiều hơn nên luôn là lựa chọn an toàn/tốt nhất"** nghe hợp lý vì "kiểm soát nhiều hơn" nghe như linh hoạt hơn, nhưng sai vì đề thi thường test khả năng **giảm ops effort khi không cần thiết phải kiểm soát sâu** — nếu ứng dụng đã container hoá và không cần custom OS, chọn EC2 là tăng ops burden không cần thiết so với Fargate.
-- **"ECS/Fargate luôn đúng khi ứng dụng là container"** nghe hợp lý, nhưng nếu đề mô tả rõ workload thực chất ngắn hạn, event-driven (VD: xử lý ảnh khi upload S3), Lambda vẫn là best answer dù có thể đóng gói thành container — chọn ECS/Fargate trong trường hợp này là "possible" nhưng tốn kém/phức tạp hơn không cần thiết.
+**Launch Configuration** đã lỗi thời, dùng Launch Template.
 
-## Trade-offs
+## Chi phí và mô hình mua
 
-| Lựa chọn | Đánh đổi |
+| Mô hình | Áp dụng | Ý chính |
+|---|---|---|
+| On-Demand | EC2, Fargate, Lambda | Không cam kết |
+| Compute Savings Plans | EC2, Fargate, Lambda | Cam kết $/giờ 1 hoặc 3 năm, linh hoạt nhất |
+| EC2 Instance Savings Plans, Reserved Instances | EC2 | Giảm sâu hơn, kém linh hoạt hơn |
+| Spot | EC2, Fargate Spot (ECS) | Rẻ tới khoảng 90%, có thể bị thu hồi (EC2 báo trước 2 phút) |
+
+- Lambda rẻ khi tải thưa hoặc thất thường. Tải cao đều 24/7 thì Fargate hoặc EC2 thường rẻ hơn.
+- Batch job chịu gián đoạn: **AWS Batch** trên Spot.
+
+## Khi nào chọn cái nào
+
+```mermaid
+flowchart TD
+  a{"Cần toàn quyền OS, license theo host, phần cứng đặc thù?"} -->|"Có"| e["EC2"]
+  a -->|"Không"| b{"Đã đóng gói container hoặc chạy lâu hơn 30 phút?"}
+  b -->|"Không, chạy ngắn theo sự kiện"| l["Lambda"]
+  b -->|"Có"| c{"Đang dùng Kubernetes?"}
+  c -->|"Có"| k["EKS"]
+  c -->|"Không"| d{"Muốn quản instance?"}
+  d -->|"Không"| f["ECS trên Fargate"]
+  d -->|"Có"| ec["ECS trên EC2"]
+```
+
+| Tín hiệu trong đề | Chọn |
 |---|---|
-| Lambda | Ops overhead thấp nhất, scale tự động nhưng giới hạn thời gian chạy và ít kiểm soát môi trường |
-| Fargate | Không quản lý server nhưng vẫn phải quản lý container image, chi phí per-task có thể cao hơn EC2 tối ưu |
-| ECS on EC2 | Kiểm soát tốt hơn Fargate, tận dụng EC2 sẵn có nhưng vẫn cần quản lý patching/scaling instance |
-| EC2 | Toàn quyền kiểm soát nhưng ops overhead cao nhất (OS, scaling, patching) |
+| "resize ảnh khi upload", "vài giây", "idle phần lớn thời gian" | Lambda |
+| "đã có Docker image", "không quản server" | ECS Fargate |
+| "Kubernetes", "giữ manifest hiện có" | EKS |
+| "batch hàng nghìn job, chịu gián đoạn, rẻ nhất" | AWS Batch + Spot |
+| "upload code, AWS lo ALB và ASG, vẫn chỉnh được EC2" | Elastic Beanstalk |
+| "kernel module, BYOL theo socket" | EC2, Dedicated Host |
 
-## Anti-patterns / lựa chọn sai thường gặp
+## Ví dụ hoàn chỉnh
 
-| Anti-pattern | Vì sao người học hay nhầm | Hậu quả | Cách loại nhanh trong đề |
-|---|---|---|---|
-| ❌ Chọn Lambda cho workload chạy dài/stateful "vì serverless nghe hiện đại" | "Serverless" tạo cảm giác luôn là lựa chọn tối ưu nhất | Vượt giới hạn timeout, mất state giữa các lần gọi, phải tự dựng cơ chế lưu state ngoài (tăng phức tạp thay vì giảm) | Thấy "long-running", "maintain session state locally", "process takes hours" → loại Lambda |
-| ❌ Chọn EC2 khi managed/container option phù hợp hơn | Cảm giác "kiểm soát nhiều hơn = an toàn/đúng hơn" | Tăng ops overhead không cần thiết (patching, scaling thủ công) khi Fargate/ECS đã đáp ứng đủ yêu cầu | Thấy "already containerized", "minimize server management" mà không có yêu cầu custom OS → chọn Fargate thay vì EC2 |
-| ❌ Chọn ECS/Fargate khi đề bài thực chất chỉ cần Lambda | Container "nghe kỹ thuật hơn/chuyên nghiệp hơn" cho các bài toán quen thuộc | Tăng độ phức tạp vận hành (viết Dockerfile, quản lý task definition) không cần thiết cho workload event-driven đơn giản | Thấy "triggered by S3 upload", "short execution", "no need to manage container lifecycle" → chọn Lambda |
-| ❌ Đánh đồng "control nhiều hơn" với "best answer" | Tư duy "càng kiểm soát càng tốt" phổ biến ở người quen vận hành truyền thống | Chọn giải pháp phức tạp/tốn ops effort hơn mức cần thiết, không đúng tinh thần "MOST operationally efficient" của đề SAA-C03 | Luôn đối chiếu yêu cầu thực tế (có cần custom OS/kernel không) trước khi ưu tiên "kiểm soát nhiều" |
+### Lambda xử lý S3 event
+
+```python
+import os
+import urllib.parse
+import boto3
+
+s3 = boto3.client("s3")
+TARGET = os.environ["TARGET_BUCKET"]
+
+def handler(event, context):
+    for record in event["Records"]:
+        bucket = record["s3"]["bucket"]["name"]
+        key = urllib.parse.unquote_plus(record["s3"]["object"]["key"])
+        s3.copy_object(
+            Bucket=TARGET,
+            Key=f"processed/{key}",
+            CopySource={"Bucket": bucket, "Key": key},
+        )
+```
+
+`TARGET` phải khác bucket nguồn (hoặc lọc prefix), nếu không function tự kích hoạt lại chính nó.
+
+### Task definition tối thiểu cho Fargate
+
+```json
+{
+  "family": "orders-api",
+  "requiresCompatibilities": ["FARGATE"],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::111122223333:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::111122223333:role/orders-api-task",
+  "containerDefinitions": [
+    {
+      "name": "api",
+      "image": "111122223333.dkr.ecr.ap-southeast-1.amazonaws.com/orders:1.4.0",
+      "portMappings": [{ "containerPort": 3000 }]
+    }
+  ]
+}
+```
+
+- **Execution role**: ECS dùng để pull image, ghi log, lấy secret.
+- **Task role**: code trong container dùng để gọi AWS API.
+
+Account ID là giá trị giả, cấu hình chưa được chạy thử.
+
+## Must know for exam
+
+- "Least operational overhead" + container → Fargate.
+- Job dài hơn giới hạn Lambda → container hoặc Batch hoặc Step Functions chia nhỏ.
+- Spot cho workload chịu lỗi, không dùng cho database đơn lẻ.
+- Stateless + ELB + Auto Scaling cho web tier.
+
+### Important
+
+- Lambda trong VPC muốn ra Internet cần NAT gateway (subnet public không cấp public IP cho ENI của Lambda).
+- Fargate task dùng EBS hoặc EFS cho storage.
+- Placement group: cluster (độ trễ thấp), spread (tách phần cứng), partition (Kafka, HDFS).
+
+### Nice to know
+
+- Graviton (ARM64) cho giá trên hiệu năng tốt hơn ở cả Lambda, Fargate, EC2.
 
 ## Common traps
 
-### ⚠️ Trap: nghĩ serverless (Lambda) luôn là lựa chọn tốt nhất
-Lambda không phù hợp cho workload chạy dài, cần giữ state, hoặc cần tài nguyên/thời gian vượt giới hạn cấu hình — trong các trường hợp này ECS/Fargate hoặc EC2 mới là đáp án đúng.
+### Trap: serverless luôn rẻ nhất
+Đúng với tải thưa. Với tải đều và cao, trả theo request có thể đắt hơn instance đã cam kết.
 
-### ⚠️ Trap: Lambda vs EC2/container options
-Đề thi hay mô tả workload dài hạn/stateful nhưng thí sinh vẫn chọn Lambda vì nghĩ "serverless rẻ hơn" — cần đối chiếu đúng đặc điểm thời gian chạy và tính stateful trước khi chọn.
+### Trap: Fargate là đối thủ của ECS
+Fargate là capacity cho ECS hoặc EKS.
 
-### ⚠️ Trap: nhầm ECS và Fargate là một
-ECS là dịch vụ container orchestration; Fargate là launch type serverless cho ECS (và EKS) — có thể chạy ECS trên EC2 (tự quản lý instance) hoặc trên Fargate (không quản lý instance).
+### Trap: Lambda scale vô hạn
+Bị giới hạn bởi concurrency quota, và có thể làm sập database hoặc API phía sau.
 
-## Mini scenarios
+## Lỗi thường gặp
 
-🧪 **Scenario 1 — Ứng dụng video container hoá chạy liên tục**
+- ❌ Mở connection database bên trong handler. ✅ Khai báo ngoài handler, dùng RDS Proxy.
+- ❌ Lưu session trên RAM của instance sau ALB. ✅ Đưa session ra ElastiCache hoặc DynamoDB.
+- ❌ Gộp quyền ứng dụng vào execution role. ✅ Tách task role theo least privilege.
+- ❌ Đặt IAM access key trong AMI hoặc image. ✅ Dùng instance profile, task role, execution role.
 
-**Tình huống:** Ứng dụng xử lý video cần chạy liên tục 24/7, đã được đóng gói dạng container, đội vận hành muốn giảm tối đa công sức quản lý server.
-**Đáp án đúng:** Amazon ECS với Fargate launch type.
-**Vì sao:** Ứng dụng đã container hoá và cần chạy liên tục dài hạn — vượt quá giới hạn thời gian chạy của Lambda; Fargate loại bỏ nhu cầu quản lý EC2 instance so với ECS on EC2 hoặc EC2 trực tiếp.
+## Mini scenario
 
-🧪 **Scenario 2 — Xử lý ảnh khi upload lên S3**
+**Tình huống:** Job ETL chạy 3 giờ mỗi đêm, chịu được chạy lại, cần chi phí thấp.
+**Đáp án đúng:** AWS Batch trên Spot (EC2 hoặc Fargate).
+**Vì sao:** Vượt giới hạn Lambda. Batch lo hàng đợi job và retry, Spot giảm giá.
 
-**Tình huống:** Mỗi khi người dùng upload ảnh lên S3, hệ thống cần tự động resize ảnh thành 3 kích thước khác nhau, thời gian xử lý mỗi ảnh khoảng 5-10 giây, tần suất upload không đều (có lúc rất nhiều, có lúc không có).
-**Đáp án đúng:** AWS Lambda được trigger trực tiếp bởi sự kiện S3 upload.
-**Vì sao:** Thời gian xử lý ngắn (trong giới hạn timeout), tần suất không đều phù hợp với scale tự động của Lambda, và tích hợp event trực tiếp với S3 là use case điển hình — dùng ECS/Fargate hay EC2 cho bài toán này sẽ tốn ops effort không cần thiết (phải tự quản lý scaling/idle capacity).
-
-🧪 **Scenario 3 — Anti-pattern: chọn Lambda cho batch job xử lý dữ liệu nhiều giờ**
-
-**Tình huống:** Một đội kỹ sư đề xuất dùng Lambda để chạy batch job phân tích dữ liệu lớn mất khoảng 2-3 giờ mỗi lần, với lý do "Lambda serverless, không cần quản lý server, tiết kiệm chi phí".
-**Đáp án đúng:** ECS/Fargate (hoặc EC2 nếu cần kiểm soát sâu hơn) chạy task theo lịch hoặc theo trigger, phù hợp với thời gian xử lý dài.
-**Vì sao đây là anti-pattern cần tránh:** Lambda có giới hạn thời gian chạy tối đa chỉ vài phút (tối đa 15 phút) — batch job 2-3 giờ vượt xa giới hạn này, về mặt kỹ thuật Lambda **không thể** chạy hết tác vụ chứ không chỉ là "kém tối ưu"; đây là ví dụ điển hình của việc chọn "serverless" chỉ vì tên gọi mà không đối chiếu ràng buộc kỹ thuật thực tế.
+**Tình huống:** API có tải gần 0 phần lớn ngày, thỉnh thoảng tăng vọt, mỗi request dưới 1 giây, đội nhỏ.
+**Đáp án đúng:** API Gateway + Lambda.
+**Vì sao:** Không trả tiền khi rảnh và không phải quản capacity.
 
 ## Key takeaways
 
-- Lambda phù hợp event-driven, ngắn hạn, ops overhead thấp nhất nhưng có giới hạn thời gian chạy.
-- Fargate/ECS phù hợp ứng dụng container hoá cần chạy dài hạn, cân bằng giữa kiểm soát và ops overhead.
-- EC2 phù hợp khi cần toàn quyền OS hoặc workload không phù hợp container/event-driven.
-- "Serverless" không phải luôn là lựa chọn tốt nhất — phải khớp với đặc điểm workload thực tế.
+- Chọn theo thời gian chạy, hình thức đóng gói, mức kiểm soát, hình dạng tải.
+- Tách câu hỏi orchestrator và capacity.
+- Giới hạn Lambda đã tăng, kiểm tra lại số trước khi trả lời.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Cold start là gì, giảm thế nào?
+> Thời gian tạo environment và chạy phần khởi tạo cho request đầu. Giảm bằng Provisioned Concurrency, SnapStart, giảm dependency, tăng memory.
+
+> [!question]- Khi nào chuyển từ Lambda sang container?
+> Tải cao đều làm chi phí Lambda vượt container, cần chạy quá 30 phút, cần connection lâu dài hoặc kiểm soát runtime.
+
+> [!question]- ECS hay EKS?
+> ECS đơn giản, tích hợp AWS sâu, không phí control plane. EKS khi đội đã có kỹ năng Kubernetes hoặc cần chạy đa môi trường, đổi lại phí cluster và việc nâng cấp version.
+
+> [!question]- Làm sao dùng Spot an toàn cho web tier?
+> Auto Scaling Group mixed instances: một phần On-Demand làm nền, phần còn lại Spot trên nhiều instance type và AZ, xử lý thông báo thu hồi và connection draining.
 
 ## Checklist tự ôn
 
-- [ ] Tôi chọn đúng compute cho ít nhất 3 kịch bản khác nhau.
-- [ ] Tôi phân biệt được ECS và Fargate.
-- [ ] Tôi biết ít nhất 2 lý do Lambda không phù hợp cho một workload cụ thể.
+- [ ] Nhớ timeout, memory, payload, concurrency của Lambda.
+- [ ] Phân biệt execution role và task role.
+- [ ] Chọn mô hình mua cho tải đều, tải thất thường, batch.
+
+## Tham khảo
+
+- [Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- [Fargate task definitions](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html)
+- [ECS Managed Instances](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ManagedInstances.html)
+- [AWS service availability changes](https://aws.amazon.com/about-aws/whats-new/2026/03/aws-service-availability)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [../02-core-services/01-ec2.md](../02-core-services/01-ec2.md)
-- [../02-core-services/09-lambda.md](../02-core-services/09-lambda.md)
-- [../03-architecture-patterns/03-scalability.md](../03-architecture-patterns/03-scalability.md)
-- [README.md](./README.md)
+- [Docker concepts](../../docker/01-docker-concepts.md)
+- [Kubernetes](../../kubernetes/01-k8s.md)
+- [Cost Optimization](../03-architecture-patterns/05-cost-optimization.md)
+
+← [SQS vs SNS vs EventBridge](./03-sqs-vs-sns-vs-eventbridge.md) · [CloudFront vs Route 53 vs Global Accelerator](./05-cloudfront-vs-route53-vs-global-accelerator.md) →

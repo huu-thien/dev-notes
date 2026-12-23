@@ -1,192 +1,312 @@
+---
+title: AWS Lambda
+status: done
+---
+
 # AWS Lambda
 
-Event-driven, serverless compute — chạy code theo sự kiện mà không cần quản lý server, tự động scale theo số lượng sự kiện.
+> [!summary] Tóm tắt 30 giây
+> - Serverless compute chạy theo event; trả theo request và thời gian chạy.
+> - Giới hạn (12/2026): timeout **30 phút** (trước đây 15), memory 128 MB–10.240 MB (CPU tỉ lệ theo memory), `/tmp` tới 10 GB, payload sync 6 MB / async 1 MB, concurrency mặc định **1.000 mỗi Region**.
+> - 3 kiểu gọi: **synchronous**, **asynchronous** (tự retry 2 lần), **event source mapping** (Lambda poll SQS, Kinesis, DynamoDB Streams...).
+> - Mọi kiểu đều có thể chạy trùng → code phải **idempotent**.
+> - Cold start: **SnapStart** (Java, Python, .NET) hoặc **provisioned concurrency**.
 
 ## Mục lục
 
 - [Mục tiêu học](#mục-tiêu-học)
-- [Practical understanding](#practical-understanding)
-- [Decision logic](#decision-logic)
+- [Execution environment](#execution-environment)
+- [Giới hạn cần nhớ](#giới-hạn-cần-nhớ)
+- [Ba kiểu invocation](#ba-kiểu-invocation)
+- [Concurrency](#concurrency)
+- [Cold start](#cold-start)
+- [Lambda trong VPC và database](#lambda-trong-vpc-và-database)
+- [Đóng gói, version và triển khai](#đóng-gói-version-và-triển-khai)
+- [Ví dụ: xử lý SQS idempotent](#ví-dụ-xử-lý-sqs-idempotent)
+- [Các biến thể mới](#các-biến-thể-mới)
+- [Chọn compute nào](#chọn-compute-nào)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
 - [Exam focus](#exam-focus)
-- [Use cases](#use-cases)
-- [Khi nào nên dùng / không nên dùng](#khi-nào-nên-dùng--không-nên-dùng)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
-- [Common traps](#common-traps)
 - [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 - [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
 
 ## Mục tiêu học
 
-- Hiểu event-driven compute mindset và tính chất stateless của Lambda execution.
-- Nắm giới hạn quan trọng: timeout, concurrency, cold start.
-- Biết khi nào Lambda phù hợp hơn EC2/container, và ngược lại.
+- Hiểu vòng đời execution environment và hệ quả (state, cold start).
+- Biết retry/lỗi của từng kiểu invocation.
+- Tính concurrency và dùng reserved/provisioned đúng chỗ.
 
-## Practical understanding
+## Execution environment
 
-### Lambda là gì — Event-driven compute mindset
+```mermaid
+sequenceDiagram
+  participant E as Event
+  participant L as Lambda service
+  participant X as Execution environment
+  E->>L: invoke
+  L->>X: Init (tai code, khoi dong runtime, chay code ngoai handler)
+  L->>X: Invoke handler
+  X-->>L: response
+  Note over X: dong bang, co the tai su dung
+  E->>L: invoke tiep
+  L->>X: Invoke handler (warm)
+```
 
-**AWS Lambda** chạy code (function) để phản ứng lại một **sự kiện** (event) — không có server nào cố định để bạn quản lý, AWS tự động cấp phát môi trường thực thi khi có sự kiện xảy ra và tự động scale số lượng instance chạy song song theo số lượng sự kiện đồng thời. Đây là compute phù hợp nhất cho kiến trúc **event-driven**.
+- Một environment xử lý **một request tại một thời điểm** (trừ Managed Instances).
+- Code ngoài handler chạy lúc Init và được dùng lại khi warm → đặt SDK client, connection, config ở đó.
+- Không được dựa vào memory hay `/tmp` để giữ state giữa các lần gọi.
+- Thời gian Init của function on-demand được tính phí (từ 08/2025), nên package gọn là tiết kiệm thật.
 
-🧠 **Exam mindset:** Lambda giải quyết bài toán "chạy một đơn vị xử lý ngắn, phản ứng lại sự kiện, không muốn quản lý hạ tầng". Nó **không** phải "câu trả lời mặc định cho mọi backend hiện đại" — nếu đề mô tả một hệ thống backend đầy đủ nhiều thành phần phối hợp phức tạp, Lambda chỉ là 1 mảnh ghép (compute layer cho từng xử lý cụ thể), không phải toàn bộ kiến trúc.
+```javascript
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 
-### Triggers phổ biến
+const db = new DynamoDBClient({}); // Init: dùng lại khi warm
 
-Lambda có thể được kích hoạt bởi nhiều nguồn: S3 (object created/deleted), API Gateway (HTTP request), EventBridge (scheduled/event rule), SQS (message trong queue), DynamoDB Streams, SNS, và nhiều service khác.
+export const handler = async (event, context) => {
+  console.log("request", context.awsRequestId);
+  return { statusCode: 200, body: "ok" };
+};
+```
 
-### Stateless Execution Mindset
+## Giới hạn cần nhớ
 
-Mỗi lần Lambda function chạy, môi trường thực thi **không đảm bảo giữ lại trạng thái** từ lần chạy trước (trừ khi tận dụng cơ chế "warm start" tái sử dụng container, nhưng đây là chi tiết vận hành, không nên dựa vào để lưu trạng thái quan trọng). Dữ liệu cần lưu bền vững phải ghi ra service khác (S3, DynamoDB, RDS...) — không lưu trong bộ nhớ/local disk của function và kỳ vọng tồn tại lâu dài.
+| Tài nguyên | Giá trị |
+|---|---|
+| Timeout | Tối đa 1.800 s (30 phút); mặc định 3 s |
+| Memory | 128–10.240 MB; 1.769 MB ≈ 1 vCPU |
+| `/tmp` | 512 MB–10.240 MB |
+| Payload | Sync 6 MB mỗi chiều; async 1 MB; response streaming 200 MB |
+| Package | zip 50 MB (upload trực tiếp), 250 MB giải nén; container image 10 GB |
+| Layers | 5 mỗi function |
+| Environment variables | 4 KB tổng |
+| Concurrency | 1.000 mỗi Region (tăng được); account mới thấp hơn |
+| Tốc độ scale | +1.000 environment mỗi 10 giây, mỗi function |
 
-- ✅ Thiết kế đúng: mỗi lần gọi function tự lấy state cần thiết từ service bên ngoài (DynamoDB, S3...) và ghi kết quả ra đó.
-- ❌ Thiết kế sai: giữ biến đếm/cache quan trọng trong bộ nhớ function và kỳ vọng nó tồn tại xuyên suốt nhiều lần gọi — warm start có thể giữ lại nhưng **không đảm bảo**, cold start sẽ mất hoàn toàn.
+> Nhiều câu hỏi và tài liệu cũ vẫn ghi timeout 15 phút. Quy tắc làm đề: việc kéo dài hàng giờ → không phải một invocation Lambda thường (chọn ECS/Fargate, AWS Batch, hoặc Step Functions chia nhỏ).
 
-### Timeout, Concurrency, Cold Start (mức exam-relevant)
+Kiến trúc: `x86_64` hoặc `arm64` (Graviton, giá trên hiệu năng tốt hơn). Tăng memory thường làm function chạy nhanh hơn, đôi khi **rẻ hơn** — đo bằng AWS Lambda Power Tuning.
 
-- **Timeout**: mỗi function có giới hạn thời gian chạy tối đa (có thể cấu hình, nhưng có trần tối đa) — Lambda **không phù hợp cho workload chạy dài** vượt quá giới hạn này.
-- **Concurrency**: số lượng instance function có thể chạy đồng thời; có thể giới hạn (reserved concurrency) để tránh 1 function chiếm hết tài nguyên tài khoản, hoặc đặt provisioned concurrency để giữ sẵn môi trường "ấm" cho các ứng dụng nhạy cảm với độ trễ.
-- **Cold Start**: độ trễ phát sinh khi Lambda phải khởi tạo môi trường thực thi mới (container mới) cho lần gọi đầu tiên hoặc khi tăng đột biến concurrency — đây là **trade-off**, không phải lúc nào cũng là vấn đề chặn triển khai; có thể giảm bằng provisioned concurrency nếu ứng dụng nhạy cảm với latency.
+## Ba kiểu invocation
 
-> Cần verify lại theo AWS official docs mới nhất — giới hạn timeout/concurrency cụ thể có thể thay đổi theo thời gian.
+| | Synchronous | Asynchronous | Event source mapping |
+|---|---|---|---|
+| Ví dụ | API Gateway, ALB, Function URL, SDK | S3, SNS, EventBridge | SQS, Kinesis, DynamoDB Streams, MSK, Amazon MQ |
+| Ai retry | Caller | Lambda: thêm 2 lần (chờ 1 rồi 2 phút) | Theo nguồn |
+| Lỗi cuối đi đâu | Trả về caller | On-failure destination hoặc DLQ | SQS DLQ; stream: on-failure destination |
+| Payload | 6 MB | 1 MB | Theo batch |
 
-🧠 **Exam reasoning:** khi đề đưa "yêu cầu độ trễ cực thấp, ổn định" làm ràng buộc chính, câu hỏi thật sự đang test là bạn có biết **provisioned concurrency** giải quyết được cold start hay không — không phải "loại Lambda vì có cold start". Chỉ loại Lambda hoàn toàn khi ràng buộc là **thời gian chạy vượt giới hạn timeout** hoặc **cần giữ trạng thái/kết nối liên tục**, đó mới là giới hạn cấu trúc, không thể khắc phục bằng cấu hình.
+**Async:** event vào hàng đợi nội bộ. Bị throttle hoặc lỗi hệ thống thì Lambda thử lại tới **6 giờ** (backoff 1 s → 5 phút). Cấu hình được số lần retry (0–2) và max event age. **Destinations** (on-success/on-failure) giàu thông tin hơn DLQ.
 
-### Layers (mức đúng scope)
+**SQS:**
 
-**Lambda Layers** cho phép đóng gói thư viện/dependency dùng chung giữa nhiều function thành 1 package riêng, tránh phải nhúng lại cùng 1 thư viện vào từng function — giúp giảm kích thước deployment package của từng function và dễ quản lý version dependency chung.
+- Visibility timeout của queue ≥ **6 lần** function timeout (cộng batch window).
+- Batch: standard tới 10.000, FIFO tới 10. Lỗi một message thì **cả batch** quay lại — bật **ReportBatchItemFailures**.
+- DLQ đặt ở **queue**, `maxReceiveCount` ≥ 5.
+- **Maximum concurrency** của mapping để không nuốt hết concurrency; **provisioned mode** khi cần scale nhanh.
 
-### Integration với S3 / EventBridge / API Gateway / SQS
+**Stream (Kinesis, DynamoDB):** xử lý theo thứ tự trong shard; một record lỗi có thể **chặn cả shard** — dùng bisect batch, maximum retry/age, on-failure destination. **Event filtering** loại event không cần trước khi invoke.
 
-- **S3 → Lambda**: xử lý ngay khi có object mới (resize ảnh, quét virus, ETL).
-- **EventBridge → Lambda**: chạy theo lịch (cron) hoặc phản ứng sự kiện từ AWS service khác.
-- **API Gateway → Lambda**: xây dựng REST/HTTP API serverless (chi tiết ở [10-api-gateway.md](./10-api-gateway.md)).
-- **SQS → Lambda**: xử lý message trong queue theo batch, Lambda tự động poll queue.
+## Concurrency
 
-🧠 **Integration pattern mindset:** mỗi integration mang một đặc tính invocation khác nhau đáng lưu ý — S3/SNS là async (fire-and-forget, có retry), API Gateway là sync (caller chờ phản hồi trực tiếp, lỗi phải trả về ngay), SQS là poll-based với khả năng xử lý theo batch (nhiều message 1 lần gọi function). Đề thi hay kiểm tra việc chọn đúng integration theo yêu cầu về độ trễ phản hồi và khả năng chịu lỗi.
+```
+Concurrency = request mỗi giây × thời gian xử lý trung bình (giây)
+```
 
-### Async vs Sync Invocation, Retry (mức đủ thi)
+5.000 rps × 0,2 s = **1.000** environment đồng thời.
 
-- **Synchronous invocation** (VD: từ API Gateway): caller chờ kết quả trả về trực tiếp, lỗi phải được xử lý ngay bởi caller.
-- **Asynchronous invocation** (VD: từ S3 event): Lambda tự động retry một số lần nếu function lỗi, và có thể cấu hình **Dead-Letter Queue (DLQ)** hoặc **on-failure destination** để không mất sự kiện lỗi.
-
-Vì Lambda có thể retry, hàm xử lý nên được thiết kế **idempotent** (gọi nhiều lần cùng input cho cùng kết quả, không gây side-effect trùng lặp) — retry không tự động đảm bảo idempotency, đây là trách nhiệm thiết kế của người viết function.
-
-- ✅ Idempotent đúng cách: dùng ID giao dịch/message duy nhất để kiểm tra "đã xử lý chưa" trước khi thực hiện side-effect (VD: check trước khi ghi vào DynamoDB, dùng conditional write).
-- ❌ Vi phạm idempotency: cộng dồn số dư tài khoản trực tiếp mỗi lần function chạy mà không kiểm tra đã xử lý giao dịch đó chưa — retry sẽ cộng nhiều lần cho cùng 1 giao dịch.
-
-## Decision logic
-
-| Câu hỏi cần trả lời | 🧠 Keyword nghĩ ngay tới Lambda | ⚠️ Keyword nên loại Lambda |
+| | Reserved concurrency | Provisioned concurrency |
 |---|---|---|
-| Thời gian xử lý mỗi tác vụ? | "xử lý nhanh", "vài giây tới vài phút" | "chạy hàng giờ/không giới hạn", "batch job cực dài" |
-| Tính chất trigger? | "phản ứng sự kiện", "khi có file mới/API request/message" | "tiến trình nền chạy liên tục chờ sẵn" |
-| Yêu cầu trạng thái? | "mỗi request độc lập, không cần nhớ context giữa các lần gọi" | "cần giữ kết nối lâu dài" (VD: WebSocket server), "cần trạng thái cục bộ ổn định" |
-| Kiểm soát hạ tầng? | "không muốn quản lý OS/patching" | "cần custom runtime/OS/kernel đặc thù" |
-| Độ trễ yêu cầu? | "chấp nhận trade-off cold start, có thể dùng provisioned concurrency" | (hiếm khi là lý do loại hoàn toàn — chỉ cân nhắc thêm cấu hình) |
+| Làm gì | Giữ riêng **và** giới hạn trần cho function | Khởi tạo sẵn environment |
+| Giảm cold start | Không | Có |
+| Phí | Không | Có |
+
+- Function không reserved chia nhau phần còn lại; luôn phải chừa ít nhất 100 unreserved.
+- Reserved = 0 → tắt function (dùng khẩn cấp).
+- Ngoài concurrency còn trần **request/giây = 10 × concurrency quota**: hàm 20 ms vẫn có thể bị throttle.
+- Vượt trần → `429 TooManyRequestsException`.
+- Provisioned concurrency auto scale được theo lịch hoặc utilization.
+
+## Cold start
+
+| Cách giảm | Ghi chú |
+|---|---|
+| Package nhỏ, ít dependency, init lười | Luôn làm trước |
+| Tăng memory (thêm CPU khi init) | Đơn giản |
+| **SnapStart** | Java 11+, Python 3.12+, .NET 8+; snapshot sau init. Không đi cùng provisioned concurrency, EFS, `/tmp` > 512 MB. Java không tính thêm; Python/.NET có phí cache và restore. Chỉ trên version đã publish |
+| **Provisioned concurrency** | Khi cần độ trễ ổn định hai chữ số mili giây |
+
+Với SnapStart, giá trị ngẫu nhiên, ID duy nhất, connection tạo lúc init bị sao chép sang nhiều environment — phải tạo lại sau restore.
+
+## Lambda trong VPC và database
+
+- Mặc định function ở mạng do Lambda quản lý: gọi được Internet và AWS API, **không** vào được resource private.
+- Gắn VPC (subnet + SG) để vào RDS/ElastiCache. Khi đó muốn ra Internet cần **NAT Gateway** ở private subnet (đặt function vào public subnet **không** cho nó public IP). Gọi S3/DynamoDB qua Gateway Endpoint — xem [VPC](./06-vpc.md).
+- RDS: dùng [RDS Proxy](./04-rds-aurora.md#rds-proxy).
+- File dùng chung/model lớn: mount **EFS** (hoặc S3 Files).
+
+Quyền: **execution role** (function được làm gì) khác **resource-based policy** (ai được invoke). Bí mật lấy từ [Secrets Manager / Parameter Store](./14-kms-secrets-manager-parameter-store.md), không để plaintext trong env var.
+
+## Đóng gói, version và triển khai
+
+- Runtime hỗ trợ gồm Node.js, Python, Java, .NET, Ruby, và OS-only (`provided.al2023`) cho Go, Rust. Kiểm tra bảng deprecation trước khi chọn.
+- **Version** bất biến; **alias** trỏ tới version, chia trọng số được → canary, rollback tức thì. CodeDeploy tự động hoá việc này.
+- IaC: **AWS SAM**, CloudFormation, CDK, Terraform.
+- **Function URL**: HTTPS endpoint đơn giản, auth IAM hoặc public. **Lambda@Edge / CloudFront Functions** chạy logic ở edge.
+
+```yaml
+Resources:
+  ResizeFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: nodejs24.x
+      Handler: index.handler
+      Timeout: 60
+      MemorySize: 1024
+      Events:
+        Upload:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt UploadQueue.Arn
+            FunctionResponseTypes: [ReportBatchItemFailures]
+```
+
+Quan sát: log vào CloudWatch Logs (nên JSON), metric `Errors`, `Throttles`, `Duration`, `ConcurrentExecutions`, `IteratorAge`; trace bằng X-Ray/OpenTelemetry.
+
+## Ví dụ: xử lý SQS idempotent
+
+```javascript
+import { DynamoDBClient, PutItemCommand } from "@aws-sdk/client-dynamodb";
+const db = new DynamoDBClient({});
+
+export const handler = async (event) => {
+  const batchItemFailures = [];
+  for (const record of event.Records) {
+    const { paymentId, amount } = JSON.parse(record.body);
+    try {
+      await db.send(new PutItemCommand({
+        TableName: process.env.TABLE,
+        Item: { PK: { S: `PAY#${paymentId}` }, amount: { N: String(amount) } },
+        ConditionExpression: "attribute_not_exists(PK)",
+      }));
+    } catch (error) {
+      if (error.name === "ConditionalCheckFailedException") continue; // đã xử lý
+      console.error(error);
+      batchItemFailures.push({ itemIdentifier: record.messageId });
+    }
+  }
+  return { batchItemFailures };
+};
+```
+
+Khi side effect nằm ngoài DynamoDB (gọi cổng thanh toán), cần lưu trạng thái `IN_PROGRESS`/`DONE` hoặc truyền idempotency key cho bên thứ ba. Powertools for AWS Lambda có sẵn utility này.
+
+## Các biến thể mới
+
+| Tính năng | Giải quyết | Ghi chú |
+|---|---|---|
+| **Durable functions** | Workflow nhiều bước ngay trong code, chạy tới **1 năm**, chờ không tốn compute | Checkpoint/replay; code giữa các step phải deterministic. So với [Step Functions](./11-sqs-sns-eventbridge.md): gắn chặt code vs điều phối trực quan nhiều service |
+| **Lambda Managed Instances** | Chạy function trên EC2 trong account, giá kiểu EC2, một environment xử lý đồng thời nhiều request | Async/event source tới 90 phút |
+| **Lambda MicroVMs** | Môi trường cô lập chạy tới 8 giờ | Ví dụ chạy code do AI sinh |
+| **Lambda Web Functions** | Chạy web server HTTP serverless | Mới ra cuối 2026 |
+
+Các tính năng này rất mới, chưa nên giả định đề thi hỏi tới.
+
+## Chọn compute nào
+
+| Tiêu chí | Lambda | ECS/EKS trên Fargate | EC2 |
+|---|---|---|---|
+| Quản lý server | Không | Không | Có |
+| Thời gian chạy | ≤ 30 phút mỗi invocation | Không giới hạn | Không giới hạn |
+| Scale về 0 | Có | Được với ECS service desired 0 | Được, chậm |
+| Tải đều 24/7 lớn | Thường đắt hơn | Hợp | Rẻ nhất khi tối ưu |
+| Kiểm soát OS, GPU | Hạn chế | Trung bình | Đầy đủ |
+
+Xem [Lambda vs ECS vs EC2](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md) và [ECS, EKS, Fargate](./15-ecs-eks-fargate.md).
+
+## Lỗi thường gặp
+
+❌ Function ghi vào chính bucket/queue kích hoạt nó → vòng lặp vô hạn.
+✅ Tách bucket/prefix (Lambda có phát hiện loop cho một số nguồn, đừng dựa vào nó).
+
+❌ Lambda gọi Lambda đồng bộ để nối chuỗi.
+✅ SQS, Step Functions, hoặc durable functions.
+
+❌ Visibility timeout bằng function timeout.
+✅ Gấp 6 lần.
+
+❌ Gắn VPC rồi hỏi vì sao không ra Internet.
+✅ NAT Gateway hoặc VPC Endpoint.
+
+❌ Nghĩ reserved concurrency làm hết cold start.
+✅ Đó là việc của provisioned concurrency/SnapStart.
+
+❌ Lambda tự gọi mình liên tục làm worker nền.
+✅ Event source mapping, hoặc ECS/Fargate.
 
 ## Exam focus
 
 ### Must know for exam
 
-- Lambda phù hợp cho workload ngắn hạn, event-driven, không cần quản lý server — không phù hợp cho tiến trình chạy liên tục/dài hạn hoặc cần giữ trạng thái cục bộ lâu dài.
-- Cold start là trade-off có thể giảm bằng provisioned concurrency, không phải lý do loại bỏ Lambda hoàn toàn khi có yêu cầu độ trễ thấp.
-- Retry cơ chế bất đồng bộ của Lambda yêu cầu function được thiết kế idempotent để tránh xử lý trùng lặp gây lỗi dữ liệu.
-- Reserved concurrency giới hạn số instance đồng thời của 1 function để bảo vệ tài nguyên chung của tài khoản.
+- Stateless, event-driven; không hợp job quá dài hay giữ kết nối lâu.
+- Sync vs async vs poll; DLQ/destination.
+- Reserved (giới hạn/bảo đảm) vs provisioned (làm ấm).
+- Lambda + RDS → RDS Proxy; Lambda trong VPC → NAT/endpoint.
 
 ### Important
 
-- Lambda Layers giúp chia sẻ dependency chung giữa nhiều function, giảm trùng lặp code.
-- DLQ/on-failure destination giúp không mất sự kiện khi function liên tục lỗi ở invocation bất đồng bộ.
+- CPU theo memory, layers, alias canary, SnapStart.
 
 ### Nice to know
 
-- Chi tiết runtime cụ thể (Node.js, Python, Java...) và cách đóng gói deployment package — không trọng tâm cho SAA-C03.
-
-## Use cases
-
-- Resize ảnh tự động khi upload lên S3.
-- Xử lý API backend serverless kết hợp API Gateway.
-- Xử lý batch message từ SQS mà không cần duy trì server chờ sẵn.
-- Chạy tác vụ định kỳ (dọn dẹp, tổng hợp báo cáo) qua EventBridge schedule.
-
-## Khi nào nên dùng / không nên dùng
-
-### Khi nào Lambda phù hợp hơn EC2/container
-
-| Tiêu chí | Lambda phù hợp hơn khi |
-|---|---|
-| Thời gian chạy | Tác vụ ngắn hạn, trong giới hạn timeout |
-| Tần suất/tải | Sự kiện không liên tục, tải biến động mạnh, muốn trả tiền theo request thực tế |
-| Vận hành | Muốn không quản lý server/OS/patching |
-
-### Khi nào EC2/container phù hợp hơn Lambda
-
-| Tiêu chí | EC2/ECS/Fargate phù hợp hơn khi |
-|---|---|
-| Thời gian chạy | Tiến trình chạy liên tục, dài hạn, vượt giới hạn timeout của Lambda |
-| Trạng thái | Ứng dụng cần giữ trạng thái cục bộ ổn định, kết nối lâu dài (VD: WebSocket server liên tục) |
-| Kiểm soát runtime | Cần custom OS/runtime đặc thù không hỗ trợ trên Lambda |
-
-Chi tiết so sánh đầy đủ EC2 vs ECS/Fargate vs Lambda xem ở [`../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md`](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
-
-## Anti-patterns / lựa chọn sai thường gặp
-
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Dùng Lambda cho workload chạy dài/stateful (worker xử lý liên tục, giữ kết nối WebSocket) | "Serverless" nghe như luôn tốt hơn quản lý server | Lambda có giới hạn timeout cứng và không giữ trạng thái đáng tin cậy giữa các lần gọi — workload cần chạy liên tục/giữ session phải dùng EC2/ECS/Fargate |
-| ❌ Nhầm Lambda là "câu trả lời full backend architecture" cho mọi hệ thống | Lambda xuất hiện ở rất nhiều pattern nên dễ nghĩ nó thay thế toàn bộ kiến trúc | Lambda chỉ là compute layer cho từng đơn vị xử lý sự kiện — hệ thống thực tế vẫn cần API Gateway, database, queue... phối hợp; đề thi mô tả kiến trúc tổng thể, không phải "chỉ cần Lambda" |
-| ❌ Bỏ qua idempotency/retry behavior khi thiết kế function xử lý giao dịch | Tập trung vào logic nghiệp vụ chính, quên rằng Lambda có thể retry | Invocation bất đồng bộ có thể gọi lại function nhiều lần khi lỗi — nếu không thiết kế idempotent, dữ liệu bị xử lý trùng (VD: gửi email 2 lần, trừ tiền 2 lần) |
-| ❌ Chọn Lambda chỉ vì nó "nghe serverless, hiện đại" mà không xét đặc tính workload | Xu hướng ưu tiên serverless trong thiết kế hiện đại | Nếu workload không mang tính event-driven/ngắn hạn, ép dùng Lambda tạo ra kiến trúc phức tạp không cần thiết (chia nhỏ tác vụ dài thành nhiều lần gọi, dùng Step Functions để điều phối) trong khi EC2/ECS đơn giản hơn nhiều cho trường hợp đó |
-
-## Common traps
-
-### ⚠️ Trap: dùng Lambda cho tiến trình chạy liên tục/dài hạn
-Lambda có giới hạn timeout cứng — không phù hợp cho worker chạy vô hạn hoặc job xử lý cực dài; các trường hợp này nên dùng EC2, ECS/Fargate, hoặc chia nhỏ tác vụ.
-
-### ⚠️ Trap: nghĩ cold start luôn là blocker phải tránh bằng mọi giá
-Cold start là trade-off, không phải lỗi thiết kế — với ứng dụng nhạy cảm latency có thể dùng provisioned concurrency; với đa số workload, cold start chỉ ảnh hưởng lần gọi đầu/tăng đột biến, không đáng để loại bỏ Lambda hoàn toàn.
-
-### ⚠️ Trap: giả định Lambda tự động đảm bảo idempotency khi retry
-Lambda có thể gọi lại function nhiều lần khi lỗi ở invocation bất đồng bộ — nếu logic xử lý không idempotent (VD: cộng tiền 2 lần cho cùng 1 giao dịch), retry sẽ gây lỗi dữ liệu nghiêm trọng.
+- Durable functions, Managed Instances, MicroVMs, Web Functions.
 
 ## Mini scenarios
 
-🧪 **Scenario 1 — Xử lý ảnh event-driven, tải biến động**
+**Tình huống:** Upload ảnh lên S3 cần tạo thumbnail, tải rất giật.
+**Đáp án đúng:** S3 event → (SQS) → Lambda.
+**Vì sao:** Event-driven, scale theo số file; SQS làm đệm và cho phép retry/DLQ.
 
-**Tình huống:** Hệ thống cần xử lý ảnh ngay khi người dùng upload lên S3 (resize, tạo thumbnail), tải xử lý biến động mạnh theo giờ, muốn tối ưu chi phí và không cần duy trì server chờ sẵn.
-**Đáp án đúng:** Cấu hình S3 event notification trigger Lambda function xử lý resize ảnh.
-**Vì sao:** Đây là bài toán event-driven, tải biến động, tác vụ ngắn — đúng đặc trưng Lambda; dùng EC2 chờ sẵn sẽ lãng phí tài nguyên khi không có upload.
+**Tình huống:** API thanh toán dùng Java, giờ cao điểm p99 vọt do cold start.
+**Đáp án đúng:** SnapStart; nếu cần độ trễ chặt hơn thì provisioned concurrency.
+**Vì sao:** Giải quyết init mà vẫn giữ serverless.
 
-🧪 **Scenario 2 — API backend cần độ trễ ổn định cho traffic quan trọng**
+**Tình huống:** Một function xử lý hàng loạt làm API quan trọng bị throttle.
+**Đáp án đúng:** Đặt reserved concurrency cho API, hoặc giới hạn concurrency của function batch.
+**Vì sao:** Cả account dùng chung pool.
 
-**Tình huống:** Một API thanh toán được gọi bởi ứng dụng mobile, cần xử lý qua Lambda phía sau API Gateway, nhưng đội vận hành lo ngại cold start gây trễ phản hồi cho một số request quan trọng vào giờ cao điểm.
-**Đáp án đúng:** Bật **Provisioned Concurrency** cho function xử lý API thanh toán, giữ sẵn môi trường "ấm" để tránh cold start ảnh hưởng tới trải nghiệm người dùng ở giờ cao điểm.
-**Vì sao:** Đây đúng là trường hợp cold start ảnh hưởng thật (latency-sensitive), nhưng vẫn nên khắc phục bằng cấu hình (Provisioned Concurrency) thay vì loại bỏ Lambda — vẫn giữ được lợi ích serverless/auto-scale trong khi giải quyết đúng vấn đề cụ thể.
+**Tình huống:** Job ETL chạy 3 giờ.
+**Đáp án đúng:** AWS Batch hoặc ECS/Fargate.
+**Vì sao:** Vượt timeout của một invocation.
 
-🧪 **Scenario 3 — Anti-pattern: dùng Lambda làm worker nền chạy liên tục**
+## Câu hỏi phỏng vấn
 
-**Tình huống:** Một đội kỹ sư triển khai một Lambda function được gọi lặp lại liên tục (self-invoke hoặc trigger theo lịch mỗi vài giây) để đóng vai trò "worker nền" xử lý hàng đợi liên tục suốt ngày, thay vì thiết kế theo model event-driven thông thường.
-**Đáp án đúng:** Nên chuyển sang mô hình event-driven đúng nghĩa: SQS trigger Lambda chỉ khi có message thực sự (Lambda tự động poll queue), hoặc nếu cần tiến trình nền chạy liên tục thật sự, dùng ECS/Fargate/EC2.
-**Vì sao đây là anti-pattern cần tránh:** Ép Lambda chạy như một tiến trình nền liên tục đi ngược lại mô hình tính phí theo request/thời gian chạy thực tế của Lambda — vừa tốn chi phí không cần thiết (gọi liên tục dù không có việc để xử lý), vừa phức tạp hơn hẳn so với việc dùng đúng trigger event-driven hoặc đúng compute alternative cho workload chạy liên tục.
+> [!question]- Cold start gồm những gì?
+> Tạo environment, tải code, khởi động runtime và extension, chạy code ngoài handler. Phần bạn kiểm soát được chủ yếu là kích thước package và code init.
 
-## Key takeaways
+> [!question]- Vì sao phải idempotent dù hàm không lỗi?
+> Hàng đợi async và SQS standard giao at-least-once; timeout hay mất response cũng khiến caller retry.
 
-- Lambda là compute event-driven, stateless, tự động scale theo sự kiện, tính phí theo request/thời gian chạy thực tế.
-- Timeout giới hạn thời gian chạy — không phù hợp workload dài hạn/liên tục.
-- Cold start là trade-off có thể giảm bằng provisioned concurrency, không phải lý do loại bỏ hoàn toàn.
-- Retry bất đồng bộ yêu cầu thiết kế function idempotent.
+> [!question]- Lambda đẩy quá tải database, xử lý sao?
+> RDS Proxy, giới hạn concurrency (reserved hoặc maximum concurrency của mapping), đặt SQS làm đệm, batch ghi.
 
 ## Checklist tự ôn
 
-- [ ] Tôi giải thích được vì sao Lambda không phù hợp cho tiến trình chạy liên tục.
-- [ ] Tôi hiểu cold start là trade-off và biết cách giảm thiểu (provisioned concurrency).
-- [ ] Tôi giải thích được vì sao function xử lý bởi Lambda cần thiết kế idempotent.
-- [ ] Tôi biết ít nhất 4 loại trigger phổ biến của Lambda.
+- [ ] Tôi nhớ các giới hạn chính và biết chỗ tra lại.
+- [ ] Tôi nói được retry của cả ba kiểu invocation.
+- [ ] Tôi tính được concurrency từ rps và duration.
+- [ ] Tôi chọn đúng SnapStart, provisioned, reserved.
 
-## Xem tiếp / Liên kết liên quan
+## Tham khảo
 
-- [10-api-gateway.md](./10-api-gateway.md)
-- [11-sqs-sns-eventbridge.md](./11-sqs-sns-eventbridge.md)
-- [05-dynamodb.md](./05-dynamodb.md)
-- [03-s3.md](./03-s3.md)
-- [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md)
+- [Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- [Concurrency](https://docs.aws.amazon.com/lambda/latest/dg/lambda-concurrency.html)
+- [Async error handling](https://docs.aws.amazon.com/lambda/latest/dg/invocation-async-error-handling.html)
+- [SQS event source mapping](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html)
+- [SnapStart](https://docs.aws.amazon.com/lambda/latest/dg/snapstart.html)
+- [Durable functions](https://docs.aws.amazon.com/lambda/latest/dg/durable-functions.html)
+
+---
+
+← [ELB và Auto Scaling](./08-elb-and-auto-scaling.md) · [API Gateway](./10-api-gateway.md) → · Liên quan: [SQS, SNS, EventBridge](./11-sqs-sns-eventbridge.md) · [S3](./03-s3.md) · [DynamoDB](./05-dynamodb.md)

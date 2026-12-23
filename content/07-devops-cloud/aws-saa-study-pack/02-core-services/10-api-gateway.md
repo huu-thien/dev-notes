@@ -1,176 +1,262 @@
+---
+title: Amazon API Gateway
+status: done
+---
+
 # Amazon API Gateway
 
-Managed service để tạo, publish, và quản lý API — thường đứng trước Lambda hoặc backend service khác, xử lý các mối quan tâm chung của API (routing, throttling, auth) mà không cần tự viết lại trong từng backend.
+> [!summary] Tóm tắt 30 giây
+> - "Cửa vào" managed cho API: routing, auth, throttling, caching, transform. Không chạy business logic.
+> - 3 loại: **REST API** (đầy đủ tính năng), **HTTP API** (gọn, rẻ hơn), **WebSocket API** (hai chiều).
+> - API key + usage plan, cache, WAF, request validation, private endpoint → **REST API**.
+> - Throttle mặc định account/Region: **10.000 rps, burst 5.000** → vượt thì `429`.
+> - Payload 10 MB; timeout tích hợp 29 s (REST, tăng được cho Regional/private) và 30 s (HTTP API).
 
 ## Mục lục
 
 - [Mục tiêu học](#mục-tiêu-học)
-- [Practical understanding](#practical-understanding)
+- [Request đi qua API Gateway](#request-đi-qua-api-gateway)
+- [REST, HTTP và WebSocket](#rest-http-và-websocket)
+- [Endpoint type và custom domain](#endpoint-type-và-custom-domain)
+- [Integration](#integration)
+- [Authorization](#authorization)
+- [Throttling, usage plan và cache](#throttling-usage-plan-và-cache)
+- [Triển khai, quan sát và lỗi](#triển-khai-quan-sát-và-lỗi)
+- [Chi phí và lựa chọn thay thế](#chi-phí-và-lựa-chọn-thay-thế)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
 - [Exam focus](#exam-focus)
-- [Use cases](#use-cases)
-- [Khi nào nên dùng / không nên dùng](#khi-nào-nên-dùng--không-nên-dùng)
-- [Decision logic](#decision-logic)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
-- [Common traps](#common-traps)
 - [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
 - [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
 
 ## Mục tiêu học
 
-- Hiểu vai trò của API Gateway trong kiến trúc serverless/microservices.
-- Phân biệt REST API và HTTP API ở mức đủ cho SAA-C03.
-- Biết khi nào chọn API Gateway thay vì ALB để expose API.
+- Chọn đúng loại API, endpoint type, cơ chế auth.
+- Hiểu throttling nhiều tầng và giới hạn timeout.
+- Biết khi nào ALB, Function URL, AppSync hợp hơn.
 
-## Practical understanding
+## Request đi qua API Gateway
 
-### API Gateway là gì
+```mermaid
+flowchart LR
+  C["Client"] --> W["WAF (REST)"]
+  W --> A["Authorization"]
+  A --> T["Throttling / usage plan"]
+  T --> CA{"Cache hit?"}
+  CA -->|co| C
+  CA -->|khong| V["Validate + transform"]
+  V --> I["Integration: Lambda, HTTP, AWS service, VPC"]
+```
 
-**Amazon API Gateway** là managed service đứng ở "cửa vào" (front door) cho API, nhận request từ client và định tuyến (integrate) tới backend thực sự xử lý logic — có thể là Lambda, một HTTP endpoint khác, hoặc AWS service khác. Bản thân API Gateway **không xử lý business logic** — nó xử lý các mối quan tâm chung: routing, authentication/authorization, throttling, caching, transformation request/response.
+## REST, HTTP và WebSocket
 
-🧠 **Exam mindset:** API Gateway giải quyết bài toán "**quản lý vòng đời của API như một sản phẩm**" (versioning, rate limiting, bảo mật theo từng khách hàng, transform dữ liệu) — nó không giải quyết bài toán "cân bằng tải HTTP cơ bản" (đó là ALB) và không tự thực thi nghiệp vụ (đó là backend/Lambda).
-
-⚠️ **Giới hạn tư duy nếu chọn sai:** nếu bạn nghĩ API Gateway "thay được" Lambda hoặc "thay được" ALB, bạn sẽ bỏ lỡ câu hỏi phân biệt vai trò — đề thi SAA-C03 thường test đúng ranh giới trách nhiệm giữa 3 dịch vụ này (API Gateway = quản lý API; Lambda = business logic; ALB = load balancing HTTP cơ bản).
-
-### REST API vs HTTP API (mức đúng scope SAA)
-
-| Tiêu chí | REST API | HTTP API |
+| Tính năng | REST API | HTTP API |
 |---|---|---|
-| Tính năng | Đầy đủ nhất: request validation, API key, usage plan chi tiết, nhiều tuỳ chọn transform | Tập hợp tính năng gọn hơn, tập trung vào hiệu năng |
-| Hiệu năng/chi phí | Chi phí cao hơn, độ trễ cao hơn một chút | Độ trễ thấp hơn, chi phí thấp hơn |
-| Phù hợp | Cần kiểm soát chi tiết, tính năng doanh nghiệp đầy đủ | Đa số ứng dụng hiện đại cần proxy nhanh, đơn giản tới Lambda/HTTP backend |
+| Endpoint edge-optimized / private | Có | Không (chỉ Regional) |
+| API key, usage plan, giới hạn theo client | Có | Không |
+| AWS WAF, resource policy | Có | Không |
+| Request validation, body transform (VTL) | Có | Không (chỉ parameter mapping) |
+| Caching, canary release | Có | Không |
+| X-Ray, execution log | Có | Không |
+| Response streaming, mock integration | Có | Không |
+| JWT, IAM, Lambda authorizer, mTLS | Có | Có |
+| Auto deploy | Không | Có |
+| Giá và độ trễ | Cao hơn | Thấp hơn |
 
-> Cần verify lại theo AWS official docs mới nhất — danh sách tính năng chi tiết của từng loại API tiếp tục được AWS cập nhật.
+**WebSocket API:** kết nối hai chiều cho chat, thông báo realtime. Route theo nội dung message (`$connect`, `$disconnect`, `$default`, route tuỳ chỉnh); backend đẩy ngược bằng `@connections` API. Message tối đa 128 KB (frame 32 KB), kết nối tối đa 2 giờ, idle 10 phút. Lưu `connectionId` trong DynamoDB.
 
-### Integrations cơ bản
+## Endpoint type và custom domain
 
-- **Lambda proxy integration**: chuyển toàn bộ request tới Lambda, Lambda tự xử lý và trả response theo định dạng chuẩn.
-- **HTTP integration**: chuyển tiếp request tới một HTTP endpoint khác (VD: backend chạy trên EC2/ALB).
-- **AWS service integration**: gọi trực tiếp tới AWS service khác (VD: đẩy message vào SQS) mà không cần Lambda trung gian.
+| Endpoint | Đặc điểm | Dùng khi |
+|---|---|---|
+| **Edge-optimized** | Đi qua CloudFront do AWS quản lý | Client rải khắp thế giới |
+| **Regional** | Trong một Region | Client cùng Region, hoặc tự đặt CloudFront phía trước; multi-Region với Route 53 |
+| **Private** | Chỉ truy cập qua Interface VPC Endpoint | API nội bộ |
 
-### Throttling
+- **Custom domain** + chứng chỉ ACM (edge: chứng chỉ ở `us-east-1`; Regional: cùng Region). Có private custom domain và routing rule.
+- Multi-Region active-active: hai Regional API cùng custom domain + [Route 53](./07-route53.md) latency/failover.
 
-API Gateway có thể giới hạn số lượng request/giây (rate limit) và burst limit ở cấp account, API, hoặc theo từng API key/usage plan — bảo vệ backend khỏi bị quá tải khi traffic tăng đột biến, đồng thời kiểm soát chi phí phát sinh từ backend (VD: số lần gọi Lambda).
+## Integration
 
-✅ Dùng khi: đề nhắc "giới hạn số request mỗi giây cho từng khách hàng", "bảo vệ backend khỏi traffic đột biến", "usage plan theo API key".
-❌ Đừng nhầm với authentication/authorization: throttling không kiểm tra "ai đang gọi có hợp lệ không", nó chỉ kiểm soát **số lượng** request.
+| Loại | Làm gì |
+|---|---|
+| Lambda proxy | Chuyển nguyên request vào event, function trả đúng cấu trúc |
+| Lambda non-proxy | Transform bằng mapping template |
+| HTTP (proxy) | Forward tới endpoint HTTP |
+| AWS service | Gọi thẳng SQS, SNS, DynamoDB, Step Functions... không cần Lambda |
+| Private (VPC link) | Vào ALB, NLB, (HTTP API thêm Cloud Map) trong VPC |
+| Mock | Trả cứng, không backend |
 
-### Authorization/Authentication (mức cần thiết)
+Lambda proxy phải trả:
 
-API Gateway hỗ trợ nhiều cơ chế kiểm soát truy cập: IAM policy, Lambda authorizer (custom logic xác thực token), hoặc tích hợp Amazon Cognito User Pool — mục đích đảm bảo chỉ request hợp lệ mới được chuyển tới backend, áp dụng nguyên tắc **Least Privilege** ngay ở tầng API.
+```json
+{
+  "statusCode": 200,
+  "headers": { "content-type": "application/json" },
+  "body": "{\"id\": 1}"
+}
+```
 
-🧠 **Keyword nhận diện cơ chế auth:** "xác thực người dùng cuối qua mobile/web app, cần user pool có sẵn" → Cognito User Pool; "logic xác thực tuỳ chỉnh, token không theo chuẩn Cognito" → Lambda authorizer; "gọi API nội bộ giữa các AWS service, đã có IAM role sẵn" → IAM policy.
+`body` là **string**; sai cấu trúc → client nhận `502`.
 
-### Caching (nhắc ngắn)
+**Pattern đệm tải:** API Gateway → SQS (AWS service integration) → Lambda/worker. Trả `202 Accepted` ngay, hấp thụ spike, không mất request.
 
-REST API hỗ trợ bật cache ở cấp stage — lưu response cho một khoảng TTL nhất định, giảm số lần gọi thực sự tới backend cho các request lặp lại giống nhau, tương tự mindset caching đã học ở CloudFront nhưng áp dụng ở tầng API thay vì tầng nội dung tĩnh/động toàn cục.
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant G as API Gateway
+  participant Q as SQS
+  participant W as Worker
+  C->>G: POST /orders
+  G->>Q: SendMessage
+  G-->>C: 202 Accepted
+  W->>Q: poll
+  W->>W: xu ly
+```
 
-⚠️ **Exam reasoning — best answer khác possible answer:** nếu đề hỏi "giảm tải cho backend Lambda khi có nhiều request lặp lại giống nhau ở tầng API", bật cache API Gateway là "possible answer" hợp lý; nhưng nếu đề đang nói về nội dung tĩnh/global users, CloudFront vẫn là "best answer" vì phục vụ từ edge location gần người dùng hơn là chỉ cache tại stage của 1 API endpoint.
+## Authorization
+
+| Cơ chế | Khi nào | REST | HTTP |
+|---|---|---|---|
+| **IAM (SigV4)** | Service/nội bộ AWS, cross-account | Có | Có |
+| **Cognito user pool** | Người dùng ứng dụng đăng ký/đăng nhập | Cognito authorizer hoặc JWT | JWT authorizer |
+| **JWT authorizer** | IdP OIDC/OAuth 2.0 bất kỳ | Có | Có |
+| **Lambda authorizer** | Logic riêng: token lạ, header, tra DB | Có (TOKEN/REQUEST) | Có |
+| **mTLS** | Client có chứng chỉ (B2B, IoT) | Có | Có |
+| **Resource policy** | Giới hạn IP, VPC endpoint, account | Có | Không |
+
+> **API key không phải cơ chế xác thực.** Nó để nhận diện client cho usage plan; luôn kết hợp với một authorizer.
+
+CORS phải bật khi browser gọi khác origin: trả `Access-Control-Allow-*` và xử lý preflight `OPTIONS` (với proxy integration, function phải tự trả header ở response thật).
+
+## Throttling, usage plan và cache
+
+Token bucket, áp từ rộng tới hẹp:
+
+1. Account/Region: 10.000 rps, burst 5.000 (một số Region mới: 2.500/1.250), dùng chung mọi API.
+2. Stage / route / method.
+3. Usage plan theo API key: rate, burst, **quota** ngày/tuần/tháng (REST).
+
+Vượt → `429 Too Many Requests`; client retry với exponential backoff và jitter. Quota usage plan là best-effort, không dùng làm hàng rào chi phí tuyệt đối.
+
+```bash
+aws apigateway create-usage-plan --name partner-basic \
+  --throttle rateLimit=50,burstLimit=100 \
+  --quota limit=100000,period=MONTH \
+  --api-stages apiId=abc123,stage=prod
+```
+
+**Cache (REST):** theo stage, TTL mặc định 300 s, tối đa 3600 s, response ≤ 1 MB, tính phí theo dung lượng cache. Cache key phải gồm tham số làm thay đổi kết quả (kể cả danh tính người dùng), nếu không sẽ trả nhầm dữ liệu người khác.
+
+| Cache ở đâu | Lợi ích |
+|---|---|
+| CloudFront | Gần người dùng nhất |
+| API Gateway | Giảm gọi backend trong Region |
+| DAX / ElastiCache | Giảm tải database |
+
+## Triển khai, quan sát và lỗi
+
+- REST: sửa xong phải **deploy** ra **stage** (`dev`, `prod`); stage variable trỏ Lambda alias khác nhau; **canary** chia % traffic.
+- IaC bằng SAM/CloudFormation/Terraform, import OpenAPI.
+- Metric: `Count`, `4XXError`, `5XXError`, `Latency`, `IntegrationLatency` (chênh lệch = overhead của gateway).
+
+| Mã | Nguyên nhân hay gặp |
+|---|---|
+| 401 / 403 | Token sai; thiếu quyền, WAF chặn, sai API key |
+| 429 | Throttle hoặc hết quota |
+| 502 | Lambda trả sai định dạng |
+| 504 | Backend quá integration timeout |
+
+Việc lâu hơn timeout: trả `202` + job id rồi poll/webhook, dùng WebSocket, hoặc response streaming (REST).
+
+## Chi phí và lựa chọn thay thế
+
+API Gateway tính theo số request (WebSocket: message và phút kết nối). Traffic rất lớn và đều thì ALB thường rẻ hơn.
+
+| Nhu cầu | Chọn |
+|---|---|
+| API key, quota theo khách, validate, WAF | REST API |
+| Proxy rẻ tới Lambda, JWT | HTTP API |
+| Backend container, routing path/host, traffic lớn đều | [ALB](./08-elb-and-auto-scaling.md) |
+| Một function, webhook đơn giản | Lambda Function URL |
+| GraphQL, subscription | AWS AppSync |
+| Request dài hơn giới hạn, giao thức TCP riêng | ALB/NLB |
+
+## Lỗi thường gặp
+
+❌ Coi API key là bảo mật.
+✅ Thêm IAM/JWT/Lambda authorizer.
+
+❌ Chọn HTTP API rồi cần usage plan hoặc WAF.
+✅ Chọn REST API (hoặc đặt CloudFront + WAF trước HTTP API).
+
+❌ Chờ đồng bộ tác vụ 2 phút.
+✅ Bất đồng bộ qua SQS/Step Functions.
+
+❌ Chỉ nâng throttle API mà quên concurrency Lambda (10.000 rps × 0,5 s = 5.000 > 1.000).
+✅ Tính cả chuỗi, đặt throttle bảo vệ backend.
+
+❌ Private API không có Interface Endpoint và resource policy.
+✅ Cần cả hai.
 
 ## Exam focus
 
 ### Must know for exam
 
-- API Gateway là "cửa vào" quản lý API, không tự chạy business logic — logic thực sự nằm ở backend (thường là Lambda).
-- Throttling bảo vệ backend khỏi quá tải và kiểm soát chi phí — đề hỏi "bảo vệ backend khỏi traffic đột biến ở tầng API" luôn trỏ tới throttling.
-- HTTP API phù hợp khi cần hiệu năng cao/chi phí thấp cho tích hợp đơn giản với Lambda; REST API phù hợp khi cần tính năng doanh nghiệp đầy đủ.
+- Serverless API = API Gateway + Lambda + DynamoDB.
+- Throttling/usage plan/API key bảo vệ backend và phân hạng khách.
+- Cognito authorizer cho người dùng cuối; IAM cho service; Lambda authorizer cho logic riêng.
+- Edge-optimized vs Regional vs Private.
 
 ### Important
 
-- Lambda authorizer cho phép custom logic xác thực (VD: kiểm tra JWT tuỳ chỉnh) khi Cognito không đủ linh hoạt.
-- Caching ở API Gateway giảm tải backend cho response ít thay đổi, tương tự vai trò CloudFront nhưng ở tầng API.
+- Cache giảm gọi backend; SQS đệm spike; HTTP API rẻ hơn.
 
 ### Nice to know
 
-- Chi tiết cấu hình request/response mapping template (VTL) — không cần thuộc lòng cú pháp cho kỳ thi.
-
-## Use cases
-
-- Xây dựng REST/HTTP API serverless hoàn toàn với Lambda phía sau (không cần EC2/ALB).
-- Expose API cho đối tác bên ngoài với kiểm soát rate limit/API key theo từng khách hàng.
-- Bảo vệ backend nội bộ khỏi traffic đột biến bằng throttling.
-- Chuyển đổi định dạng request/response giữa client và backend (transformation).
-
-## Khi nào nên dùng / không nên dùng
-
-### API Gateway vs ALB cho API exposure
-
-| Tiêu chí | API Gateway phù hợp hơn | ALB phù hợp hơn |
-|---|---|---|
-| Backend | Lambda (serverless), cần tích hợp trực tiếp không qua EC2 | EC2/ECS/container chạy liên tục |
-| Tính năng quản lý API | Cần throttling chi tiết theo API key, request validation, transformation | Chỉ cần routing HTTP cơ bản theo path/host |
-| Chi phí ở tải rất lớn, ổn định | Có thể đắt hơn ở traffic cực lớn liên tục | Thường rẻ hơn cho traffic ổn định, liên tục lớn |
-| WebSocket | Hỗ trợ qua WebSocket API riêng | Hỗ trợ kết nối lâu dài native tốt hơn cho một số kịch bản |
-
-> Cần verify lại theo AWS official docs mới nhất — so sánh chi phí cụ thể phụ thuộc vào traffic pattern thực tế.
-
-## Decision logic
-
-| Câu hỏi cần trả lời | 🧠 Keyword nghĩ ngay tới | ⚠️ Keyword nên loại API Gateway |
-|---|---|---|
-| Backend là Lambda, cần tích hợp trực tiếp | "serverless API", "Lambda proxy integration" → API Gateway | "backend chạy liên tục trên EC2/container, chỉ cần routing cơ bản" → cân nhắc ALB |
-| Cần giới hạn request theo từng khách hàng/API key | "usage plan", "API key", "rate limit per client" → API Gateway | — |
-| Cần validate/transform request-response | "request validation", "payload transformation" → API Gateway | "chỉ cần forward traffic nguyên trạng" → ALB đủ dùng |
-| Traffic HTTP rất lớn, ổn định, không cần tính năng quản lý API | — | "traffic cực lớn liên tục, không cần throttling/API key" → ALB thường tối ưu chi phí hơn |
-| Cần WebSocket API | "real-time bidirectional", "WebSocket API" → API Gateway WebSocket API | — |
-
-## Anti-patterns / lựa chọn sai thường gặp
-
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Dùng API Gateway khi chỉ cần load balancing HTTP đơn giản cho backend EC2/container | API Gateway cũng "định tuyến request" nên nghe như thay được ALB | API Gateway thiên về quản lý API (throttling, API key, transform) và tính phí theo số request — nếu chỉ cần routing HTTP cơ bản cho backend chạy liên tục, ALB thường đơn giản và tiết kiệm chi phí hơn |
-| ❌ Dùng ALB khi đề bài nhấn mạnh throttling/API key/request validation | ALB cũng hỗ trợ routing theo path/host nên nghe như "đủ dùng" | ALB là Load Balancer layer 7 cơ bản, không có khái niệm usage plan/API key hay request/response transformation — các tính năng quản lý API chi tiết này chỉ có ở API Gateway |
-| ❌ Nghĩ API Gateway thay được Lambda (tự chạy business logic) | API Gateway đứng "phía trước" nên dễ nhầm nó xử lý luôn logic | API Gateway chỉ định tuyến/quản lý request; toàn bộ business logic vẫn phải nằm ở backend (Lambda hoặc service khác) — API Gateway không có khả năng thực thi code nghiệp vụ |
-| ❌ Chọn API Gateway chỉ vì "serverless" dù workload không cần tính năng quản lý API | Xu hướng "serverless-first" khiến người học mặc định thêm API Gateway cho mọi kiến trúc Lambda | Nếu backend Lambda chỉ được gọi nội bộ bởi service khác (không phải qua public HTTP API), thêm API Gateway chỉ tạo thêm chi phí/độ phức tạp không cần thiết — có thể invoke Lambda trực tiếp qua SDK/event source khác |
-
-## Common traps
-
-### ⚠️ Trap: nghĩ API Gateway thay thế được Lambda
-API Gateway chỉ định tuyến và quản lý request — nó không chạy business logic. Đề hỏi "nơi xử lý logic nghiệp vụ" luôn là backend (Lambda hoặc service khác), không phải API Gateway.
-
-### ⚠️ Trap: dùng ALB khi cần tính năng quản lý API chi tiết (API key, usage plan, request validation)
-ALB chỉ là Load Balancer layer 7 cơ bản, không có các tính năng quản lý API như throttling theo API key hay request/response transformation — khi đề nhấn mạnh các tính năng này, đáp án đúng là API Gateway.
-
-### ⚠️ Trap: nghĩ throttling là bảo mật, không phải hiệu năng
-Throttling chủ yếu bảo vệ khỏi quá tải (Availability/Performance), không phải cơ chế authentication/authorization — hai khái niệm cần tách biệt khi đọc đề.
+- Response streaming, developer portal, routing rule.
 
 ## Mini scenarios
 
-🧪 **Scenario 1 — Serverless API với throttling theo khách hàng**
+**Tình huống:** Bán API cho đối tác theo gói, mỗi đối tác một hạn mức tháng.
+**Đáp án đúng:** REST API, usage plan + API key, thêm authorizer.
+**Vì sao:** Chỉ REST API có usage plan.
 
-**Tình huống:** Startup xây dựng ứng dụng hoàn toàn serverless, cần expose REST API cho mobile app, muốn giới hạn số request mỗi giây cho từng khách hàng dùng API key riêng, và không muốn quản lý server nào.
-**Đáp án đúng:** Dùng API Gateway (REST API) với usage plan/API key cho từng khách hàng, tích hợp Lambda proxy integration làm backend xử lý logic.
-**Vì sao:** Yêu cầu throttling theo API key + không quản lý server là đặc trưng API Gateway + Lambda — ALB không hỗ trợ throttling theo API key, và EC2 sẽ yêu cầu quản lý server.
+**Tình huống:** Flash sale tạo spike làm database quá tải, không được mất đơn.
+**Đáp án đúng:** API Gateway → SQS → consumer có giới hạn concurrency.
+**Vì sao:** Queue đệm; throttle đơn thuần sẽ từ chối đơn.
 
-🧪 **Scenario 2 — Chuẩn hoá response cho nhiều backend legacy**
+**Tình huống:** API nội bộ chỉ cho VPC công ty gọi.
+**Đáp án đúng:** Private REST API + Interface Endpoint + resource policy.
+**Vì sao:** Không lộ ra Internet.
 
-**Tình huống:** Một công ty có nhiều hệ thống backend cũ trả về format dữ liệu khác nhau (XML, JSON không đồng nhất), muốn expose ra ngoài dưới dạng 1 REST API duy nhất với format JSON chuẩn hoá, đồng thời yêu cầu xác thực bằng Cognito User Pool cho ứng dụng mobile.
-**Đáp án đúng:** Dùng API Gateway REST API với request/response transformation (mapping template) để chuẩn hoá dữ liệu, tích hợp Cognito User Pool làm authorizer.
-**Vì sao:** Yêu cầu transform dữ liệu + xác thực người dùng cuối là đúng tính năng cốt lõi của API Gateway REST API — ALB không có khả năng transform payload hay tích hợp Cognito User Pool trực tiếp.
+## Câu hỏi phỏng vấn
 
-🧪 **Scenario 3 — Anti-pattern: dùng API Gateway để load balancing cho cluster EC2 nội bộ**
+> [!question]- Vì sao có 29 giây và xử lý tác vụ dài thế nào?
+> Đó là integration timeout mặc định. Chuyển sang mô hình job: nhận request, đẩy queue, trả job id, client poll hoặc nhận webhook/WebSocket. Tăng quota được cho REST Regional/private nhưng đánh đổi throttle account.
 
-**Tình huống:** Một đội kỹ sư dùng API Gateway để expose và cân bằng tải cho một cụm EC2 chạy liên tục 24/7, xử lý traffic HTTP nội bộ rất lớn nhưng không cần throttling, API key, hay transform dữ liệu nào.
-**Đáp án đúng:** Nên dùng Application Load Balancer đứng trước Auto Scaling Group của EC2 (xem [08-elb-and-auto-scaling.md](./08-elb-and-auto-scaling.md)) thay vì API Gateway.
-**Vì sao đây là anti-pattern cần tránh:** API Gateway tính phí theo số lượng request và tối ưu cho các tính năng quản lý API (throttling, API key, transform) — khi workload không cần bất kỳ tính năng nào trong số đó và chỉ cần routing HTTP cơ bản ở traffic lớn liên tục, ALB vừa đơn giản hơn vừa tiết kiệm chi phí hơn về lâu dài.
+> [!question]- Throttling và authorization khác gì?
+> Authorization trả lời "ai được gọi"; throttling trả lời "gọi bao nhiêu".
 
-## Key takeaways
-
-- API Gateway là cửa vào quản lý API (routing, throttling, auth, transform) — không chạy business logic.
-- REST API đầy đủ tính năng hơn; HTTP API nhanh hơn, rẻ hơn, đơn giản hơn cho tích hợp Lambda phổ thông.
-- Throttling bảo vệ backend khỏi traffic đột biến, không phải cơ chế xác thực.
-- Chọn API Gateway khi cần tính năng quản lý API chi tiết và backend serverless; chọn ALB khi chỉ cần routing HTTP cơ bản cho backend chạy liên tục trên EC2/container.
+> [!question]- Khi nào không cần API Gateway trước Lambda?
+> Gọi nội bộ bằng SDK/event, webhook đơn giản dùng Function URL, hoặc đã có ALB.
 
 ## Checklist tự ôn
 
-- [ ] Tôi giải thích được vai trò của API Gateway khác gì với vai trò của Lambda.
-- [ ] Tôi chọn đúng giữa REST API và HTTP API cho một tình huống cụ thể.
-- [ ] Tôi biết khi nào chọn API Gateway thay vì ALB để expose API.
-- [ ] Tôi phân biệt được throttling (hiệu năng/bảo vệ) và authorization (bảo mật).
+- [ ] Tôi chọn đúng REST/HTTP/WebSocket.
+- [ ] Tôi chọn đúng endpoint type và authorizer.
+- [ ] Tôi giải thích các tầng throttle và mã 429/502/504.
+- [ ] Tôi biết khi nào ALB hoặc Function URL hợp hơn.
 
-## Xem tiếp / Liên kết liên quan
+## Tham khảo
 
-- [09-lambda.md](./09-lambda.md)
-- [08-elb-and-auto-scaling.md](./08-elb-and-auto-scaling.md)
-- [11-sqs-sns-eventbridge.md](./11-sqs-sns-eventbridge.md)
-- [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md)
+- [REST vs HTTP APIs](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html)
+- [Account quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/limits.html)
+- [REST API quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-execution-service-limits-table.html)
+- [HTTP API quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html)
+- [WebSocket quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-execution-service-websocket-limits-table.html)
+
+---
+
+← [Lambda](./09-lambda.md) · [SQS, SNS, EventBridge](./11-sqs-sns-eventbridge.md) → · Liên quan: [CloudFront](./12-cloudfront.md) · [Security services](./17-security-identity-services.md)

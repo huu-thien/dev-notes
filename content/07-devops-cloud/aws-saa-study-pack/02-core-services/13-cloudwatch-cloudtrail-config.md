@@ -1,181 +1,224 @@
-# CloudWatch, CloudTrail, and AWS Config
+---
+title: "CloudWatch, CloudTrail, AWS Config và X-Ray"
+status: done
+---
 
-Ba dịch vụ dễ gây nhầm lẫn vì đều liên quan "theo dõi hệ thống" nhưng phục vụ mục đích hoàn toàn khác nhau: **monitoring** (CloudWatch), **audit trail** (CloudTrail), và **configuration compliance** (AWS Config).
+# CloudWatch, CloudTrail, AWS Config và X-Ray
+
+> [!summary] Tóm tắt 30 giây
+> - **CloudWatch**: hệ thống đang chạy ra sao (metric, log, alarm).
+> - **CloudTrail**: **ai** đã gọi API nào, lúc nào, từ đâu.
+> - **AWS Config**: resource **được cấu hình thế nào**, đã đổi ra sao, có đúng rule không.
+> - **X-Ray**: một request đi qua những service nào và chậm ở đâu.
+> - EC2 không tự gửi metric **memory và dung lượng đĩa**: cần CloudWatch agent.
 
 ## Mục lục
 
-- [Mục tiêu học](#mục-tiêu-học)
-- [Practical understanding](#practical-understanding)
-- [Decision logic](#decision-logic)
-- [Exam focus](#exam-focus)
-- [Use cases](#use-cases)
-- [Khi nào nên dùng / không nên dùng](#khi-nào-nên-dùng--không-nên-dùng)
-- [Anti-patterns / lựa chọn sai thường gặp](#anti-patterns--lựa-chọn-sai-thường-gặp)
-- [Common traps](#common-traps)
-- [Mini scenarios](#mini-scenarios)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Bốn câu hỏi, bốn công cụ](#1-bốn-câu-hỏi-bốn-công-cụ)
+- [2. CloudWatch metrics](#2-cloudwatch-metrics)
+- [3. CloudWatch alarms](#3-cloudwatch-alarms)
+- [4. CloudWatch Logs](#4-cloudwatch-logs)
+- [5. AWS X-Ray](#5-aws-x-ray)
+- [6. CloudTrail](#6-cloudtrail)
+- [7. AWS Config](#7-aws-config)
+- [8. Tình huống thiết kế](#8-tình-huống-thiết-kế)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Mục tiêu học
+## 1. Bốn câu hỏi, bốn công cụ
 
-- Phân biệt rõ ba mục đích: giám sát hiệu năng/hoạt động (CloudWatch), ghi lại ai đã làm gì (CloudTrail), và kiểm tra cấu hình có tuân thủ chuẩn hay không (AWS Config).
-- Biết dùng đúng dịch vụ cho từng câu hỏi tình huống trong đề thi.
-
-## Practical understanding
-
-### Monitoring vs Logging vs Auditing vs Configuration compliance — 4 mindset khác nhau
-
-🧠 Trước khi đi vào từng dịch vụ, cần tách rõ 4 khái niệm hay bị gộp chung:
-
-| Khái niệm | Câu hỏi trả lời | Dịch vụ đại diện |
+| Câu hỏi | Công cụ | Ví dụ |
 |---|---|---|
-| **Monitoring** | Hệ thống đang chạy tốt không, ngay bây giờ? | CloudWatch (metrics + alarms) |
-| **Logging** | Chi tiết sự kiện/lỗi cụ thể là gì? | CloudWatch Logs |
-| **Auditing** | Ai đã làm gì, khi nào, từ đâu? | CloudTrail |
-| **Configuration compliance** | Cấu hình resource có đúng chuẩn không, thay đổi ra sao theo thời gian? | AWS Config |
+| Có đang chậm, lỗi không? | CloudWatch metrics và alarms | p99 latency của ALB tăng |
+| Lỗi cụ thể là gì? | CloudWatch Logs | stack trace |
+| Ai đã làm? | CloudTrail | ai gọi `DeleteBucket` |
+| Cấu hình đúng chuẩn chưa? | AWS Config | security group mở port 22 ra `0.0.0.0/0` |
+| Chậm ở khâu nào? | X-Ray | 80% thời gian ở query DynamoDB |
 
-### CloudWatch — monitoring
+```mermaid
+flowchart LR
+    APP[Ứng dụng trên EC2 ECS Lambda] -->|metric log trace| CW[CloudWatch và X-Ray]
+    API[Mọi API call AWS] --> CT[CloudTrail]
+    RES[Resource thay đổi] --> CFG[AWS Config]
+    CW --> AL[Alarm]
+    CT --> EB[EventBridge]
+    CFG --> EB
+    AL --> ACT[SNS, Auto Scaling, EC2 action, Lambda]
+    EB --> ACT
+```
 
-**Amazon CloudWatch** thu thập **metrics** (số liệu theo thời gian, VD: CPUUtilization, RequestCount), **logs** (CloudWatch Logs — log ứng dụng/hệ thống), và cho phép đặt **alarm** khi metric vượt ngưỡng (VD: trigger Auto Scaling, gửi SNS notification). CloudWatch trả lời câu hỏi: *"Hệ thống đang hoạt động như thế nào ngay bây giờ / theo thời gian?"*
+## 2. CloudWatch metrics
 
-### Metrics vs Logs reasoning
+- Metric thuộc **namespace** (`AWS/EC2`), phân biệt bằng **dimension** (`InstanceId`).
+- EC2 **basic monitoring** 5 phút (miễn phí), **detailed** 1 phút (tính phí). Custom metric độ phân giải cao tới 1 giây.
+- Lưu trữ tự động gộp dần: dữ liệu dưới 60 giây giữ 3 giờ, 1 phút giữ 15 ngày, 5 phút giữ 63 ngày, 1 giờ giữ 455 ngày.
+- Metric EC2 có sẵn: CPU, network, disk I/O của instance store, status check. **Không có** memory, swap, % đĩa đã dùng.
 
-- **Metric**: số liệu dạng time-series, đã được tổng hợp sẵn (VD: CPU% trung bình mỗi phút) — nhẹ, phù hợp để **đặt alarm và phát hiện xu hướng** nhanh.
-- **Log**: dữ liệu văn bản chi tiết từng sự kiện/request — nặng hơn, phù hợp để **điều tra nguyên nhân gốc** sau khi đã biết có vấn đề (qua alarm hoặc báo cáo).
+```json
+{
+  "agent": { "metrics_collection_interval": 60 },
+  "metrics": {
+    "metrics_collected": {
+      "mem":  { "measurement": ["mem_used_percent"] },
+      "disk": { "measurement": ["used_percent"], "resources": ["/"] }
+    }
+  }
+}
+```
 
-🧠 **Exam reasoning:** đề hỏi "phát hiện sớm khi CPU tăng cao" → metric + alarm; đề hỏi "tìm chính xác dòng lỗi nào gây crash ứng dụng" → log. Nhầm 2 khái niệm này là bẫy phổ biến — không dùng log để "phát hiện xu hướng real-time" (quá nặng, không tối ưu) và không dùng metric để "tìm chi tiết lỗi cụ thể" (không có đủ thông tin).
+**Embedded Metric Format** cho Lambda/ECS ghi metric ngay trong dòng log JSON, không gọi `PutMetricData`.
 
-### CloudWatch Alarms mindset
+## 3. CloudWatch alarms
 
-Alarm không chỉ để "biết có vấn đề" — mục tiêu thật sự là **tự động hoá phản ứng** khi metric vượt ngưỡng: trigger Auto Scaling (scale out/in), gửi SNS notification cho đội vận hành, hoặc trigger Lambda để tự khắc phục. Khi đề mô tả "cần hành động tự động khi hiệu năng thay đổi", đáp án luôn xoay quanh CloudWatch Alarm, không phải chỉ xem dashboard thủ công.
+Trạng thái: `OK`, `ALARM`, `INSUFFICIENT_DATA`. Cấu hình: period, số evaluation period, **M trong N** datapoint, cách xử lý missing data.
 
-### CloudTrail — audit trail
+| Loại | Dùng khi |
+|---|---|
+| Metric alarm | ngưỡng cố định, hoặc metric math |
+| Anomaly detection | ngưỡng thay đổi theo giờ, ngày |
+| Composite alarm | gộp nhiều alarm bằng AND/OR để giảm báo động ồn |
 
-**AWS CloudTrail** ghi lại **API call** được thực hiện trong tài khoản AWS — ai (IAM user/role nào), làm gì (API action), khi nào, từ đâu (IP). Đây là **audit trail** phục vụ điều tra bảo mật, truy vết thay đổi, và compliance. CloudTrail trả lời câu hỏi: *"Ai đã thực hiện hành động gì trên tài khoản AWS này?"*
+Action: SNS, Auto Scaling, Lambda, và với EC2 là **stop, terminate, reboot, recover**. `recover` dùng khi system status check lỗi (phần cứng host): giữ nguyên instance ID, IP, EBS. EC2 cũng có tự phục hồi mặc định trên các loại instance được hỗ trợ.
 
-### CloudTrail audit use cases
+```bash
+aws cloudwatch put-metric-alarm --alarm-name api-5xx --namespace AWS/ApplicationELB \
+  --metric-name HTTPCode_Target_5XX_Count --statistic Sum --period 60 \
+  --dimensions Name=LoadBalancer,Value=app/demo/0123456789abcdef \
+  --evaluation-periods 5 --datapoints-to-alarm 3 --threshold 10 \
+  --comparison-operator GreaterThanThreshold --treat-missing-data notBreaching \
+  --alarm-actions arn:aws:sns:ap-southeast-1:123456789012:oncall
+```
 
-✅ Dùng khi: "điều tra ai đã xoá resource X", "audit truy cập trái phép", "chứng minh compliance về việc ai được phép thực hiện hành động gì trên tài khoản".
-❌ Không dùng khi: cần biết **hiệu năng hệ thống** (CloudWatch) hoặc **trạng thái cấu hình hiện tại/lịch sử thay đổi** (Config) — CloudTrail chỉ ghi "hành động API", không đánh giá đúng/sai về cấu hình.
+## 4. CloudWatch Logs
 
-### AWS Config — configuration compliance
+- **Log group** chứa **log stream**. Retention mặc định **không bao giờ hết hạn**: hãy đặt retention.
+- Log class: **Standard** (đầy đủ tính năng), **Infrequent Access** (ingest rẻ hơn, ít tính năng), **Delivery** (chuyển log tới S3/Firehose). Class không đổi được sau khi tạo log group. Có thêm tuỳ chọn **intelligent tiering** tự chuyển dữ liệu ít đọc sang tầng rẻ.
+- **Logs Insights** để query.
+- **Metric filter** biến pattern trong log thành metric để alarm.
+- **Subscription filter** đẩy log realtime tới Lambda, Data Firehose, Kinesis, OpenSearch.
+- Xuất dài hạn: Firehose sang S3 rồi query bằng Athena.
+- Gom log nhiều account, region: log centralization hoặc cross-account observability.
 
-**AWS Config** theo dõi và ghi lại **lịch sử thay đổi cấu hình** của resource (VD: Security Group rule thay đổi, S3 bucket policy thay đổi) và đánh giá resource có tuân thủ **rule** đã định nghĩa hay không (VD: "mọi EBS volume phải được encrypt"). Config trả lời câu hỏi: *"Cấu hình resource này đang như thế nào, đã thay đổi ra sao theo thời gian, và có tuân thủ chuẩn không?"*
+```text
+fields @timestamp, @message
+| filter @message like /ERROR/
+| stats count() as errors by bin(5m)
+| sort @timestamp desc
+```
 
-### Config compliance/change tracking use cases
+Cách ghi log có cấu trúc ở tầng ứng dụng: xem [logging của backend](../../../04-backend/logging/01-logging.md).
 
-✅ Dùng khi: "kiểm tra liên tục mọi resource có tuân thủ chuẩn bảo mật không (encryption bắt buộc)", "xem cấu hình 1 resource đã thay đổi ra sao qua từng mốc thời gian", "cảnh báo khi có resource lệch chuẩn governance".
-❌ Không dùng khi: cần biết **ai** đã thực hiện thay đổi (đó là CloudTrail) hoặc cần **giám sát hiệu năng real-time** (đó là CloudWatch) — Config tập trung vào "trạng thái cấu hình", không phải "danh tính người thực hiện" hay "chỉ số hiệu năng".
+### Các tính năng quan sát khác
 
-## Decision logic
+**Synthetics** (canary gọi endpoint định kỳ), **RUM** (đo trải nghiệm trên browser thật), **Application Signals** (SLO theo service), **Contributor Insights** (top key gây tải), **Container Insights**, **Lambda Insights**, **Database Insights**, **Metric Streams** (đẩy metric ra ngoài), **Internet Monitor**. Cần Prometheus/Grafana chuẩn: **Amazon Managed Service for Prometheus** và **Amazon Managed Grafana**.
 
-| Câu hỏi cần trả lời | 🧠 Keyword nghĩ ngay tới | Dịch vụ |
-|---|---|---|
-| Hệ thống có đang hoạt động bình thường không? | "CPU cao", "request latency tăng", "cần alarm tự động" | CloudWatch |
-| Ai đã thực hiện hành động này trên tài khoản? | "ai đã xoá/sửa", "audit truy cập", "điều tra bảo mật" | CloudTrail |
-| Cấu hình resource có tuân thủ chuẩn không? | "encryption bắt buộc", "compliance rule", "governance" | AWS Config |
-| Cấu hình đã thay đổi ra sao theo thời gian? | "lịch sử thay đổi cấu hình", "trạng thái resource tại thời điểm X" | AWS Config |
-| Cần debug lỗi ứng dụng cụ thể? | "tìm dòng log lỗi", "stack trace" | CloudWatch Logs |
+## 5. AWS X-Ray
 
-⚠️ **Bẫy hay gặp:** đề bài đôi khi cần **kết hợp cả 2 dịch vụ** (VD: "ai đã thay đổi Security Group" → CloudTrail, "rule đã thay đổi như thế nào" → Config) — không phải lúc nào cũng chỉ có 1 đáp án đúng duy nhất.
+Ghi **trace** gồm các segment, dựng **service map**, có **sampling** để giảm chi phí. Bật sẵn được ở Lambda và API Gateway, ứng dụng khác dùng OpenTelemetry (ADOT). X-Ray SDK và daemon đời cũ đang được AWS chuyển sang OpenTelemetry: code mới nên instrument bằng OpenTelemetry.
 
-## Exam focus
+## 6. CloudTrail
 
-### Must know for exam
+| Thành phần | Nội dung |
+|---|---|
+| Event history | **90 ngày** management event, miễn phí, không cần cấu hình |
+| Trail | Ghi liên tục vào S3 (kèm CloudWatch Logs tuỳ chọn). Nên bật multi-region |
+| Organization trail | Một trail cho mọi account trong Organizations |
+| Data events | Đọc ghi object S3, invoke Lambda, item DynamoDB... **không bật mặc định**, tính phí |
+| Insights events | Phát hiện mức gọi API bất thường |
+| Log file integrity validation | Digest ký số để chứng minh log không bị sửa |
 
-| Dịch vụ | Trả lời câu hỏi | Dữ liệu chính |
-|---|---|---|
-| CloudWatch | Hệ thống đang hoạt động thế nào? | Metrics, Logs, Alarms |
-| CloudTrail | Ai đã làm gì (API call)? | Event history (audit) |
-| AWS Config | Cấu hình resource có tuân thủ chuẩn không, thay đổi ra sao? | Configuration history, Compliance rules |
+CloudTrail không realtime: sự kiện thường tới sau vài phút. Muốn phản ứng tự động, dùng EventBridge bắt sự kiện `AWS API Call via CloudTrail`.
 
-- CloudWatch = performance/operational monitoring theo thời gian thực (metrics/logs/alarms).
-- CloudTrail = ghi log API call phục vụ audit và security investigation (không phải công cụ giám sát hiệu năng).
-- AWS Config = theo dõi trạng thái cấu hình và đánh giá compliance, không phải công cụ giám sát hiệu năng theo thời gian thực.
+> [!warning]
+> **CloudTrail Lake** (kho query bằng SQL) không nhận khách hàng mới từ 31/05/2026. Thiết kế mới: trail vào S3 rồi Athena, hoặc đưa sự kiện vào CloudWatch.
 
-### Important
+Bảo vệ log: bucket ở account log-archive riêng, SCP cấm `cloudtrail:StopLogging`, S3 Object Lock nếu cần WORM, mã hoá SSE-KMS.
 
-- CloudWatch Alarm có thể trigger hành động tự động (Auto Scaling, SNS notification) dựa trên metric threshold.
-- CloudTrail mặc định ghi **management event** (thay đổi cấu hình tài khoản); có thể mở rộng ghi **data event** (VD: truy cập object trong S3) nếu cần chi tiết hơn.
-- AWS Config Rule có thể được đặt để tự động đánh giá compliance liên tục, hữu ích cho các yêu cầu governance/compliance dài hạn.
+## 7. AWS Config
 
-### Nice to know
+- **Configuration recorder** ghi configuration item mỗi khi resource đổi (**continuous**) hoặc mỗi ngày (**daily**).
+- **Rule**: managed (ví dụ `encrypted-volumes`, `s3-bucket-public-read-prohibited`) hoặc custom (Lambda, Guard).
+- **Conformance pack**: bộ rule và remediation đóng gói. **Aggregator**: xem compliance nhiều account, region.
+- **Remediation**: chạy Systems Manager Automation khi vi phạm.
+- Config là **phát hiện**, không chặn thao tác. Muốn chặn trước: SCP/RCP, IAM, hoặc CloudFormation Guard và proactive control của [Control Tower](./20-governance-and-other-services.md).
 
-- Cấu hình chi tiết CloudWatch Logs Insights query hoặc Config remediation action — không cần thuộc lòng cho kỳ thi.
+```mermaid
+flowchart LR
+    C[SG bị mở port 22] --> R[Config rule NON_COMPLIANT]
+    R --> S[SSM Automation gỡ rule]
+    R --> E[EventBridge gửi SNS]
+```
 
-## Use cases
+**Audit Manager** đã ngừng nhận khách hàng mới (04/2026): thay bằng conformance pack và Security Hub CSPM.
 
-- **CloudWatch**: đặt alarm khi CPUUtilization > 80% để trigger Auto Scaling; theo dõi log lỗi ứng dụng.
-- **CloudTrail**: điều tra ai đã xoá 1 S3 bucket quan trọng, khi nào, từ IP nào.
-- **AWS Config**: kiểm tra liên tục xem tất cả EBS volume có được encrypt hay không, cảnh báo khi có resource không tuân thủ.
+## 8. Tình huống thiết kế
 
-## Khi nào nên dùng / không nên dùng
+### Bộ giám sát tối thiểu cho web app ALB, ECS, RDS
 
-| Nhu cầu | Nên dùng | Không nên dùng |
-|---|---|---|
-| Theo dõi hiệu năng, đặt alarm tự động scale | CloudWatch | CloudTrail/Config (không phải mục đích chính) |
-| Điều tra ai đã thực hiện hành động gì trên tài khoản | CloudTrail | CloudWatch (không ghi API caller identity chi tiết như CloudTrail) |
-| Kiểm tra resource có tuân thủ chuẩn cấu hình (VD: encryption bắt buộc) | AWS Config | CloudWatch/CloudTrail (không đánh giá compliance rule) |
-| Xem lịch sử thay đổi cấu hình 1 resource theo thời gian | AWS Config | CloudTrail (ghi API call, không tổng hợp trạng thái cấu hình theo thời gian dễ đọc bằng Config) |
+| Tầng | Alarm |
+|---|---|
+| ALB | `HTTPCode_Target_5XX_Count`, `TargetResponseTime` p99, `UnHealthyHostCount` |
+| ECS | CPU, memory, số task đang chạy thấp hơn desired |
+| RDS | `FreeStorageSpace`, `DatabaseConnections`, `CPUUtilization`, replica lag |
+| SQS | `ApproximateAgeOfOldestMessage`, số message trong DLQ |
+| Ngân sách | AWS Budgets |
 
-## Anti-patterns / lựa chọn sai thường gặp
+Nên gộp bằng composite alarm, chỉ gọi người trực khi người dùng bị ảnh hưởng.
 
-| Anti-pattern | Vì sao nghe hợp lý | Vì sao vẫn sai |
-|---|---|---|
-| ❌ Dùng CloudTrail để monitor performance (CPU, latency, error rate) | CloudTrail cũng "ghi lại hoạt động" nên nghe như giám sát được mọi thứ | CloudTrail chỉ ghi **API call** (ai gọi API nào), không thu thập metric hiệu năng runtime — cần CloudWatch cho mục đích này |
-| ❌ Dùng AWS Config như công cụ real-time monitoring | Config cũng "theo dõi" resource nên dễ nhầm là giám sát liên tục như CloudWatch | Config đánh giá **trạng thái cấu hình** theo các lần thay đổi (event-driven khi cấu hình đổi), không phải theo dõi chỉ số hiệu năng liên tục theo giây/phút như CloudWatch metrics |
-| ❌ Nhầm log với metric khi thiết kế alarm | Cả hai đều nằm trong CloudWatch nên nghĩ dùng cái nào cũng được | Alarm chỉ hoạt động dựa trên **metric** (số liệu time-series) — muốn alarm dựa trên nội dung log phải dùng CloudWatch Logs Metric Filter để biến log thành metric trước, không alarm trực tiếp trên log thô |
-| ❌ Không phân biệt operational troubleshooting với governance/audit khi chọn dịch vụ | Cả hai đều là "tìm hiểu chuyện gì đã xảy ra" | Troubleshooting vận hành (tại sao chậm/lỗi) cần CloudWatch (metrics/logs); governance/audit (ai được phép làm gì, có tuân thủ chuẩn không) cần CloudTrail/Config — dùng nhầm dịch vụ sẽ không tìm ra thông tin cần thiết |
+### Kiểm toán cho nhiều account
 
-## Common traps
+```mermaid
+flowchart LR
+    A1[Account prod] --> OT[Organization trail]
+    A2[Account dev] --> OT
+    OT --> B[(S3 ở account log archive)]
+    B --> ATH[Athena]
+    A1 --> AGG[Config aggregator]
+    A2 --> AGG
+```
 
-### ⚠️ Trap: CloudWatch vs CloudTrail vs Config
-Đây là bẫy phổ biến nhất — nhớ 3 câu hỏi tương ứng: CloudWatch ("đang hoạt động thế nào"), CloudTrail ("ai đã làm gì"), Config ("cấu hình có tuân thủ chuẩn không, thay đổi ra sao").
+Câu Athena tìm ai đã xoá bucket:
 
-### ⚠️ Trap: nhầm log với metric
-Metric là số liệu dạng time-series (CPU%, request count); log là dữ liệu văn bản chi tiết từng sự kiện. CloudWatch xử lý cả hai nhưng chúng phục vụ mục đích khác nhau (alarm dựa trên metric, điều tra chi tiết dựa trên log).
+```sql
+SELECT eventtime, useridentity.arn, sourceipaddress, requestparameters
+FROM cloudtrail_logs
+WHERE eventname = 'DeleteBucket'
+ORDER BY eventtime DESC;
+```
 
-### ⚠️ Trap: nghĩ CloudTrail thay thế được monitoring
-CloudTrail phục vụ audit (ai làm gì), không phải công cụ giám sát hiệu năng thời gian thực — muốn biết hệ thống có đang chậm/lỗi không vẫn cần CloudWatch.
+### Tự sửa vi phạm bằng Config
 
-### ⚠️ Trap: nghĩ Config là công cụ giám sát hiệu năng
-AWS Config theo dõi trạng thái **cấu hình** (configuration state), không phải hiệu năng runtime (CPU, latency...) — nếu đề hỏi về performance monitoring, đáp án đúng luôn là CloudWatch.
+Rule `restricted-ssh` đánh dấu security group mở 22 ra internet, remediation chạy runbook `AWS-DisablePublicAccessForSecurityGroup`, đồng thời EventBridge báo SNS để người chủ biết vì sao rule bị gỡ.
 
-## Mini scenarios
+## 9. Lỗi thường gặp
 
-🧪 **Scenario 1 — Security Group bị thay đổi ngoài ý muốn**
+- ❌ Tìm nguyên nhân ứng dụng chậm trong CloudTrail. ✅ Metric, log, trace.
+- ❌ Alarm trực tiếp trên log. ✅ Metric filter rồi alarm.
+- ❌ Nghĩ Event history là đủ cho audit nhiều năm. ✅ Tạo trail ghi vào S3.
+- ❌ Đợi thấy memory metric của EC2 trong console mặc định. ✅ Cài CloudWatch agent.
+- ❌ Để log group không retention. ✅ Đặt retention, đưa log cũ sang S3.
+- ❌ Dùng Config để "ngăn" tạo EBS không mã hoá. ✅ Bật EBS encryption by default và chặn bằng SCP.
 
-**Tình huống:** Một Security Group bị thay đổi ngoài ý muốn, mở port 22 ra 0.0.0.0/0. Cần biết (1) ai đã thực hiện thay đổi, và (2) rule cấu hình đã thay đổi như thế nào theo thời gian.
-**Đáp án đúng:** Dùng CloudTrail để tìm ai/API call nào đã thay đổi Security Group; dùng AWS Config để xem lịch sử thay đổi cấu hình của Security Group đó.
-**Vì sao:** CloudTrail trả lời "ai đã làm", Config trả lời "cấu hình đã thay đổi ra sao" — hai câu hỏi khác nhau cần hai dịch vụ khác nhau, CloudWatch không phù hợp cho cả hai vì đây không phải vấn đề hiệu năng runtime.
+## 10. Câu hỏi phỏng vấn
 
-🧪 **Scenario 2 — Governance: đảm bảo mọi EBS volume luôn được encrypt**
+> [!question]- Security group bị mở ra internet. Điều tra và phòng lặp lại thế nào?
+> Config cho dòng thời gian cấu hình, CloudTrail cho principal và IP đã gọi `AuthorizeSecurityGroupIngress`. Phòng: Config rule kèm auto-remediation, SCP hạn chế ai được sửa, dùng Session Manager để không cần mở 22.
 
-**Tình huống:** Đội bảo mật yêu cầu đảm bảo liên tục rằng mọi EBS volume trong tài khoản đều được encrypt, và muốn được cảnh báo tự động ngay khi có volume mới không tuân thủ được tạo ra, mà không cần chờ audit thủ công định kỳ.
-**Đáp án đúng:** Tạo AWS Config Rule đánh giá compliance cho điều kiện "EBS volume phải encrypt", kết hợp gửi thông báo (qua SNS) khi phát hiện resource không tuân thủ.
-**Vì sao:** Đây là bài toán configuration compliance liên tục theo thời gian thực khi có thay đổi — đúng vai trò cốt lõi của AWS Config, không phải CloudWatch (không đánh giá compliance rule) hay CloudTrail (chỉ ghi API call, không đánh giá đúng/sai về cấu hình).
+> [!question]- Alarm kêu liên tục rồi tắt (flapping), sửa sao?
+> Dùng M-of-N, kéo dài period, composite alarm, anomaly detection, và xử lý missing data đúng.
 
-🧪 **Scenario 3 — Anti-pattern: dùng CloudTrail để tìm nguyên nhân ứng dụng chậm**
+> [!question]- Metric, log, trace khác nhau thế nào?
+> Metric là số theo thời gian, rẻ, dùng để phát hiện. Log là chi tiết từng sự kiện, dùng để điều tra. Trace nối các chặng của một request, dùng để định vị.
 
-**Tình huống:** Ứng dụng web đột nhiên phản hồi chậm vào một khung giờ cụ thể. Đội vận hành mở CloudTrail để tìm nguyên nhân, tìm kiếm các API call bất thường xung quanh thời điểm đó nhưng không tìm ra manh mối liên quan tới hiệu năng.
-**Đáp án đúng:** Nên dùng CloudWatch (metrics CPU/latency/request count) để xác định thời điểm và tài nguyên nào có dấu hiệu bất thường, sau đó dùng CloudWatch Logs để tìm chi tiết lỗi/request cụ thể.
-**Vì sao đây là anti-pattern cần tránh:** CloudTrail chỉ ghi lại **hành động quản trị qua API** (ai tạo/xoá/sửa resource gì), không thu thập chỉ số hiệu năng runtime như CPU, latency, hay error rate của ứng dụng — dùng sai công cụ khiến quá trình điều tra đi sai hướng và tốn thời gian không cần thiết.
+## Tham khảo
 
-## Key takeaways
+- [CloudWatch User Guide](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/WhatIsCloudWatch.html)
+- [CloudWatch Logs log classes](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CloudWatch_Logs_Log_Classes.html)
+- [CloudTrail User Guide](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-user-guide.html)
+- [AWS Config Developer Guide](https://docs.aws.amazon.com/config/latest/developerguide/WhatIsConfig.html)
+- [CloudTrail Lake availability change](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-lake-service-availability-change.html)
 
-- CloudWatch = monitoring (metrics, logs, alarms) — hiệu năng/hoạt động thời gian thực.
-- CloudTrail = audit trail — ai đã gọi API nào, khi nào, từ đâu.
-- AWS Config = configuration compliance — trạng thái/lịch sử cấu hình, đánh giá tuân thủ rule.
-- Ba dịch vụ bổ trợ nhau, không thay thế nhau.
+---
 
-## Checklist tự ôn
-
-- [ ] Tôi nhớ chính xác câu hỏi mà mỗi dịch vụ trả lời.
-- [ ] Tôi phân biệt được metric và log trong CloudWatch.
-- [ ] Tôi biết khi nào cần CloudTrail thay vì Config và ngược lại.
-
-## Xem tiếp / Liên kết liên quan
-
-- [14-kms-secrets-manager-parameter-store.md](./14-kms-secrets-manager-parameter-store.md)
-- [../03-architecture-patterns/06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md)
-- [../01-foundation/02-iam-basics.md](../01-foundation/02-iam-basics.md)
+← [12. CloudFront](./12-cloudfront.md) · [14. KMS, Secrets Manager, Parameter Store](./14-kms-secrets-manager-parameter-store.md) →

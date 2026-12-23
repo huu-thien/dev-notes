@@ -1,572 +1,757 @@
+---
+title: Scenario-Based Questions
+status: done
+---
+
 # Scenario-Based Questions
 
-30 câu hỏi tình huống theo phong cách đề AWS SAA-C03. Mỗi câu có bối cảnh, 4 đáp án, và explanation ngay dưới. Tự chọn đáp án trước khi xem **Đáp án đúng**.
+> [!summary] Tóm tắt 30 giây
+> - Câu tình huống theo nhóm chủ đề, có cả câu chọn 2 trong 5.
+> - Tìm ràng buộc quyết định trước, rồi loại phương án vi phạm nó.
+> - Mỗi lựa chọn đều có giải thích riêng vì sao đúng hoặc sai.
 
-## Mục tiêu học
-
-- Luyện phân tích requirement (functional vs non-functional) trong bối cảnh dài.
-- Luyện elimination technique với 4 đáp án đều "nghe hợp lý".
-- Củng cố lại các trap đã học ở [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md).
+Bối cảnh dài hơn, nhiều phương án nghe hợp lý. Trước khi nhìn lựa chọn, hãy gạch ra ràng buộc (HA, chi phí, ít vận hành, bảo mật...). Đáp án nằm trong callout thu gọn ngay dưới mỗi câu.
 
 ## Mục lục
 
-- [Câu 1-3: High Availability / Fault Tolerance / Disaster Recovery](#câu-1-3-high-availability--fault-tolerance--disaster-recovery)
-- [Câu 4-8: Storage (EC2/EBS/EFS/FSx/S3)](#câu-4-8-storage-ec2ebsefsfsxs3)
-- [Câu 9-11: Database (RDS/Aurora/DynamoDB)](#câu-9-11-database-rdsauroradynamodb)
-- [Câu 12-14: Network (VPC/Route 53/CloudFront)](#câu-12-14-network-vpcroute-53cloudfront)
-- [Câu 15-17: Compute & API (Lambda/API Gateway)](#câu-15-17-compute--api-lambdaapi-gateway)
-- [Câu 18-20: Messaging (SQS/SNS/EventBridge)](#câu-18-20-messaging-sqssnseventbridge)
-- [Câu 21-23: Ops (CloudWatch/CloudTrail/Config)](#câu-21-23-ops-cloudwatchcloudtrailconfig)
-- [Câu 24-26: Security (KMS/Secrets Manager/Parameter Store)](#câu-24-26-security-kmssecrets-managerparameter-store)
-- [Câu 27-28: Cost Optimization](#câu-27-28-cost-optimization)
-- [Câu 29: Security Architecture](#câu-29-security-architecture)
-- [Câu 30: Migration / Hybrid](#câu-30-migration--hybrid)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [High Availability, Fault Tolerance, Disaster Recovery](#high-availability-fault-tolerance-disaster-recovery)
+- [Storage: EBS, EFS, FSx, S3](#storage-ebs-efs-fsx-s3)
+- [Database: RDS, Aurora, DynamoDB](#database-rds-aurora-dynamodb)
+- [Network: VPC, Route 53, CloudFront](#network-vpc-route-53-cloudfront)
+- [Compute và API: Lambda, API Gateway, EC2](#compute-và-api-lambda-api-gateway-ec2)
+- [Messaging: SQS, SNS, EventBridge](#messaging-sqs-sns-eventbridge)
+- [Vận hành và giám sát: CloudWatch, CloudTrail, Config](#vận-hành-và-giám-sát-cloudwatch-cloudtrail-config)
+- [Bảo mật: KMS, Secrets Manager, Parameter Store](#bảo-mật-kms-secrets-manager-parameter-store)
+- [Cost optimization](#cost-optimization)
+- [Security architecture](#security-architecture)
+- [Migration và Hybrid](#migration-và-hybrid)
+- [Phân bổ domain](#phân-bổ-domain)
+- [Tham khảo](#tham-khảo)
 
-## Câu 1-3: High Availability / Fault Tolerance / Disaster Recovery
+## High Availability, Fault Tolerance, Disaster Recovery
 
 ### Câu 1
 
-Một ứng dụng web hiện chạy trên 1 EC2 instance duy nhất trong 1 Availability Zone. Đội vận hành muốn kiến trúc có thể tự động chịu được sự cố mất 1 AZ mà không cần can thiệp thủ công, với chi phí hợp lý.
+Một ứng dụng web stateless đang chạy trên đúng 1 EC2 instance. Đội vận hành muốn hệ thống tự chịu được việc mất cả một Availability Zone (AZ) mà không cần thao tác thủ công, với chi phí hợp lý.
 
-**A.** Tạo thêm 1 EC2 instance ở AZ khác, tự cấu hình DNS trỏ luân phiên giữa 2 địa chỉ IP.
-**B.** Đặt EC2 instance trong Auto Scaling group trải trên nhiều AZ, phía trước có Application Load Balancer.
-**C.** Backup instance định kỳ bằng AMI snapshot để khôi phục nhanh khi có sự cố.
-**D.** Chuyển sang 1 instance loại lớn hơn (vertical scaling) để giảm khả năng gặp sự cố phần cứng.
+- **A.** Đặt instance trong Auto Scaling group trải trên ít nhất 2 AZ, phía trước là Application Load Balancer.
+- **B.** Đổi sang instance type lớn hơn.
+- **C.** Tạo AMI định kỳ để dựng lại instance khi có sự cố.
+- **D.** Tạo thêm 1 instance ở AZ khác và đưa cả 2 IP vào một record DNS simple routing.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Auto Scaling group multi-AZ + ALB cho phép tự động phát hiện instance/AZ lỗi, định tuyến traffic sang instance khỏe mạnh, và tự thay thế instance mà không cần can thiệp thủ công — đúng nghĩa HA tự động.
-
-**Vì sao các đáp án còn lại sai:** A là giải pháp thủ công, không tự động failover. C (backup/AMI) chỉ giúp khôi phục sau sự cố, không phải HA (không tự động, có downtime). D không giải quyết single point of failure ở tầng AZ.
-
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/01-high-availability.md](../03-architecture-patterns/01-high-availability.md), [../02-core-services/08-elb-and-auto-scaling.md](../02-core-services/08-elb-and-auto-scaling.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 2 · Resilient
+>
+> - **A — đúng.** ALB chỉ gửi request tới target khỏe, Auto Scaling group tạo instance thay thế ở AZ còn lại, không cần người can thiệp.
+> - **B — sai.** Scale up không loại bỏ single point of failure: instance to vẫn nằm trong 1 AZ.
+> - **C — sai.** AMI là phương án khôi phục: phải có người hoặc automation dựng lại, trong lúc đó ứng dụng ngừng hẳn.
+> - **D — sai.** Simple routing không dùng health check nên DNS vẫn trả về IP của instance đã chết, không có gì tự thay instance.
+>
+> Đọc lại: [01-high-availability.md](../03-architecture-patterns/01-high-availability.md) · [08-elb-and-auto-scaling.md](../02-core-services/08-elb-and-auto-scaling.md)
 
 ### Câu 2
 
-Một hệ thống xử lý đơn hàng gồm nhiều microservice giao tiếp qua REST API đồng bộ. Khi 1 service downstream chậm hoặc lỗi, toàn bộ chuỗi request bị treo và ảnh hưởng tới cả hệ thống. Cần thiết kế lại để hệ thống chịu lỗi tốt hơn, không để 1 service lỗi kéo sập toàn bộ chuỗi.
+Các microservice gọi nhau bằng REST đồng bộ. Khi một service phía sau chậm, request bị treo dây chuyền lên toàn hệ thống. Phần việc của service đó được phép xử lý bất đồng bộ. Thiết kế nào cô lập lỗi tốt nhất?
 
-**A.** Tăng timeout của các lời gọi API đồng bộ để chờ lâu hơn.
-**B.** Thay giao tiếp đồng bộ giữa các service bằng SQS để decouple, cho phép mỗi service xử lý độc lập và retry khi cần.
-**C.** Scale tất cả service lên instance lớn hơn để xử lý nhanh hơn.
-**D.** Thêm nhiều bản sao của service downstream nhưng vẫn giữ giao tiếp đồng bộ.
+- **A.** Đặt Amazon SQS giữa hai service, service sau tự poll message và xử lý theo năng lực của mình.
+- **B.** Nhân bản service phía sau nhưng vẫn gọi đồng bộ.
+- **C.** Tăng timeout của lời gọi đồng bộ.
+- **D.** Chuyển tất cả service sang instance lớn hơn.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Decoupling bằng SQS cách ly lỗi (failure isolation) — service downstream chậm/lỗi không còn làm treo trực tiếp service gọi nó; message được buffer và retry độc lập, đúng tinh thần Fault Tolerance.
-
-**Vì sao các đáp án còn lại sai:** A chỉ trì hoãn vấn đề, không giải quyết root cause coupling chặt. C tốn kém và không giải quyết vấn đề kiến trúc đồng bộ. D vẫn giữ coupling đồng bộ nên lỗi vẫn lan truyền dù có nhiều bản sao.
-
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/02-fault-tolerance.md](../03-architecture-patterns/02-fault-tolerance.md), [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 2 · Resilient
+>
+> - **A — đúng.** Queue cắt phụ thuộc thời gian: service gửi trả lời ngay, message nằm chờ và được giao lại nếu xử lý lỗi.
+> - **B — sai.** Giảm xác suất quá tải nhưng khi nó chậm vì nguyên nhân chung (database, dependency) thì chuỗi vẫn treo.
+> - **C — sai.** Timeout dài làm thread và connection bị giữ lâu hơn, lỗi dây chuyền còn nặng hơn.
+> - **D — sai.** Tốn tiền mà coupling đồng bộ vẫn nguyên, một lỗi ở service sau vẫn lan lên.
+>
+> Đọc lại: [02-fault-tolerance.md](../03-architecture-patterns/02-fault-tolerance.md) · [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md)
 
 ### Câu 3
 
-Một công ty tài chính yêu cầu: nếu toàn bộ Region chính gặp sự cố nghiêm trọng, hệ thống phải khôi phục lại trong vòng vài phút với mất mát dữ liệu tối thiểu. Ngân sách cho phép duy trì hạ tầng chạy sẵn ở Region phụ nhưng không cần chạy full-scale 24/7.
+Công ty tài chính cần: nếu Region chính ngừng hoạt động, hệ thống ở Region phụ phải nhận được request gần như ngay (ở công suất giảm) rồi scale lên trong vài phút, mất dữ liệu tối thiểu. Không muốn trả tiền chạy full-scale ở 2 Region. Chiến lược DR nào phù hợp nhất?
 
-**A.** Backup & Restore — sao lưu định kỳ sang Region khác, khôi phục khi cần.
-**B.** Pilot Light — giữ các thành phần lõi (database replication) luôn chạy ở Region phụ, scale phần compute khi cần.
-**C.** Warm Standby — chạy hệ thống ở scale nhỏ tại Region phụ, sẵn sàng scale lên toàn bộ khi failover.
-**D.** Multi-site Active/Active — chạy full-scale ở cả 2 Region đồng thời.
+- **A.** Multi-site Active/Active.
+- **B.** Pilot Light: chỉ giữ lớp dữ liệu chạy, compute tắt hoặc chưa tạo.
+- **C.** Warm Standby: bản đầy đủ chức năng chạy thu nhỏ ở Region phụ, dữ liệu replicate liên tục.
+- **D.** Backup & Restore sang Region phụ.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 2 · Resilient
+>
+> - **A — sai.** Đạt RTO thấp nhất nhưng chạy đủ tải ở cả 2 Region, vượt ràng buộc chi phí của đề.
+> - **B — sai.** Chưa nhận được request cho tới khi bật và scale compute, RTO thường cỡ hàng chục phút.
+> - **C — đúng.** Mọi tầng đã chạy sẵn nên phục vụ được ngay, chỉ còn việc scale out.
+> - **D — sai.** Phải dựng hạ tầng rồi restore, RTO thường tính bằng giờ.
+>
+> Đọc lại: [07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md)
 
-**Vì sao đúng:** Warm Standby đáp ứng RTO vài phút (hệ thống đã chạy sẵn ở scale nhỏ, chỉ cần scale lên) với chi phí thấp hơn Multi-site Active/Active — phù hợp yêu cầu "vài phút" mà "không cần chạy full-scale 24/7".
-
-**Vì sao các đáp án còn lại sai:** A (Backup & Restore) RTO thường tính bằng giờ, không đáp ứng "vài phút". B (Pilot Light) thường cần thêm thời gian scale compute từ 0, RTO thường cao hơn Warm Standby (thường vài chục phút). D tốn kém hơn mức cần thiết vì đề đã nói "không cần chạy full-scale 24/7".
-
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md).
-
-## Câu 4-8: Storage (EC2/EBS/EFS/FSx/S3)
+## Storage: EBS, EFS, FSx, S3
 
 ### Câu 4
 
-Một ứng dụng chạy trên 20 EC2 instance (Linux) trong cùng Auto Scaling group, tất cả cần đọc/ghi chung 1 tập file dùng chung theo thời gian thực, hỗ trợ POSIX permission.
+20 EC2 instance Linux trong một Auto Scaling group trải 3 AZ cần cùng đọc/ghi một tập file, có POSIX permission.
 
-**A.** Gắn 1 EBS volume và chia sẻ qua network filesystem tự dựng.
-**B.** Dùng Amazon EFS, mount trên cả 20 instance.
-**C.** Lưu file trên S3 và mount bằng S3 File Gateway.
-**D.** Copy file ra từng instance qua script định kỳ.
+- **A.** Amazon EFS, mount trên tất cả instance.
+- **B.** Một EBS volume gắn vào 1 instance rồi tự dựng NFS server.
+- **C.** Copy file xuống ổ local từng instance bằng cron.
+- **D.** Lưu trên S3 và truy cập qua S3 File Gateway đặt trên EC2.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** EFS là managed file storage hỗ trợ POSIX, mount đồng thời trên nhiều Linux instance, đúng chính xác yêu cầu shared access thời gian thực.
-
-**Vì sao các đáp án còn lại sai:** A không phải managed, phức tạp và không đúng use case chuẩn của EBS (single-instance block storage). C giới thiệu thêm độ trễ và không phù hợp truy cập thời gian thực POSIX. D không đồng bộ thời gian thực, dễ lệch dữ liệu.
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md), [../02-core-services/02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 3 · High-Performing
+>
+> - **A — đúng.** EFS là NFS file system được quản lý, mount đồng thời từ nhiều AZ và tự mở rộng dung lượng.
+> - **B — sai.** Instance làm NFS server thành single point of failure và phải tự vận hành.
+> - **C — sai.** Không đồng bộ theo thời gian thực, ghi đồng thời sẽ lệch dữ liệu.
+> - **D — sai.** File Gateway dành cho ứng dụng hybrid, thêm một lớp cache và điểm lỗi, semantics không phải POSIX đầy đủ cho nhiều writer.
+>
+> Đọc lại: [01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md) · [02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md)
 
 ### Câu 5
 
-Một công ty lưu log truy cập trên S3 Standard, dữ liệu gần như không bao giờ được đọc lại sau 30 ngày nhưng vẫn cần giữ tối thiểu 3 năm để tuân thủ quy định. Chi phí lưu trữ đang tăng nhanh.
+Log truy cập lưu ở S3 Standard, sau 30 ngày gần như không đọc lại nhưng phải giữ 3 năm. Khi cần, chờ tới 12 giờ để lấy lại là chấp nhận được. Cách tiết kiệm chi phí nhất?
 
-**A.** Giữ nguyên S3 Standard vì đơn giản, dễ truy xuất khi cần.
-**B.** Chuyển toàn bộ log sang EBS để giảm chi phí.
-**C.** Tạo S3 Lifecycle policy chuyển log sang S3 Glacier (hoặc Glacier Deep Archive) sau 30 ngày.
-**D.** Xóa log sau 30 ngày để tiết kiệm chi phí.
+- **A.** Chuyển log sang EBS volume loại sc1.
+- **B.** Lifecycle xóa object sau 30 ngày.
+- **C.** S3 Lifecycle rule chuyển sang S3 Glacier Deep Archive sau 30 ngày và expire sau 3 năm.
+- **D.** Giữ toàn bộ ở S3 Standard.
 
-**Đáp án đúng:** C
-
-**Vì sao đúng:** Lifecycle policy tự động chuyển dữ liệu ít truy cập sang storage class rẻ hơn — đúng chiến lược cost optimization mà vẫn giữ được dữ liệu để tuân thủ quy định.
-
-**Vì sao các đáp án còn lại sai:** A không tối ưu chi phí dù đơn giản. B sai use case (EBS không phải nơi lưu trữ log dài hạn, đắt hơn Glacier và không phù hợp access pattern archive). D vi phạm yêu cầu tuân thủ giữ tối thiểu 3 năm.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/03-s3.md](../02-core-services/03-s3.md), [../03-architecture-patterns/05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** EBS tính tiền theo dung lượng cấp phát, chỉ gắn trong 1 AZ, đắt và kém bền hơn S3 cho lưu trữ dài hạn.
+> - **B — sai.** Vi phạm yêu cầu lưu 3 năm.
+> - **C — đúng.** Deep Archive là lớp rẻ nhất, standard retrieval trong vòng 12 giờ vẫn đạt yêu cầu, lifecycle tự làm và tự xóa khi hết hạn.
+> - **D — sai.** Trả giá lớp truy cập thường xuyên cho dữ liệu gần như không đọc.
+>
+> Đọc lại: [03-s3.md](../02-core-services/03-s3.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
 
 ### Câu 6
 
-Một doanh nghiệp di chuyển file server Windows nội bộ (dùng SMB, tích hợp Active Directory) lên AWS, muốn giữ nguyên giao thức và trải nghiệm giống on-premise cho người dùng Windows.
+Cần chuyển file server Windows (SMB, phân quyền theo Active Directory) lên AWS, giữ nguyên trải nghiệm người dùng và giảm tối đa việc quản trị server.
 
-**A.** Amazon EFS.
-**B.** Amazon FSx for Windows File Server.
-**C.** Amazon S3 với S3 File Gateway.
-**D.** EBS gắn vào 1 EC2 Windows instance rồi share qua SMB thủ công.
+- **A.** Amazon EFS.
+- **B.** Amazon FSx for Windows File Server.
+- **C.** Amazon S3 với static website hosting.
+- **D.** Một EC2 Windows gắn EBS và tự share thư mục.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** FSx for Windows File Server là managed service hỗ trợ SMB, tích hợp Active Directory native — đúng chính xác yêu cầu.
-
-**Vì sao các đáp án còn lại sai:** A (EFS) chỉ hỗ trợ NFS/Linux, không phù hợp Windows/SMB. C thêm độ phức tạp, không tối ưu cho use case này. D là self-managed, không đúng tinh thần managed service và tốn effort vận hành.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md), [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 3 · High-Performing
+>
+> - **A — sai.** EFS dùng NFS và chỉ hỗ trợ client Linux, không phục vụ SMB.
+> - **B — đúng.** Dịch vụ file Windows được quản lý, hỗ trợ SMB, NTFS ACL và tích hợp Active Directory.
+> - **C — sai.** S3 là object storage qua HTTP, không có SMB hay NTFS ACL.
+> - **D — sai.** Chạy được nhưng phải tự lo patch, backup, HA, trái yêu cầu giảm quản trị.
+>
+> Đọc lại: [02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md) · [01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md)
 
 ### Câu 7
 
-Một ứng dụng cần 1 volume boot cho EC2 instance, hiệu năng ổn định, chỉ gắn cho đúng 1 instance, không cần chia sẻ.
+Một EC2 instance cần boot volume bền vững, chỉ gắn cho chính nó, hiệu năng ổn định cho ứng dụng thông thường.
 
-**A.** Amazon EFS.
-**B.** Amazon EBS.
-**C.** Amazon S3.
-**D.** Amazon FSx for Lustre.
+- **A.** Instance store.
+- **B.** Amazon EFS.
+- **C.** Amazon EBS gp3.
+- **D.** Amazon S3.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** EBS là block storage chuẩn cho boot volume của 1 EC2 instance — đúng use case cơ bản nhất của EBS.
-
-**Vì sao các đáp án còn lại sai:** A/D là file storage cho shared access hoặc HPC, không phải boot volume. C là object storage, EC2 không boot trực tiếp từ S3.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 3 · High-Performing
+>
+> - **A — sai.** Dữ liệu instance store mất khi instance stop, hibernate hoặc terminate.
+> - **B — sai.** File system chia sẻ qua NFS, không dùng làm root volume.
+> - **C — đúng.** Block storage bền vững, là lựa chọn mặc định cho boot volume, chỉnh IOPS và throughput độc lập với dung lượng.
+> - **D — sai.** Object storage, EC2 không boot trực tiếp từ bucket.
+>
+> Đọc lại: [02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md) · [01-ec2.md](../02-core-services/01-ec2.md)
 
 ### Câu 8
 
-Một tổ chức nghiên cứu cần chạy workload HPC (high performance computing) xử lý dataset lớn với throughput rất cao, tích hợp trực tiếp với S3 làm nguồn dữ liệu.
+Cụm HPC trên Linux cần file system song song throughput rất cao, dữ liệu gốc nằm trong một S3 bucket và kết quả ghi lại vào S3.
 
-**A.** Amazon EFS.
-**B.** Amazon FSx for Lustre.
-**C.** Amazon EBS io2 Block Express.
-**D.** Amazon S3 Transfer Acceleration.
+- **A.** Amazon EFS.
+- **B.** Amazon FSx for Lustre liên kết với S3 bucket (data repository association).
+- **C.** Bật S3 Transfer Acceleration.
+- **D.** Một EBS io2 Block Express gắn cho từng node.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 3 · High-Performing
+>
+> - **A — sai.** EFS là NFS đa dụng, không có liên kết dữ liệu với S3 và không tối ưu cho tải HPC song song kiểu này.
+> - **B — đúng.** Lustre sinh ra cho HPC và ML, hiện object S3 thành file và export kết quả ngược lại.
+> - **C — sai.** Chỉ tăng tốc truyền từ client ở xa qua edge location, không tạo file system cho cụm compute.
+> - **D — sai.** Block storage cục bộ từng node, không phải file system dùng chung cho cả cụm.
+>
+> Đọc lại: [02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md)
 
-**Vì sao đúng:** FSx for Lustre được thiết kế riêng cho HPC, throughput rất cao, và có khả năng tích hợp trực tiếp với S3 làm data repository.
-
-**Vì sao các đáp án còn lại sai:** A (EFS) không tối ưu cho HPC throughput mức này. C là block storage cho 1 instance, không phù hợp shared HPC workload. D chỉ tăng tốc upload/download tới S3, không phải file system cho compute cluster.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md).
-
-## Câu 9-11: Database (RDS/Aurora/DynamoDB)
+## Database: RDS, Aurora, DynamoDB
 
 ### Câu 9
 
-Một ứng dụng thương mại điện tử dùng RDS MySQL, gần đây gặp downtime khi instance chính gặp sự cố phần cứng, gây gián đoạn dịch vụ vài phút. Yêu cầu: giảm downtime khi có sự cố, tự động failover, không cần thay đổi code ứng dụng.
+RDS for MySQL bị gián đoạn khi host lỗi. Cần tự động failover, ứng dụng không phải đổi connection string.
 
-**A.** Thêm Read Replica để san tải.
-**B.** Bật Multi-AZ deployment cho RDS instance.
-**C.** Tăng kích thước instance (vertical scaling).
-**D.** Backup thường xuyên hơn để khôi phục nhanh khi có sự cố.
+- **A.** Chuyển sang Multi-AZ deployment.
+- **B.** Tăng tần suất snapshot.
+- **C.** Đổi sang instance class lớn hơn.
+- **D.** Tạo thêm Read Replica trong cùng Region.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Multi-AZ tạo standby đồng bộ ở AZ khác và tự động failover khi instance chính gặp sự cố — đúng chính xác yêu cầu giảm downtime, tự động, không cần đổi code.
-
-**Vì sao các đáp án còn lại sai:** A (Read Replica) giải quyết read scaling, không tự động failover cho write instance. C không giải quyết vấn đề single point of failure. D (backup) chỉ giúp khôi phục dữ liệu, không tự động failover và vẫn có downtime đáng kể.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md), [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 2 · Resilient
+>
+> - **A — đúng.** RDS duy trì standby ở AZ khác bằng replication đồng bộ và tự đổi DNS của endpoint khi failover.
+> - **B — sai.** Restore snapshot tạo instance mới với endpoint mới, mất nhiều thời gian và phải đổi cấu hình.
+> - **C — sai.** Vẫn chỉ 1 instance, host lỗi là ngừng.
+> - **D — sai.** Replica bất đồng bộ, RDS for MySQL không tự promote replica thành writer.
+>
+> **Lưu ý:** Multi-AZ DB instance có standby không đọc được. Multi-AZ DB cluster (MySQL, PostgreSQL) có 2 standby đọc được.
+>
+> Đọc lại: [04-rds-aurora.md](../02-core-services/04-rds-aurora.md)
 
 ### Câu 10
 
-Một ứng dụng báo cáo (reporting) chạy nhiều truy vấn phân tích nặng trên cùng database với ứng dụng giao dịch chính (OLTP), gây chậm cho traffic giao dịch. Cần tách tải đọc ra khỏi database chính mà không ảnh hưởng tới traffic ghi.
+Truy vấn báo cáo nặng đang làm chậm traffic OLTP trên RDS for PostgreSQL (đang là Multi-AZ DB instance deployment). Báo cáo chấp nhận dữ liệu trễ vài giây.
 
-**A.** Bật Multi-AZ và cho ứng dụng báo cáo đọc từ standby.
-**B.** Tạo Read Replica riêng cho ứng dụng báo cáo.
-**C.** Tăng instance class của database chính.
-**D.** Chuyển toàn bộ dữ liệu sang DynamoDB.
+- **A.** Chuyển toàn bộ dữ liệu sang DynamoDB.
+- **B.** Chỉ tăng instance class của primary.
+- **C.** Tạo Read Replica và trỏ ứng dụng báo cáo vào endpoint của replica.
+- **D.** Cho ứng dụng báo cáo đọc từ standby Multi-AZ.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Read Replica được thiết kế đúng cho mục đích san tải đọc (reporting/analytics) sang instance riêng, không ảnh hưởng tới write traffic ở instance chính.
-
-**Vì sao các đáp án còn lại sai:** A sai vì Multi-AZ standby không dùng để phục vụ query trực tiếp trong kiến trúc RDS "classic" (không phải mục đích thiết kế). C không giải quyết vấn đề tách tải, chỉ tăng công suất chung. D là thay đổi kiến trúc lớn không cần thiết khi Read Replica đã giải quyết đúng vấn đề.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md), [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 3 · High-Performing
+>
+> - **A — sai.** Phải viết lại data model và truy vấn, DynamoDB không hợp truy vấn phân tích ad-hoc.
+> - **B — sai.** Báo cáo và giao dịch vẫn tranh tài nguyên trên cùng một máy.
+> - **C — đúng.** Tải đọc chuyển sang instance riêng, đường ghi của primary không đổi.
+> - **D — sai.** Standby của Multi-AZ DB instance deployment không nhận kết nối.
+>
+> Đọc lại: [04-rds-aurora.md](../02-core-services/04-rds-aurora.md) · [02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md)
 
 ### Câu 11
 
-Một ứng dụng gaming lưu trạng thái người chơi (player_id, level, score), traffic ghi rất lớn và thất thường (spike vào giờ cao điểm), không cần JOIN giữa các bảng, cần độ trễ đọc/ghi ổn định ở mức single-digit millisecond.
+Game lưu trạng thái người chơi theo player_id, ghi tăng vọt không đoán trước được, không cần JOIN, cần độ trễ đọc/ghi single-digit millisecond.
 
-**A.** RDS MySQL với Multi-AZ.
-**B.** Aurora với nhiều Read Replica.
-**C.** DynamoDB với chế độ on-demand capacity.
-**D.** DynamoDB với provisioned capacity cố định ở mức cao nhất dự kiến.
+- **A.** RDS for MySQL Multi-AZ.
+- **B.** Aurora với nhiều Aurora Replica.
+- **C.** DynamoDB provisioned capacity cố định ở mức đỉnh, không auto scaling.
+- **D.** DynamoDB ở on-demand capacity mode.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 3 · High-Performing
+>
+> - **A — sai.** Đường ghi vẫn dồn về một writer và phải chọn trước instance class.
+> - **B — sai.** Replica chỉ mở rộng tải đọc, không tăng khả năng ghi.
+> - **C — sai.** Trả tiền cho mức đỉnh cả ngày và vẫn throttle nếu đỉnh thực tế cao hơn dự đoán.
+> - **D — đúng.** Key-value theo partition key, tự đáp ứng tải biến động và chỉ trả theo request.
+>
+> Đọc lại: [05-dynamodb.md](../02-core-services/05-dynamodb.md) · [02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md)
 
-**Vì sao đúng:** DynamoDB phù hợp với dữ liệu key-value đơn giản, không cần JOIN, và on-demand capacity xử lý tốt traffic ghi thất thường mà không cần dự đoán trước capacity — đúng cả về data model lẫn traffic pattern.
-
-**Vì sao các đáp án còn lại sai:** A/B là relational, không cần thiết khi dữ liệu không có quan hệ phức tạp, và write scaling giới hạn hơn DynamoDB. D lãng phí chi phí vì phải cấp phát cho mức cao nhất trong khi traffic thất thường (on-demand phù hợp hơn).
-
-**Đọc lại nếu còn yếu:** [../02-core-services/05-dynamodb.md](../02-core-services/05-dynamodb.md), [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
-
-## Câu 12-14: Network (VPC/Route 53/CloudFront)
+## Network: VPC, Route 53, CloudFront
 
 ### Câu 12
 
-Các EC2 instance trong private subnet cần tải bản vá bảo mật (patch) từ internet định kỳ, nhưng không được phép nhận kết nối khởi tạo từ internet vào.
+EC2 trong private subnet phải tải bản vá từ internet qua IPv4, không được nhận kết nối khởi tạo từ internet.
 
-**A.** Gắn Internet Gateway trực tiếp cho private subnet.
-**B.** Tạo NAT Gateway trong public subnet, cập nhật route table của private subnet trỏ traffic ra internet qua NAT Gateway.
-**C.** Gán public IP trực tiếp cho từng instance trong private subnet.
-**D.** Dùng VPC Peering để kết nối ra internet.
+- **A.** Tạo NAT gateway và thêm route 0.0.0.0/0 của private subnet trỏ tới nó.
+- **B.** Tạo VPC peering tới một VPC có Internet Gateway.
+- **C.** Gán Elastic IP cho từng instance.
+- **D.** Thêm route 0.0.0.0/0 của private subnet trỏ thẳng tới Internet Gateway.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** NAT Gateway cho phép outbound-only traffic từ private subnet ra internet, đúng yêu cầu tải patch mà không cho phép inbound khởi tạo từ internet.
-
-**Vì sao các đáp án còn lại sai:** A cho phép traffic 2 chiều, không đúng yêu cầu "không nhận kết nối khởi tạo từ internet". C phá vỡ khái niệm private subnet. D là kết nối giữa 2 VPC, không phải cơ chế ra internet.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md), [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 1 · Secure
+>
+> - **A — đúng.** NAT gateway chỉ cho kết nối khởi tạo từ trong ra, gói trả về đi theo kết nối đó.
+> - **B — sai.** Peering không định tuyến bắc cầu, không dùng IGW hay NAT của VPC bên kia được.
+> - **C — sai.** Instance có địa chỉ công khai, trái yêu cầu cách ly.
+> - **D — sai.** Instance không có public IPv4 thì không ra được internet; gán public IP thì lại thành public subnet.
+>
+> **Lưu ý:** NAT gateway kiểu zonal cần nằm trong public subnet (nên có mỗi AZ một cái). Kiểu regional (ra mắt cuối 2025) không cần public subnet.
+>
+> Đọc lại: [06-vpc.md](../02-core-services/06-vpc.md)
 
 ### Câu 13
 
-Một ứng dụng chạy ở 2 Region, cần tự động chuyển traffic sang Region phụ nếu Region chính gặp sự cố (dựa trên health check), không cần thay đổi gì ở phía client.
+Ứng dụng triển khai ở 2 Region sau ALB, có domain riêng. Khi Region chính unhealthy, DNS phải tự trả về ALB ở Region phụ; client không đổi gì.
 
-**A.** Amazon CloudFront với 2 origin.
-**B.** Amazon Route 53 với routing policy Failover kèm health check.
-**C.** AWS Global Accelerator với endpoint cố định.
-**D.** Application Load Balancer cross-Region.
+- **A.** Một ALB duy nhất đăng ký target ở cả 2 Region.
+- **B.** Route 53 geolocation routing không gắn health check.
+- **C.** Route 53 simple routing với 2 giá trị IP.
+- **D.** Route 53 failover routing policy với health check cho record primary/secondary.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Route 53 Failover routing policy kết hợp health check là cơ chế DNS-level đúng chuẩn để tự động chuyển traffic sang Region phụ khi Region chính lỗi.
-
-**Vì sao các đáp án còn lại sai:** A (CloudFront) là CDN cache nội dung, không phải cơ chế failover theo health check giữa 2 Region cho toàn bộ ứng dụng. C có thể dùng nhưng đề không đề cập traffic non-HTTP/TCP-UDP đặc thù — Route 53 Failover là đáp án chuẩn và phổ biến hơn cho kịch bản DNS failover. D không tồn tại dưới dạng "cross-Region ALB" theo cách hoạt động mặc định của ALB.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/07-route53.md](../02-core-services/07-route53.md), [../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 2 · Resilient
+>
+> - **A — sai.** ALB là tài nguyên trong 1 Region; chính nó mất khi Region mất.
+> - **B — sai.** Chỉ chia theo vị trí người dùng, người dùng gần Region chết vẫn bị trỏ vào đó.
+> - **C — sai.** Simple routing không hỗ trợ health check nên không loại được Region chết.
+> - **D — đúng.** Route 53 đánh giá health và chỉ trả secondary khi primary unhealthy, đúng yêu cầu chuyển bằng DNS.
+>
+> **Lưu ý:** AWS Global Accelerator cũng failover giữa Region theo health check (bằng static anycast IP, không qua DNS), nên câu này nêu rõ yêu cầu chuyển bằng DNS.
+>
+> Đọc lại: [07-route53.md](../02-core-services/07-route53.md) · [05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md)
 
 ### Câu 14
 
-Một trang web có traffic toàn cầu, nội dung chủ yếu là static asset (ảnh, video, JS/CSS), người dùng phàn nàn tốc độ tải chậm ở các khu vực xa origin server.
+Người dùng toàn cầu than tải chậm ảnh, video, JS/CSS của một website có origin ở một Region.
 
-**A.** Tăng instance size của origin server.
-**B.** Dùng Amazon CloudFront để cache static asset tại các edge location gần người dùng.
-**C.** Dùng Route 53 latency-based routing để trỏ tới origin gần nhất.
-**D.** Dùng AWS Global Accelerator để tăng tốc kết nối TCP.
+- **A.** AWS Global Accelerator.
+- **B.** Phân phối qua Amazon CloudFront.
+- **C.** Tăng instance size của origin.
+- **D.** Route 53 latency-based routing với origin duy nhất đó.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 3 · High-Performing
+>
+> - **A — sai.** Tối ưu đường mạng nhưng không cache; mọi lượt tải vẫn về origin.
+> - **B — đúng.** Nội dung tĩnh được cache ở edge gần người dùng, giảm cả latency lẫn tải origin.
+> - **C — sai.** Không rút ngắn khoảng cách mạng tới người dùng.
+> - **D — sai.** Chỉ có một đích thì routing policy nào cũng trả về đích đó, không cache gì.
+>
+> Đọc lại: [12-cloudfront.md](../02-core-services/12-cloudfront.md) · [05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md)
 
-**Vì sao đúng:** CloudFront cache static content ở edge location toàn cầu, giảm latency trực tiếp cho loại nội dung này — đúng công cụ cho đúng vấn đề (edge caching).
-
-**Vì sao các đáp án còn lại sai:** A không giải quyết vấn đề khoảng cách địa lý. C giúp định tuyến DNS nhưng không cache nội dung, hiệu quả kém hơn CloudFront cho static asset. D tối ưu cho traffic non-HTTP/TCP-UDP hoặc traffic không cache được, không phải công cụ chính cho static asset caching.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/12-cloudfront.md](../02-core-services/12-cloudfront.md), [../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md).
-
-## Câu 15-17: Compute & API (Lambda/API Gateway)
+## Compute và API: Lambda, API Gateway, EC2
 
 ### Câu 15
 
-Một hệ thống cần xử lý ảnh ngay khi người dùng upload lên S3 (resize, tạo thumbnail), tần suất không đều, mỗi lần xử lý chỉ mất vài giây, không muốn duy trì server chạy liên tục.
+Cần tạo thumbnail ngay khi ảnh được upload lên S3. Tần suất thất thường, mỗi ảnh mất vài giây, không muốn duy trì server.
 
-**A.** Chạy 1 EC2 instance liên tục để poll S3 và xử lý ảnh.
-**B.** Dùng AWS Lambda với S3 event trigger.
-**C.** Dùng ECS service chạy liên tục trên Fargate.
-**D.** Dùng Amazon EventBridge để lưu ảnh trực tiếp.
+- **A.** EC2 chạy liên tục poll bucket.
+- **B.** S3 Event Notification kích hoạt AWS Lambda.
+- **C.** Lưu ảnh vào Amazon EventBridge để xử lý.
+- **D.** ECS service trên Fargate với số task cố định.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Lambda với S3 event trigger là mô hình event-driven đúng chuẩn cho tác vụ ngắn, tần suất không đều, không cần duy trì server — đúng cả về chi phí lẫn operational overhead.
-
-**Vì sao các đáp án còn lại sai:** A tốn chi phí duy trì server liên tục dù traffic không đều. C over-engineering cho tác vụ ngắn vài giây. D EventBridge là event bus định tuyến sự kiện, không phải nơi lưu/xử lý ảnh.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/09-lambda.md](../02-core-services/09-lambda.md), [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 3 · High-Performing
+>
+> - **A — sai.** Trả tiền khi rảnh và phải tự lo scale, patch.
+> - **B — đúng.** Chỉ chạy và tính tiền khi có ảnh, tự scale theo số event.
+> - **C — sai.** EventBridge định tuyến event, không lưu file và không chạy code resize.
+> - **D — sai.** Task chạy cả khi không có ảnh, thừa cho tác vụ vài giây.
+>
+> Đọc lại: [09-lambda.md](../02-core-services/09-lambda.md) · [04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md)
 
 ### Câu 16
 
-Một đội phát triển cần expose 1 REST API cho đối tác bên ngoài, yêu cầu: throttling để tránh quá tải backend, xác thực bằng API key, và transform request/response mà không cần thay đổi backend Lambda.
+Cần mở REST API cho đối tác: cấp API key cho từng đối tác với quota và rate limit riêng, biến đổi request/response bằng mapping template, backend là Lambda không đổi code.
 
-**A.** Application Load Balancer với target group trỏ tới Lambda.
-**B.** Amazon API Gateway đứng trước Lambda, cấu hình throttling và API key.
-**C.** Expose Lambda Function URL trực tiếp cho đối tác.
-**D.** Network Load Balancer với Lambda target.
+- **A.** Amazon API Gateway REST API với usage plan và API key.
+- **B.** Network Load Balancer đứng trước Lambda.
+- **C.** Lambda Function URL.
+- **D.** Application Load Balancer với Lambda target.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** API Gateway cung cấp đúng các tính năng API management được yêu cầu (throttling, API key, request/response transformation) mà ALB/NLB/Function URL không có sẵn.
-
-**Vì sao các đáp án còn lại sai:** A (ALB) không hỗ trợ API key/throttling ở mức API management như API Gateway. C (Function URL) không có throttling/API key quản lý tập trung. D (NLB) hoạt động ở Layer 4, không phù hợp với các tính năng API-level được yêu cầu.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/10-api-gateway.md](../02-core-services/10-api-gateway.md), [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 1 · Secure
+>
+> - **A — đúng.** REST API có sẵn usage plan, API key, throttling và mapping template.
+> - **B — sai.** NLB hoạt động ở Layer 4 và không có Lambda target type.
+> - **C — sai.** Chỉ là endpoint HTTPS với auth IAM hoặc NONE, không quản lý quota theo đối tác.
+> - **D — sai.** ALB không có usage plan, API key hay mapping template.
+>
+> **Lưu ý:** API key dùng để nhận diện client và áp quota, không phải cơ chế authentication; kết hợp thêm IAM, Cognito hoặc Lambda authorizer. Throttling theo usage plan là best-effort.
+>
+> Đọc lại: [10-api-gateway.md](../02-core-services/10-api-gateway.md)
 
 ### Câu 17
 
-Một dịch vụ backend chạy liên tục 24/7, xử lý kết nối WebSocket lâu dài (giữ session hàng giờ), cần toàn quyền kiểm soát runtime và OS.
+Backend chạy 24/7, giữ kết nối TCP hàng giờ với state trong bộ nhớ, cần cài kernel module riêng.
 
-**A.** AWS Lambda.
-**B.** Amazon API Gateway REST API.
-**C.** Amazon EC2.
-**D.** Amazon S3 static hosting.
+- **A.** Amazon API Gateway REST API.
+- **B.** AWS Lambda.
+- **C.** ECS trên Fargate.
+- **D.** Amazon EC2.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 3 · High-Performing
+>
+> - **A — sai.** Là lớp API cho request/response HTTP, không chạy code và không giữ kết nối TCP dài.
+> - **B — sai.** Mỗi invocation có thời gian tối đa và không được truy cập kernel.
+> - **C — sai.** Chạy lâu được nhưng không cho can thiệp kernel của host.
+> - **D — đúng.** Toàn quyền OS và kernel, process chạy không giới hạn thời gian.
+>
+> Đọc lại: [04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md) · [01-ec2.md](../02-core-services/01-ec2.md)
 
-**Vì sao đúng:** Kết nối lâu dài, cần kiểm soát OS/runtime sâu — vượt quá giới hạn thời gian chạy và mô hình stateless của Lambda, EC2 là lựa chọn phù hợp nhất trong 4 đáp án.
-
-**Vì sao các đáp án còn lại sai:** A không phù hợp workload chạy dài/stateful (giới hạn thời gian thực thi, không giữ state giữa các lần invoke). B là API management layer, không phải nơi chạy compute lâu dài. D chỉ phục vụ static content, không xử lý được logic backend/WebSocket.
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
-
-## Câu 18-20: Messaging (SQS/SNS/EventBridge)
+## Messaging: SQS, SNS, EventBridge
 
 ### Câu 18
 
-Một hệ thống xử lý đơn hàng cần buffer request giữa service nhận đơn và service xử lý, đảm bảo không mất đơn hàng nếu service xử lý tạm thời quá tải hoặc gặp lỗi, và có khả năng retry.
+Service nhận đơn cần đệm yêu cầu cho service xử lý. Không được mất đơn khi service xử lý quá tải hoặc lỗi, đơn lỗi nhiều lần phải được tách riêng để điều tra.
 
-**A.** Amazon SNS.
-**B.** Amazon SQS Standard queue.
-**C.** Amazon EventBridge.
-**D.** Gọi API đồng bộ trực tiếp giữa 2 service.
+- **A.** Ghi đơn vào CloudWatch Logs rồi cho service xử lý đọc.
+- **B.** Amazon SQS queue kèm dead-letter queue.
+- **C.** Gọi API đồng bộ giữa hai service.
+- **D.** Chỉ Amazon SNS topic với endpoint HTTP của service xử lý.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** SQS lưu trữ message cho tới khi được consume, hỗ trợ retry và visibility timeout — đúng chính xác nhu cầu buffer + đảm bảo không mất message khi consumer quá tải/lỗi tạm thời.
-
-**Vì sao các đáp án còn lại sai:** A (SNS) không lưu trữ message, cần subscriber sẵn sàng nhận ngay. C (EventBridge) phù hợp định tuyến sự kiện theo rule hơn là buffer đơn giản giữa 2 service. D là giao tiếp đồng bộ, không giải quyết vấn đề buffer/retry và tạo coupling chặt.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md), [../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 2 · Resilient
+>
+> - **A — sai.** Log không có visibility timeout, không có cơ chế xác nhận đã xử lý hay DLQ.
+> - **B — đúng.** Message được giữ tới khi consumer xóa; quá maxReceiveCount thì chuyển sang DLQ.
+> - **C — sai.** Service xử lý chết là mất đơn hoặc bắt người gọi tự giữ.
+> - **D — sai.** SNS đẩy đi và retry theo chính sách giao hàng, không phải hàng đợi để consumer kéo theo tốc độ của mình.
+>
+> Đọc lại: [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md)
 
 ### Câu 19
 
-Khi có đơn hàng mới, hệ thống cần gửi đồng thời thông báo tới 3 hệ thống khác nhau: gửi email xác nhận, cập nhật kho hàng, và ghi log phân tích. Cả 3 cần nhận được sự kiện gần như ngay lập tức.
+Mỗi đơn hàng mới phải tới 3 hệ thống (email, kho, analytics). Mỗi hệ thống xử lý theo tốc độ riêng và không được mất sự kiện khi đang bảo trì. Chọn 2 thành phần.
 
-**A.** Gọi lần lượt 3 API riêng biệt từ service tạo đơn hàng.
-**B.** Amazon SNS với 3 subscriber (fanout pattern).
-**C.** 1 SQS queue duy nhất, để cả 3 hệ thống cùng poll.
-**D.** Lưu đơn hàng vào DynamoDB rồi để mỗi hệ thống tự query định kỳ.
+- **A.** Mỗi hệ thống có một SQS queue riêng subscribe vào topic.
+- **B.** Một SQS queue duy nhất cho cả 3 hệ thống cùng poll.
+- **C.** Service tạo đơn gọi đồng bộ lần lượt 3 API.
+- **D.** Mỗi hệ thống tự scan bảng đơn hàng mỗi phút.
+- **E.** Publish sự kiện vào một Amazon SNS topic.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** SNS fanout gửi đồng thời 1 message tới nhiều subscriber độc lập — đúng chuẩn cho broadcast tới nhiều hệ thống cùng lúc.
-
-**Vì sao các đáp án còn lại sai:** A tạo coupling chặt và chậm hơn khi gọi tuần tự. C sai vì 1 SQS message chỉ được 1 consumer trong nhóm xử lý (không phải broadcast tới cả 3). D thêm độ trễ (polling định kỳ) và không đúng tinh thần "gần như ngay lập tức".
-
-**Đọc lại nếu còn yếu:** [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md), [../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A, E** · Domain 2 · Resilient
+>
+> - **A — đúng.** Queue giữ bản sao của riêng hệ thống đó cho tới khi nó quay lại xử lý.
+> - **B — sai.** Mỗi message chỉ được một consumer xử lý rồi xóa, 2 hệ thống còn lại không nhận được.
+> - **C — sai.** Một hệ thống bảo trì là lời gọi lỗi và coupling chặt.
+> - **D — sai.** Tốn capacity, trễ và phải tự theo dõi đã xử lý đến đâu.
+> - **E — đúng.** SNS gửi bản sao của message tới mọi subscription (fanout).
+>
+> Đọc lại: [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md) · [03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md)
 
 ### Câu 20
 
-Một công ty tích hợp nhiều nguồn sự kiện khác nhau (ứng dụng nội bộ, dịch vụ AWS, và cả SaaS bên thứ ba), cần định tuyến từng loại sự kiện tới đúng service xử lý dựa trên nội dung/loại sự kiện, không muốn viết logic routing thủ công trong code.
+Sự kiện đến từ ứng dụng nội bộ, dịch vụ AWS và một đối tác SaaS. Mỗi loại phải tới đúng target dựa trên nội dung event, không viết code định tuyến.
 
-**A.** Amazon SQS với nhiều queue riêng cho từng loại sự kiện, tự phân loại trong code.
-**B.** Amazon SNS với message filtering.
-**C.** Amazon EventBridge với event bus và rule định tuyến theo pattern.
-**D.** AWS Lambda nhận toàn bộ sự kiện rồi tự viết if/else để phân loại.
+- **A.** Một Lambda nhận mọi event rồi if/else.
+- **B.** Amazon SNS với filter policy.
+- **C.** Một SQS queue cho mỗi loại, producer tự chọn queue.
+- **D.** Amazon EventBridge với event bus và rule theo event pattern.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 2 · Resilient
+>
+> - **A — sai.** Chính là viết code định tuyến mà đề muốn tránh.
+> - **B — sai.** Lọc được theo attribute hoặc body nhưng không có partner event source cho SaaS.
+> - **C — sai.** Logic định tuyến nằm trong code producer và SaaS không tự làm việc đó.
+> - **D — đúng.** Nhận được event của AWS, ứng dụng và SaaS partner event source, lọc theo nội dung rồi chuyển tới nhiều loại target.
+>
+> Đọc lại: [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md) · [03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md)
 
-**Vì sao đúng:** EventBridge được thiết kế đúng cho việc định tuyến sự kiện từ nhiều nguồn (bao gồm SaaS) dựa trên rule/pattern mà không cần viết logic routing thủ công.
-
-**Vì sao các đáp án còn lại sai:** A yêu cầu tự viết logic phân loại, không tận dụng được khả năng định tuyến có sẵn. B (SNS filtering) có thể lọc theo attribute nhưng không mạnh bằng EventBridge cho việc tích hợp đa nguồn kể cả SaaS. D đặt toàn bộ logic routing vào code, không tối ưu và khó mở rộng.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md), [../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md).
-
-## Câu 21-23: Ops (CloudWatch/CloudTrail/Config)
+## Vận hành và giám sát: CloudWatch, CloudTrail, Config
 
 ### Câu 21
 
-Đội vận hành muốn tự động scale thêm EC2 instance khi CPU utilization trung bình vượt 70% trong 5 phút liên tục.
+Auto Scaling group cần tự thêm instance để giữ CPU trung bình quanh 60%, không phải tự định nghĩa từng bậc scale.
 
-**A.** AWS Config rule.
-**B.** Amazon CloudWatch alarm gắn với Auto Scaling policy.
-**C.** AWS CloudTrail event.
-**D.** Amazon EventBridge scheduled rule chạy mỗi 5 phút để kiểm tra thủ công.
+- **A.** AWS CloudTrail event kích hoạt scale.
+- **B.** EventBridge schedule 5 phút một lần gọi Lambda đọc CPU rồi đổi desired capacity.
+- **C.** AWS Config rule đánh giá CPU.
+- **D.** Target tracking scaling policy trên metric ASGAverageCPUUtilization.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** CloudWatch alarm theo dõi metric (CPU utilization) và có thể kích hoạt Auto Scaling policy trực tiếp — đúng cơ chế chuẩn cho scaling dựa trên performance metric.
-
-**Vì sao các đáp án còn lại sai:** A (Config) theo dõi thay đổi cấu hình/compliance, không phải performance metric real-time. C (CloudTrail) ghi lại API call, không phải công cụ theo dõi metric hiệu năng. D là cách làm thủ công, không tận dụng cơ chế alarm-triggered scaling có sẵn.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 3 · High-Performing
+>
+> - **A — sai.** CloudTrail ghi lời gọi API, không có dữ liệu CPU.
+> - **B — sai.** Tự viết lại thứ Auto Scaling đã làm sẵn, dễ sai và khó vận hành.
+> - **C — sai.** Config đánh giá cấu hình tài nguyên, không theo dõi metric hiệu năng.
+> - **D — đúng.** Auto Scaling tự tạo và quản lý CloudWatch alarm để giữ metric quanh giá trị đích.
+>
+> Đọc lại: [13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md) · [08-elb-and-auto-scaling.md](../02-core-services/08-elb-and-auto-scaling.md)
 
 ### Câu 22
 
-Sau một sự cố bảo mật, đội security cần xác định chính xác ai đã xóa 1 S3 bucket quan trọng, vào thời điểm nào, từ địa chỉ IP nào.
+Sau sự cố, đội security cần biết ai đã xóa một S3 bucket, lúc nào, từ IP nào.
 
-**A.** Amazon CloudWatch Logs.
-**B.** AWS CloudTrail.
-**C.** AWS Config.
-**D.** Amazon S3 Access Logs only.
+- **A.** Tra AWS CloudTrail cho event DeleteBucket.
+- **B.** Xem metric của S3 trong Amazon CloudWatch.
+- **C.** Đọc S3 server access log của chính bucket đó.
+- **D.** Xem resource timeline trong AWS Config rồi dừng ở đó.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** CloudTrail ghi lại API call (ai gọi, khi nào, từ đâu) — đúng công cụ audit trail để trả lời câu hỏi "ai đã làm gì".
-
-**Vì sao các đáp án còn lại sai:** A (CloudWatch Logs) phù hợp cho log ứng dụng/hệ thống, không phải audit trail API call theo identity mặc định. C (Config) theo dõi thay đổi cấu hình theo thời gian nhưng không phải công cụ chính để trả lời "ai" đã thực hiện hành động (dù có thể liên kết CloudTrail). D chỉ ghi lại truy cập dữ liệu trong bucket, không ghi lại hành động quản trị như xóa bucket.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 1 · Secure
+>
+> - **A — đúng.** DeleteBucket là management event, bản ghi có identity, thời gian và source IP.
+> - **B — sai.** Metric là con số tổng hợp, không có identity.
+> - **C — sai.** Phải bật từ trước, giao best-effort, và không phải nguồn audit chuẩn cho hành động quản trị.
+> - **D — sai.** Config cho biết cấu hình đổi thế nào và khi nào; muốn biết ai và từ đâu vẫn phải dựa vào CloudTrail event.
+>
+> **Lưu ý:** CloudTrail Event history xem được management event 90 ngày; cần lưu lâu hơn thì tạo trail ghi vào S3.
+>
+> Đọc lại: [13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md)
 
 ### Câu 23
 
-Một tổ chức cần đảm bảo tất cả Security Group trong tài khoản AWS không bao giờ mở port 22 (SSH) cho 0.0.0.0/0, và muốn được cảnh báo tự động ngay khi có ai đó vô tình tạo rule vi phạm.
+Không security group nào được mở port 22 cho 0.0.0.0/0. Vi phạm phải được phát hiện tự động và gỡ bỏ không cần người làm.
 
-**A.** Amazon CloudWatch Logs Insights query định kỳ.
-**B.** AWS Config rule với remediation/notification khi phát hiện vi phạm.
-**C.** AWS CloudTrail Insights.
-**D.** Amazon GuardDuty threat detection only.
+- **A.** AWS Config managed rule kiểm tra SSH mở công khai, kèm automatic remediation bằng Systems Manager Automation.
+- **B.** CloudWatch Logs Insights chạy tay mỗi ngày.
+- **C.** CloudTrail Insights.
+- **D.** Amazon GuardDuty.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 1 · Secure
+>
+> - **A — đúng.** Config đánh giá lại mỗi khi security group đổi và gọi automation document để thu hồi rule.
+> - **B — sai.** Không tự động và log không phải nơi chứa trạng thái cấu hình.
+> - **C — sai.** Phát hiện bất thường về tần suất lời gọi API và lỗi, không đánh giá nội dung rule.
+> - **D — sai.** Phát hiện mối đe dọa từ hành vi và log, không phải công cụ ép chuẩn cấu hình và không tự sửa security group.
+>
+> Đọc lại: [13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md) · [06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md)
 
-**Vì sao đúng:** Config rule theo dõi cấu hình resource liên tục và có thể phát hiện/cảnh báo ngay khi cấu hình lệch khỏi baseline mong muốn (compliance) — đúng use case theo dõi cấu hình liên tục.
-
-**Vì sao các đáp án còn lại sai:** A không theo dõi liên tục, cần chạy query thủ công. C (CloudTrail Insights) phát hiện bất thường trong API call pattern, không phải công cụ chính để theo dõi compliance cấu hình liên tục. D là công cụ phát hiện threat, không phải công cụ theo dõi configuration compliance chuyên biệt.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md).
-
-## Câu 24-26: Security (KMS/Secrets Manager/Parameter Store)
+## Bảo mật: KMS, Secrets Manager, Parameter Store
 
 ### Câu 24
 
-Một ứng dụng cần mã hóa dữ liệu nhạy cảm lưu trên S3 và EBS, với khả năng kiểm soát quyền sử dụng key riêng cho từng team, và có audit log về việc key được dùng khi nào.
+Dữ liệu trên S3 và EBS phải mã hóa bằng key mà mỗi team tự kiểm soát quyền dùng, có lịch sử mỗi lần key được sử dụng.
 
-**A.** Tự triển khai thuật toán mã hóa trong ứng dụng.
-**B.** AWS KMS với customer managed key.
-**C.** AWS Secrets Manager.
-**D.** AWS Systems Manager Parameter Store SecureString.
+- **A.** Parameter Store SecureString chứa khóa cho từng team.
+- **B.** AWS KMS customer managed key, mỗi team một key với key policy riêng.
+- **C.** AWS Secrets Manager lưu khóa AES, ứng dụng tự mã hóa.
+- **D.** SSE-S3 và EBS encryption bằng key mặc định.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** KMS là dịch vụ quản lý encryption key, hỗ trợ customer managed key với key policy riêng cho từng team và tích hợp CloudTrail để audit việc sử dụng key — đúng chính xác yêu cầu.
-
-**Vì sao các đáp án còn lại sai:** A tốn effort, dễ sai sót bảo mật, không tận dụng managed service. C/D là nơi lưu secret/config ứng dụng, không phải dịch vụ quản lý encryption key cho S3/EBS ở tầng hạ tầng.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 1 · Secure
+>
+> - **A — sai.** Cũng chỉ là nơi lưu giá trị, không thay được KMS key cho mã hóa S3/EBS.
+> - **B — đúng.** Key policy, grant kiểm soát ai dùng key; mọi lời gọi KMS được ghi vào CloudTrail.
+> - **C — sai.** Secrets Manager là kho secret, không phải dịch vụ mã hóa tích hợp với S3/EBS, và phải tự quản vòng đời khóa.
+> - **D — sai.** SSE-S3 không cho bạn viết key policy; không tách quyền theo team được.
+>
+> Đọc lại: [14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md)
 
 ### Câu 25
 
-Một ứng dụng kết nối RDS bằng username/password, yêu cầu bảo mật buộc phải xoay vòng (rotate) mật khẩu tự động định kỳ mà không cần deploy lại ứng dụng.
+Ứng dụng kết nối RDS bằng username/password. Chính sách yêu cầu rotate tự động định kỳ, không deploy lại, ít code tự viết nhất.
 
-**A.** AWS Systems Manager Parameter Store (String).
-**B.** AWS Secrets Manager với automatic rotation cấu hình sẵn cho RDS.
-**C.** Lưu mật khẩu trong biến môi trường của EC2.
-**D.** AWS KMS.
+- **A.** Parameter Store SecureString và tự viết Lambda đổi mật khẩu.
+- **B.** AWS Secrets Manager với managed rotation cho credential của RDS; ứng dụng đọc secret lúc runtime.
+- **C.** Biến môi trường trên EC2, đổi qua user data.
+- **D.** Đưa mật khẩu vào AWS KMS.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Secrets Manager hỗ trợ automatic rotation tích hợp sẵn cho RDS, đúng chính xác yêu cầu xoay vòng tự động mà không cần deploy lại.
-
-**Vì sao các đáp án còn lại sai:** A (Parameter Store) không có rotation tự động built-in như Secrets Manager. C không an toàn và không hỗ trợ rotation tự động. D là dịch vụ quản lý key mã hóa, không phải nơi lưu và xoay vòng credential ứng dụng.
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 1 · Secure
+>
+> - **A — sai.** Parameter Store không có rotation sẵn, phải tự viết và vận hành toàn bộ.
+> - **B — đúng.** Rotation có sẵn cho RDS, ứng dụng lấy giá trị hiện hành qua API hoặc caching client nên không phải deploy lại.
+> - **C — sai.** Lộ dạng plaintext, muốn đổi phải thay instance.
+> - **D — sai.** KMS quản lý key mã hóa, không lưu secret để ứng dụng đọc.
+>
+> Đọc lại: [06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md) · [14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md)
 
 ### Câu 26
 
-Một ứng dụng cần lưu các giá trị cấu hình (feature flag, endpoint URL, số lượng worker) không cần rotation tự động, chi phí thấp, truy xuất được từ Lambda và EC2.
+Cần lưu feature flag, URL endpoint, số worker cho Lambda và EC2 đọc. Không cần rotation, số lượng ít, giá trị nhỏ, muốn chi phí thấp nhất.
 
-**A.** AWS Secrets Manager.
-**B.** AWS Systems Manager Parameter Store.
-**C.** Amazon S3 với object mã hóa.
-**D.** AWS KMS.
+- **A.** Object trên S3 được mã hóa.
+- **B.** Lưu làm KMS key tag.
+- **C.** Systems Manager Parameter Store, standard parameter.
+- **D.** Secrets Manager, mỗi giá trị một secret.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Làm được nhưng phải tự parse, tự quản phiên bản từng khóa, không phải kho cấu hình.
+> - **B — sai.** KMS không phải nơi chứa cấu hình ứng dụng và key tính phí hằng tháng.
+> - **C — đúng.** Standard parameter không tính phí lưu trữ, có phân cấp theo path và phân quyền IAM.
+> - **D — sai.** Tính tiền theo từng secret mỗi tháng cho tính năng không dùng tới.
+>
+> Đọc lại: [06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md)
 
-**Vì sao đúng:** Parameter Store phù hợp cho config value đơn giản, chi phí thấp hơn Secrets Manager, không cần tính năng rotation phức tạp — đúng use case.
-
-**Vì sao các đáp án còn lại sai:** A đắt hơn và có tính năng rotation không cần thiết cho use case này. C không phải nơi thiết kế cho config key-value, thêm độ phức tạp không cần thiết. D là dịch vụ quản lý key, không lưu config value trực tiếp.
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md).
-
-## Câu 27-28: Cost Optimization
+## Cost optimization
 
 ### Câu 27
 
-Một công ty chạy workload ổn định 24/7 trên EC2 trong ít nhất 1 năm tới (đã xác nhận với business), muốn giảm chi phí compute tối đa mà không thay đổi kiến trúc.
+Workload EC2 chạy ổn định 24/7 và chắc chắn còn chạy ít nhất 1 năm. Muốn giảm chi phí compute, vẫn được đổi instance family nếu cần.
 
-**A.** Chuyển sang Spot Instances cho toàn bộ workload.
-**B.** Mua Reserved Instances hoặc Savings Plans cho baseline capacity đã biết trước.
-**C.** Giữ nguyên On-Demand vì linh hoạt nhất.
-**D.** Giảm số lượng instance xuống mức tối thiểu để tiết kiệm.
+- **A.** Giữ On-Demand.
+- **B.** Mua Standard Reserved Instances cho đúng instance family hiện tại.
+- **C.** Chuyển toàn bộ sang Spot Instances.
+- **D.** Compute Savings Plans cho phần tải nền.
 
-**Đáp án đúng:** B
-
-**Vì sao đúng:** Workload ổn định, dự đoán được trong dài hạn (1 năm) là kịch bản kinh điển cho Reserved Instances/Savings Plans — giảm chi phí đáng kể so với On-Demand mà không đổi kiến trúc.
-
-**Vì sao các đáp án còn lại sai:** A (Spot) rủi ro bị thu hồi bất kỳ lúc nào, không phù hợp workload ổn định cần chạy liên tục 24/7. C không tối ưu chi phí khi đã biết trước nhu cầu dài hạn. D có thể ảnh hưởng khả năng đáp ứng tải, không phải giải pháp cost optimization đúng nghĩa nếu làm giảm hiệu năng cần thiết.
-
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Trả giá cao nhất cho nhu cầu đã biết trước.
+> - **B — sai.** Giảm sâu nhưng Standard RI không đổi được family, trái yêu cầu linh hoạt.
+> - **C — sai.** Spot có thể bị thu hồi với cảnh báo 2 phút, rủi ro cho tải nền 24/7.
+> - **D — đúng.** Cam kết mức chi theo giờ để lấy giá giảm, linh hoạt giữa instance family, Region, và cả Fargate, Lambda.
+>
+> Đọc lại: [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md) · [04-pricing-and-billing-basics.md](../01-foundation/04-pricing-and-billing-basics.md)
 
 ### Câu 28
 
-Một hệ thống batch xử lý dữ liệu ban đêm, có thể chịu được việc bị gián đoạn và chạy lại, không yêu cầu chạy liên tục đúng giờ, muốn tối ưu chi phí compute tối đa.
+Batch job ban đêm có checkpoint, bị gián đoạn thì chạy tiếp được, không có deadline chặt. Cần compute rẻ nhất.
 
-**A.** On-Demand Instances.
-**B.** Reserved Instances.
-**C.** Spot Instances.
-**D.** Dedicated Hosts.
+- **A.** Dedicated Hosts.
+- **B.** Spot Instances.
+- **C.** Reserved Instances 3 năm.
+- **D.** On-Demand Instances.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Thuê nguyên server vật lý cho licensing/compliance, chi phí cao.
+> - **B — đúng.** Giá giảm sâu so với On-Demand, đổi lại có thể bị thu hồi, phù hợp job chịu gián đoạn.
+> - **C — sai.** Cam kết trả cho cả ban ngày không dùng.
+> - **D — sai.** Đắt hơn Spot mà tính chất không gián đoạn không cần tới.
+>
+> Đọc lại: [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md) · [01-ec2.md](../02-core-services/01-ec2.md)
 
-**Vì sao đúng:** Spot Instances rẻ hơn đáng kể so với On-Demand, phù hợp với workload chịu được gián đoạn (fault-tolerant, có thể chạy lại) như batch job không yêu cầu thời gian chạy cố định.
+### Câu 29
 
-**Vì sao các đáp án còn lại sai:** A không tối ưu chi phí bằng Spot cho use case chịu được gián đoạn. B phù hợp workload chạy liên tục dài hạn, không phải batch job linh hoạt về thời gian. D tốn kém nhất, dùng cho yêu cầu compliance/licensing đặc thù, không liên quan tới bài toán này.
+Volume EBS gp2 đang được cấp rất lớn chỉ để có đủ IOPS, dung lượng dùng thật ít. Cần giữ IOPS với chi phí thấp hơn cho volume mới. Chọn gì?
 
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md).
+- **A.** Giữ gp2 và tăng thêm dung lượng.
+- **B.** Đổi sang io2.
+- **C.** Dùng gp3 với dung lượng vừa đủ và provision IOPS/throughput riêng.
+- **D.** Đổi sang st1.
 
-## Câu 29: Security Architecture
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** IOPS của gp2 gắn với dung lượng nên phải trả cho chỗ không dùng.
+> - **B — sai.** Dành cho IOPS rất cao và độ bền cao, đắt hơn nhiều.
+> - **C — đúng.** gp3 tách hiệu năng khỏi dung lượng và giá mỗi GB thấp hơn gp2.
+> - **D — sai.** HDD cho throughput tuần tự, không hợp IOPS ngẫu nhiên.
+>
+> Đọc lại: [02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
 
-Một công ty cần thiết kế lại bảo mật cho ứng dụng 3 tầng (web/app/database) trên VPC. Yêu cầu: web tier là tầng duy nhất tiếp xúc internet, app/database tier không có route ra internet trực tiếp, và mỗi tầng chỉ được phép giao tiếp với tầng liền kề.
+### Câu 30
 
-**A.** Đặt cả 3 tầng trong cùng 1 public subnet, dùng Security Group để hạn chế truy cập.
-**B.** Đặt web tier ở public subnet; app và database tier ở private subnet riêng; dùng Security Group giữa các tầng theo mô hình least privilege (chỉ cho phép traffic từ tầng liền kề).
-**C.** Đặt toàn bộ 3 tầng ở private subnet, dùng Internet Gateway để cho phép truy cập khi cần.
-**D.** Chỉ dùng NACL để kiểm soát truy cập giữa các tầng, không cần Security Group.
+Công ty có nhiều dev/test instance chỉ dùng giờ hành chính và không biết team nào tốn bao nhiêu. Chọn 2 việc giúp giảm và theo dõi chi phí.
 
-**Đáp án đúng:** B
+- **A.** Chuyển dev/test sang Dedicated Hosts.
+- **B.** Mua Reserved Instances 3 năm cho dev/test.
+- **C.** Bật CloudTrail data events.
+- **D.** Lên lịch stop/start instance ngoài giờ làm việc (ví dụ Instance Scheduler hoặc EventBridge Scheduler).
+- **E.** Gắn tag theo team và bật cost allocation tags để phân tích trong Cost Explorer.
 
-**Vì sao đúng:** Đây là mô hình defense in depth chuẩn: tách tầng theo subnet (network isolation), chỉ web tier public, và Security Group least privilege giữa các tầng — đáp ứng đầy đủ cả 2 yêu cầu (zero public exposure cho app/db, giao tiếp giới hạn theo tầng liền kề).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D, E** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Đắt hơn.
+> - **B — sai.** Cam kết trả cả ngoài giờ.
+> - **C — sai.** Để audit, không phân bổ chi phí và còn phát sinh phí.
+> - **D — đúng.** Instance dừng không tính phí compute (EBS vẫn tính).
+> - **E — đúng.** Chi phí được nhóm theo tag sau khi tag được kích hoạt trong billing.
+>
+> Đọc lại: [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md) · [04-pricing-and-billing-basics.md](../01-foundation/04-pricing-and-billing-basics.md)
 
-**Vì sao các đáp án còn lại sai:** A vi phạm yêu cầu "chỉ web tier tiếp xúc internet" vì cả 3 tầng cùng public subnet. C không hợp lý vì database/app tier không cần và không nên có route internet. D chỉ dùng 1 lớp bảo mật (NACL) là chưa đủ theo tinh thần defense in depth — nên kết hợp cả Security Group (instance-level, stateful) lẫn NACL (subnet-level) khi cần.
+### Câu 31
 
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md), [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md).
+Ứng dụng đọc nhiều cùng một kết quả truy vấn tốn kém trên RDS; dữ liệu được phép cũ 60 giây. Cách giảm tải và tránh tăng size database?
 
-## Câu 30: Migration / Hybrid
+- **A.** Tăng Provisioned IOPS.
+- **B.** Tăng instance class.
+- **C.** Bật Multi-AZ DB instance.
+- **D.** Thêm Amazon ElastiCache theo pattern cache-aside với TTL 60 giây.
 
-Một doanh nghiệp cần di chuyển database on-premise (vài TB) sang RDS với thời gian downtime tối thiểu, đồng thời cần một kết nối mạng ổn định, băng thông cao, độ trễ thấp và nhất quán lâu dài giữa data center và AWS cho các ứng dụng hybrid khác.
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Không tránh được việc chạy lại truy vấn tốn CPU.
+> - **B — sai.** Trả nhiều hơn để tính lại cùng một kết quả.
+> - **C — sai.** Standby không nhận đọc và chi phí gần gấp đôi.
+> - **D — đúng.** Phần lớn lượt đọc không còn chạm database.
+>
+> Đọc lại: [04-performance-efficiency.md](../03-architecture-patterns/04-performance-efficiency.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
 
-**A.** Xuất dữ liệu ra file, dùng Snowball để chuyển sang S3 rồi import vào RDS, dùng Site-to-Site VPN cho kết nối hybrid.
-**B.** Dùng AWS Database Migration Service (DMS) với replication liên tục để migrate gần như không downtime; dùng AWS Direct Connect cho kết nối hybrid ổn định lâu dài.
-**C.** Dùng Site-to-Site VPN để migrate trực tiếp database qua internet, không cần dịch vụ migration chuyên biệt.
-**D.** Dùng Snow Family cho cả migration lẫn kết nối hybrid lâu dài.
+### Câu 32
 
-**Đáp án đúng:** B
+Lambda ở account A cần đọc object trong bucket của account B (object do account B sở hữu). Cần cấu hình gì? Chọn 2.
 
-**Vì sao đúng:** DMS hỗ trợ migrate database với continuous replication, giảm downtime tối đa (đúng yêu cầu online migration). Direct Connect cung cấp kết nối dedicated, băng thông cao, độ trễ thấp và ổn định hơn VPN qua internet — đúng cho nhu cầu hybrid lâu dài.
+- **A.** Bucket policy ở account B cho phép role đó.
+- **B.** Tạo VPC peering giữa hai account.
+- **C.** Execution role của Lambda (account A) có policy cho phép s3:GetObject trên bucket đó.
+- **D.** Mở bucket public.
+- **E.** Tạo IAM user ở account B và đưa access key vào biến môi trường.
 
-**Vì sao các đáp án còn lại sai:** A (Snowball) phù hợp offline/bulk transfer dữ liệu tĩnh lớn, không tối ưu cho migration database cần downtime tối thiểu (không có continuous replication); VPN dù dùng được cho hybrid nhưng không đáp ứng "băng thông cao, độ trễ thấp, ổn định lâu dài" tốt bằng Direct Connect. C có thể chậm và kém tin cậy hơn dùng DMS, đặc biệt với vài TB dữ liệu. D (Snow Family) là thiết bị vận chuyển dữ liệu vật lý, không phải giải pháp kết nối mạng lâu dài.
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A, C** · Domain 1 · Secure
+>
+> - **A — đúng.** Truy cập cross-account cần cả phía sở hữu tài nguyên đồng ý.
+> - **B — sai.** Quyền S3 do IAM quyết định, peering không cấp quyền.
+> - **C — đúng.** Phía gọi phải được cấp quyền.
+> - **D — sai.** Cấp cho cả thế giới.
+> - **E — sai.** Credential dài hạn, không cần thiết.
+>
+> Đọc lại: [02-iam-basics.md](../01-foundation/02-iam-basics.md) · [03-s3.md](../02-core-services/03-s3.md)
 
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/08-migration-and-hybrid.md](../03-architecture-patterns/08-migration-and-hybrid.md).
+### Câu 33
 
-## Key takeaways
+Ứng dụng web công khai cần HTTPS từ client tới ALB, chứng chỉ được gia hạn tự động.
 
-- Mỗi câu scenario luôn có 1 non-functional requirement trọng tâm ẩn trong bối cảnh — xác định đúng nó trước khi đọc 4 đáp án.
-- "Best answer" luôn là đáp án đáp ứng đúng và đủ yêu cầu, không thừa (over-engineering) và không thiếu.
-- Nếu sai câu nào, đọc kỹ phần "Vì sao các đáp án còn lại sai" trước khi mở file lý thuyết — thường lỗi nằm ở việc bỏ sót 1 ràng buộc trong đề.
+- **A.** Lưu chứng chỉ trong AWS KMS.
+- **B.** Tự mua chứng chỉ và import vào ACM.
+- **C.** Chứng chỉ public từ AWS Certificate Manager (DNS validation) gắn vào HTTPS listener của ALB.
+- **D.** Chỉ mở port 443 trong security group.
 
-## Checklist tự ôn
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 1 · Secure
+>
+> - **A — sai.** KMS quản key, ALB không lấy chứng chỉ từ KMS.
+> - **B — sai.** Chứng chỉ import không được ACM tự gia hạn.
+> - **C — đúng.** ACM tự gia hạn chứng chỉ đang dùng khi bản ghi DNS validation còn đó.
+> - **D — sai.** Mở port không tạo ra TLS.
+>
+> Đọc lại: [06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md) · [08-elb-and-auto-scaling.md](../02-core-services/08-elb-and-auto-scaling.md)
 
-- [ ] Tôi làm đúng tối thiểu 24/30 câu (80%) mà không xem đáp án trước.
-- [ ] Với mỗi câu sai, tôi đã đọc lại đúng file lý thuyết được dẫn.
-- [ ] Tôi có thể tự giải thích lại lý do đúng/sai cho ít nhất 10 câu bất kỳ mà không cần mở lại file.
+## Security architecture
 
-## Xem tiếp / Liên kết liên quan
+### Câu 34
 
-- [02-topic-based-questions.md](./02-topic-based-questions.md)
-- [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md)
-- [../05-exam-drills/03-decision-trees.md](../05-exam-drills/03-decision-trees.md)
-- [README.md](./README.md)
+Ứng dụng 3 tầng trong VPC: chỉ tầng web được internet truy cập, app và database không có đường vào từ internet, mỗi tầng chỉ nhận kết nối từ tầng liền trước. Chọn 2 việc cần làm.
+
+- **A.** Đặt cả 3 tầng trong public subnet và không gán public IP cho database.
+- **B.** Chỉ dùng NACL cho phép toàn bộ CIDR của VPC giữa các subnet.
+- **C.** Security group của mỗi tầng chỉ cho inbound từ security group của tầng liền trước, đúng port.
+- **D.** Dùng chung một security group cho 3 tầng, cho phép mọi traffic nội bộ.
+- **E.** Đặt ALB ở public subnet; app và database ở private subnet.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C, E** · Domain 1 · Secure
+>
+> - **A — sai.** App và database vẫn nằm trên đường có route ra IGW, một lần gán public IP là lộ.
+> - **B — sai.** Mở cả VPC cho nhau nên không giới hạn theo tầng liền kề.
+> - **C — đúng.** Tham chiếu security group cho least privilege, không phụ thuộc IP của từng instance.
+> - **D — sai.** Tầng web bị chiếm là đi thẳng tới database.
+> - **E — đúng.** Subnet private không có route tới Internet Gateway nên internet không vào được.
+>
+> Đọc lại: [06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md) · [06-vpc.md](../02-core-services/06-vpc.md)
+
+## Migration và Hybrid
+
+### Câu 35
+
+Cần chuyển database on-premises vài TB sang RDS với downtime tối thiểu, đồng thời có kết nối lâu dài, băng thông cao, độ trễ nhất quán cho các ứng dụng hybrid. Chọn 2.
+
+- **A.** AWS DataSync để đồng bộ database đang chạy.
+- **B.** AWS DMS với full load kèm change data capture tới lúc cutover.
+- **C.** Chỉ dùng Site-to-Site VPN qua internet làm kết nối lâu dài.
+- **D.** AWS Direct Connect cho kết nối hybrid.
+- **E.** Export ra file, chở bằng thiết bị vật lý rồi import một lần.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B, D** · Domain 2 · Resilient
+>
+> - **A — sai.** DataSync chuyển file và object, không đọc transaction log của database.
+> - **B — đúng.** Nguồn vẫn chạy trong khi DMS đồng bộ thay đổi, downtime chỉ còn lúc chuyển kết nối.
+> - **C — sai.** Băng thông mỗi tunnel giới hạn và độ trễ phụ thuộc internet.
+> - **D — đúng.** Đường truyền riêng nên băng thông và độ trễ ổn định hơn đi qua internet.
+> - **E — sai.** Thay đổi phát sinh trong lúc vận chuyển không có trong bản export, downtime lớn.
+>
+> Đọc lại: [08-migration-and-hybrid.md](../03-architecture-patterns/08-migration-and-hybrid.md)
+
+## Phân bổ domain
+
+| Domain | Số câu | Tỷ lệ | Trọng số đề thi |
+|---|---|---|---|
+| Domain 1 · Secure | 9 | 26% | 30% |
+| Domain 2 · Resilient | 9 | 26% | 26% |
+| Domain 3 · High-Performing | 10 | 29% | 24% |
+| Domain 4 · Cost-Optimized | 7 | 20% | 20% |
+
+## Tham khảo
+
+- [SAA-C03 Exam Guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- [SQS message quotas](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html)
+- [RDS Multi-AZ DB cluster](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html)
+- [Regional NAT gateway](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateways-regional.html)
+
+---
+
+← Bài trước: [README — Practice](./README.md) · Bài sau: [Topic-Based Questions](./02-topic-based-questions.md) →

@@ -1,31 +1,61 @@
-# 05 — Exam Drills
+---
+title: "05 · Exam drills: kỹ năng làm bài SAA-C03"
+status: done
+---
 
-> Bộ note tổng hợp pattern câu hỏi, exam traps, decision trees, và revision cuối trước ngày thi SAA-C03. Không phải lesson mới — chỉ hệ thống hóa kiến thức đã học ở `02-core-services`, `03-architecture-patterns`, `04-comparison-guides` thành tư duy làm bài thi.
+# 05 · Exam drills: kỹ năng làm bài SAA-C03
 
-## Thư mục này dùng để làm gì
+> [!summary] Tóm tắt 30 giây
+> - Chương này không dạy service mới. Nó rèn cách **đọc đề, loại đáp án sai và chọn trong hai đáp án đều chạy được**.
+> - Đề hiện hành là **SAA-C03** (exam guide v1.1): 65 câu (50 tính điểm, 15 không tính điểm), 130 phút, đậu từ 720 trên thang 100 đến 1000.
+> - Trọng số: Secure 30%, Resilient 26%, High-Performing 24%, Cost-Optimized 20%.
+> - Đọc sau khi đã học chương 02, 03, 04.
 
-4 file giúp chuyển từ "biết service" sang "làm đúng bài thi": nhận diện pattern câu hỏi, tránh trap quen thuộc, dùng decision tree để chọn nhanh, và ôn tập rút gọn trước ngày thi.
+## Danh sách bài
 
-## Nên đọc theo thứ tự nào
+| # | Bài | Dùng để làm gì | Mức ưu tiên |
+|---|---|---|---|
+| 1 | [Các dạng câu hỏi](./01-common-question-patterns.md) | Nhận ra tiêu chí chấm của câu hỏi | Must know |
+| 2 | [Exam traps](./02-exam-traps.md) | Phân biệt các cặp dễ nhầm và thông tin đã lỗi thời | Must know |
+| 3 | [Decision trees](./03-decision-trees.md) | Chọn service theo từng bước | Important |
+| 4 | [Ôn phút cuối](./04-last-minute-revision.md) | Rà soát 1-2 ngày trước khi thi | Must know |
 
-Nên đọc **sau khi đã hoàn tất** `02-core-services/*`, `03-architecture-patterns/*`, và `04-comparison-guides/*`. Thư mục này giả định người đọc đã nắm kiến thức nền, chỉ tổng hợp lại để thi.
+## Luồng ôn tập
 
-## Danh sách file
+```mermaid
+flowchart LR
+    A["Học chương 02, 03, 04"] --> B["01 Dạng câu hỏi"]
+    B --> C["02 Exam traps"]
+    C --> D["03 Decision trees"]
+    D --> E["06 Practice và mock exam"]
+    E -- "còn sai" --> C
+    E -- "ổn định" --> F["04 Ôn phút cuối"]
+```
 
-| # | File | Nội dung | Priority | Trạng thái |
-|---|---|---|---|---|
-| 1 | [01-common-question-patterns.md](./01-common-question-patterns.md) | Các dạng câu hỏi lặp lại và cách xử lý | Must know | Đã có |
-| 2 | [02-exam-traps.md](./02-exam-traps.md) | Tổng hợp trap theo cụm chủ đề | Must know | Đã có |
-| 3 | [03-decision-trees.md](./03-decision-trees.md) | Decision tree chọn service/pattern nhanh | Important | Đã có |
-| 4 | [04-last-minute-revision.md](./04-last-minute-revision.md) | Ôn tập rút gọn 1-2 ngày trước thi | Must know | Đã có |
+> [!tip]
+> Sau mỗi câu làm sai, ghi lại **tiêu chí bạn đã bỏ sót** (cost, operational overhead, RPO...), không chỉ ghi đáp án đúng.
 
-## File quan trọng nhất ngay trước ngày thi
+## Cách dùng hiệu quả
 
-`04-last-minute-revision.md` — dùng trong 30-60 phút cuối trước khi vào phòng thi. Nếu chỉ còn ít thời gian, đọc file này trước, sau đó quay lại `02-exam-traps.md` cho các cặp còn yếu.
+| Việc | ❌ Kém hiệu quả | ✅ Nên làm |
+|---|---|---|
+| Làm câu luyện | Đọc đáp án ngay | Tự chọn, tự nói vì sao 3 đáp án kia sai, rồi mới xem |
+| Ôn trap | Học thuộc "keyword = service" | Học điều kiện khiến keyword đó đúng |
+| Ôn số liệu | Nhớ mọi quota | Nhớ các mốc làm thay đổi lựa chọn thiết kế |
 
-## Link liên quan
+## Câu hỏi phỏng vấn
 
-- [../00-overview/02-exam-strategy.md](../00-overview/02-exam-strategy.md)
-- [../04-comparison-guides/README.md](../04-comparison-guides/README.md)
+> [!question]- Khi hai thiết kế đều đáp ứng yêu cầu, bạn chọn thế nào?
+> Nêu tiêu chí ưu tiên (chi phí, công vận hành, RTO/RPO, bảo mật) rồi so sánh theo đúng tiêu chí đó. Nói rõ trade-off của phương án không chọn.
 
-**Xem tiếp:** [../06-practice/README.md](../06-practice/README.md) · [../README.md](../README.md)
+> [!question]- Vì sao "serverless" không phải lúc nào cũng rẻ hơn?
+> Serverless tính tiền theo lượng dùng. Với tải cao và đều suốt ngày, compute provisioned có Savings Plans hoặc Reserved Instances có thể rẻ hơn. Phải ước lượng theo traffic thật.
+
+## Tham khảo
+
+- [SAA-C03 Exam Guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [Trang chứng chỉ SAA](https://aws.amazon.com/certification/certified-solutions-architect-associate/)
+
+---
+
+← [04 · Comparison guides](../04-comparison-guides/README.md) · [Các dạng câu hỏi](./01-common-question-patterns.md) →

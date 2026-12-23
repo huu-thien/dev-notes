@@ -1,579 +1,848 @@
+---
+title: Topic-Based Questions
+status: done
+---
+
 # Topic-Based Questions
 
-30 câu hỏi ngắn, trực diện, kiểm tra từng cụm kiến thức/trap cụ thể đã học ở [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md). Tự chọn đáp án trước khi xem **Đáp án đúng**.
+> [!summary] Tóm tắt 30 giây
+> - Mỗi nhóm kiểm tra một cặp/cụm dễ nhầm.
+> - Sai câu nào thì mở đúng file được dẫn ở cuối phần giải thích.
+> - Tự nói được vì sao 3 phương án kia sai mới tính là thuộc.
 
-## Mục tiêu học
-
-- Kiểm tra nhanh từng trap riêng lẻ, không cần đọc bối cảnh dài.
-- Củng cố phản xạ phân biệt các cặp/cụm dịch vụ dễ nhầm.
-- Biết chính xác nên đọc lại file nào nếu còn sai.
+Câu ngắn, mỗi câu soi một cặp dịch vụ hay nhầm (xem [exam traps](../05-exam-drills/02-exam-traps.md)). Nên trả lời trong dưới 1 phút mỗi câu.
 
 ## Mục lục
 
-- [Câu 1-2: Security Group vs NACL](#câu-1-2-security-group-vs-nacl)
-- [Câu 3-4: Internet Gateway vs NAT Gateway](#câu-3-4-internet-gateway-vs-nat-gateway)
-- [Câu 5-6: Multi-AZ vs Read Replica](#câu-5-6-multi-az-vs-read-replica)
-- [Câu 7-8: RDS/Aurora vs DynamoDB](#câu-7-8-rdsaurora-vs-dynamodb)
-- [Câu 9-11: S3 vs EBS vs EFS vs FSx](#câu-9-11-s3-vs-ebs-vs-efs-vs-fsx)
-- [Câu 12-13: Lambda vs ECS/Fargate vs EC2](#câu-12-13-lambda-vs-ecsfargate-vs-ec2)
-- [Câu 14-15: API Gateway vs ALB](#câu-14-15-api-gateway-vs-alb)
-- [Câu 16-18: SQS vs SNS vs EventBridge](#câu-16-18-sqs-vs-sns-vs-eventbridge)
-- [Câu 19-21: CloudWatch vs CloudTrail vs Config](#câu-19-21-cloudwatch-vs-cloudtrail-vs-config)
-- [Câu 22-24: KMS vs Secrets Manager vs Parameter Store](#câu-22-24-kms-vs-secrets-manager-vs-parameter-store)
-- [Câu 25-27: Route 53 vs CloudFront vs Global Accelerator](#câu-25-27-route-53-vs-cloudfront-vs-global-accelerator)
-- [Câu 28: HA vs Fault Tolerance vs DR](#câu-28-ha-vs-fault-tolerance-vs-dr)
-- [Câu 29: Backup vs HA vs DR](#câu-29-backup-vs-ha-vs-dr)
-- [Câu 30: SQS Standard vs FIFO](#câu-30-sqs-standard-vs-fifo)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [Security Group vs NACL](#security-group-vs-nacl)
+- [Internet Gateway vs NAT Gateway](#internet-gateway-vs-nat-gateway)
+- [Multi-AZ vs Read Replica](#multi-az-vs-read-replica)
+- [RDS/Aurora vs DynamoDB](#rdsaurora-vs-dynamodb)
+- [S3 vs EBS vs EFS vs FSx](#s3-vs-ebs-vs-efs-vs-fsx)
+- [Lambda vs ECS/Fargate vs EC2](#lambda-vs-ecsfargate-vs-ec2)
+- [API Gateway vs ALB](#api-gateway-vs-alb)
+- [SQS vs SNS vs EventBridge](#sqs-vs-sns-vs-eventbridge)
+- [CloudWatch vs CloudTrail vs Config](#cloudwatch-vs-cloudtrail-vs-config)
+- [KMS vs Secrets Manager vs Parameter Store](#kms-vs-secrets-manager-vs-parameter-store)
+- [Route 53 vs CloudFront vs Global Accelerator](#route-53-vs-cloudfront-vs-global-accelerator)
+- [HA vs Fault Tolerance vs DR](#ha-vs-fault-tolerance-vs-dr)
+- [Backup vs HA vs DR](#backup-vs-ha-vs-dr)
+- [SQS Standard vs FIFO](#sqs-standard-vs-fifo)
+- [Chi phí](#chi-phí)
+- [IAM và bảo vệ dữ liệu](#iam-và-bảo-vệ-dữ-liệu)
+- [Phân bổ domain](#phân-bổ-domain)
+- [Tham khảo](#tham-khảo)
 
-## Câu 1-2: Security Group vs NACL
+## Security Group vs NACL
 
 ### Câu 1
 
-Thành phần bảo mật nào hoạt động ở cấp instance/ENI, có tính chất stateful (traffic trả về tự động được cho phép), và chỉ hỗ trợ allow rule?
+Thành phần nào gắn ở mức network interface, stateful và chỉ có allow rule?
 
-**A.** Network ACL
-**B.** Security Group
-**C.** Route Table
-**D.** VPC Flow Logs
+- **A.** Route table.
+- **B.** Security group.
+- **C.** VPC Flow Logs.
+- **D.** Network ACL.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** Security Group gắn ở instance/ENI, stateful, chỉ có allow rule (mọi thứ không được allow mặc định là deny).
-
-**Trap liên quan:** Security Group vs NACL — nhầm lẫn tính chất stateful/stateless và cấp độ áp dụng.
-
-**Đọc lại nếu còn yếu:** [../01-foundation/03-networking-basics.md](../01-foundation/03-networking-basics.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 1 · Secure
+>
+> - **A — sai.** Quyết định đường đi của gói tin, không lọc theo port hay protocol.
+> - **B — đúng.** Gắn vào ENI, traffic trả về được cho phép tự động, cái gì không allow thì bị chặn.
+> - **C — sai.** Chỉ ghi lại metadata của traffic, không cho phép hay chặn gì.
+> - **D — sai.** Gắn ở subnet, stateless và có cả deny rule.
+>
+> Đọc lại: [03-networking-basics.md](../01-foundation/03-networking-basics.md) · [06-vpc.md](../02-core-services/06-vpc.md)
 
 ### Câu 2
 
-Thành phần bảo mật nào hoạt động ở cấp subnet, stateless (traffic ra và vào phải được cho phép riêng), và hỗ trợ cả allow lẫn deny rule theo thứ tự rule number?
+Cần chặn một dải IP cụ thể đang tấn công một subnet, trong khi các nguồn khác vẫn truy cập bình thường. Dùng gì ở lớp VPC?
 
-**A.** Security Group
-**B.** IAM policy
-**C.** Network ACL
-**D.** KMS key policy
+- **A.** Xóa route local trong route table của subnet.
+- **B.** Thêm deny rule vào network ACL của subnet, số rule nhỏ hơn rule allow.
+- **C.** Thêm deny rule vào security group.
+- **D.** Viết KMS key policy từ chối dải IP đó.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 1 · Secure
+>
+> - **A — sai.** Không xóa được route local và route không lọc theo IP nguồn.
+> - **B — đúng.** NACL hỗ trợ deny và xét rule theo số tăng dần, dừng ở rule khớp đầu tiên.
+> - **C — sai.** Security group không có deny rule.
+> - **D — sai.** KMS key policy điều khiển việc dùng key, không lọc traffic mạng.
+>
+> **Lưu ý:** Ở lớp ứng dụng HTTP còn có AWS WAF trên ALB, CloudFront, API Gateway.
+>
+> Đọc lại: [03-networking-basics.md](../01-foundation/03-networking-basics.md) · [06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md)
 
-**Giải thích ngắn:** NACL gắn ở cấp subnet, stateless, xử lý rule theo thứ tự số và hỗ trợ cả deny rule — khác biệt căn bản với Security Group.
-
-**Trap liên quan:** Security Group vs NACL.
-
-**Đọc lại nếu còn yếu:** [../01-foundation/03-networking-basics.md](../01-foundation/03-networking-basics.md).
-
-## Câu 3-4: Internet Gateway vs NAT Gateway
+## Internet Gateway vs NAT Gateway
 
 ### Câu 3
 
-Thành phần nào cho phép resource trong public subnet giao tiếp 2 chiều với internet (cả inbound lẫn outbound)?
+Thành phần nào cho tài nguyên có public IPv4 trong VPC giao tiếp hai chiều với internet?
 
-**A.** NAT Gateway
-**B.** Internet Gateway
-**C.** VPC Endpoint
-**D.** Transit Gateway
+- **A.** AWS Transit Gateway.
+- **B.** Gateway VPC endpoint.
+- **C.** NAT gateway.
+- **D.** Internet Gateway.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** Internet Gateway cho phép traffic 2 chiều giữa VPC và internet, gắn với public subnet qua route table.
-
-**Trap liên quan:** Internet Gateway vs NAT Gateway.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 1 · Secure
+>
+> - **A — sai.** Hub nối các VPC và mạng on-premises, tự nó không phải cửa ra internet.
+> - **B — sai.** Chỉ đưa traffic tới S3 và DynamoDB trên mạng AWS.
+> - **C — sai.** Chỉ cho kết nối khởi tạo từ bên trong.
+> - **D — đúng.** Làm NAT 1:1 cho public IPv4 và cho cả kết nối đi vào lẫn đi ra, khi route table trỏ tới nó.
+>
+> Đọc lại: [06-vpc.md](../02-core-services/06-vpc.md)
 
 ### Câu 4
 
-Thành phần nào cho phép instance trong private subnet chủ động kết nối ra internet (VD: tải update), nhưng không cho phép internet chủ động kết nối vào?
+Instance trong VPC chỉ cần đi ra internet bằng IPv6, không cho internet chủ động kết nối vào. Dùng gì?
 
-**A.** Internet Gateway
-**B.** NAT Gateway
-**C.** Security Group
-**D.** Route 53
+- **A.** Egress-only internet gateway.
+- **B.** Interface VPC endpoint.
+- **C.** NAT gateway cho route ::/0.
+- **D.** Internet Gateway với route ::/0.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 1 · Secure
+>
+> - **A — đúng.** Là thành phần outbound-only dành riêng cho IPv6.
+> - **B — sai.** Dùng để truy cập dịch vụ qua PrivateLink, không phải ra internet.
+> - **C — sai.** NAT gateway phục vụ IPv4 (và NAT64 cho đích IPv4), không phải cửa ra IPv6 thông thường.
+> - **D — sai.** IPv6 là địa chỉ công khai nên IGW cho cả kết nối đi vào nếu security group mở.
+>
+> Đọc lại: [06-vpc.md](../02-core-services/06-vpc.md)
 
-**Giải thích ngắn:** NAT Gateway chỉ cho phép outbound traffic khởi tạo từ private subnet ra ngoài, không cho phép inbound khởi tạo từ internet.
-
-**Trap liên quan:** Internet Gateway vs NAT Gateway.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md).
-
-## Câu 5-6: Multi-AZ vs Read Replica
+## Multi-AZ vs Read Replica
 
 ### Câu 5
 
-Cơ chế RDS nào cung cấp automatic failover sang standby ở AZ khác khi instance chính gặp sự cố?
+Tính năng RDS nào tự động failover sang bản sao ở AZ khác khi primary hỏng?
 
-**A.** Read Replica
-**B.** Multi-AZ deployment
-**C.** Automated backup
-**D.** Manual snapshot
+- **A.** Automated backup.
+- **B.** Manual snapshot.
+- **C.** Read Replica.
+- **D.** Multi-AZ deployment.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** Multi-AZ tạo standby đồng bộ và tự động failover khi instance chính lỗi — mục đích chính là HA.
-
-**Trap liên quan:** Multi-AZ vs Read Replica.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 2 · Resilient
+>
+> - **A — sai.** Cho point-in-time restore ra instance mới, không failover.
+> - **B — sai.** Bản chụp để restore thủ công.
+> - **C — sai.** Dùng cho scale đọc; muốn thành primary phải promote.
+> - **D — đúng.** Replication đồng bộ (hoặc semi-synchronous với DB cluster) và RDS tự failover.
+>
+> Đọc lại: [04-rds-aurora.md](../02-core-services/04-rds-aurora.md)
 
 ### Câu 6
 
-Cơ chế RDS nào được dùng để san tải đọc (VD: cho ứng dụng báo cáo) mà không tự động failover khi instance chính gặp sự cố?
+Cần thêm năng lực đọc cho ứng dụng báo cáo trên RDS for MySQL, chấp nhận dữ liệu trễ. Chọn gì?
 
-**A.** Multi-AZ standby
-**B.** Read Replica
-**C.** Snapshot
-**D.** Security Group
+- **A.** Read Replica.
+- **B.** RDS Proxy.
+- **C.** Tăng backup retention.
+- **D.** Standby của Multi-AZ DB instance deployment.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 3 · High-Performing
+>
+> - **A — đúng.** Replication bất đồng bộ, có endpoint riêng để đọc.
+> - **B — sai.** Gom và tái sử dụng connection, không tạo thêm bản sao dữ liệu.
+> - **C — sai.** Chỉ kéo dài thời gian giữ backup.
+> - **D — sai.** Không nhận kết nối đọc.
+>
+> Đọc lại: [04-rds-aurora.md](../02-core-services/04-rds-aurora.md) · [02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md)
 
-**Giải thích ngắn:** Read Replica đồng bộ bất đồng bộ từ instance chính, phục vụ mục đích scale đọc, không tự động failover (trừ khi được promote thủ công).
-
-**Trap liên quan:** Multi-AZ vs Read Replica.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md), [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
-
-## Câu 7-8: RDS/Aurora vs DynamoDB
+## RDS/Aurora vs DynamoDB
 
 ### Câu 7
 
-Loại database nào phù hợp nhất khi ứng dụng cần truy vấn JOIN nhiều bảng và transaction ACID phức tạp qua nhiều entity?
+Ứng dụng cần truy vấn SQL JOIN nhiều bảng và transaction giữa nhiều entity có ràng buộc khóa ngoại. Chọn loại database nào?
 
-**A.** DynamoDB
-**B.** RDS/Aurora
-**C.** S3
-**D.** ElastiCache
+- **A.** Amazon ElastiCache.
+- **B.** Amazon DynamoDB.
+- **C.** Amazon RDS hoặc Aurora.
+- **D.** Amazon S3.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** Quan hệ dữ liệu phức tạp (JOIN, transaction đa bảng) là use case cốt lõi của relational database, không phải NoSQL key-value.
-
-**Trap liên quan:** RDS/Aurora vs DynamoDB — chọn theo data model trước, không chọn vì "serverless nghe hiện đại hơn".
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 3 · High-Performing
+>
+> - **A — sai.** In-memory cache, không phải nguồn dữ liệu quan hệ chính.
+> - **B — sai.** Có transaction nhưng không có JOIN hay khóa ngoại.
+> - **C — đúng.** Relational database có JOIN, ràng buộc và transaction SQL.
+> - **D — sai.** Object storage, không phải database giao dịch.
+>
+> Đọc lại: [02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md)
 
 ### Câu 8
 
-Điều gì đúng nhất khi mô tả lý do chọn DynamoDB thay vì RDS/Aurora?
+Lý do chính đáng nhất để chọn DynamoDB thay vì RDS/Aurora là gì?
 
-**A.** Vì DynamoDB luôn rẻ hơn RDS/Aurora trong mọi trường hợp.
-**B.** Vì dữ liệu dạng key-value/document, cần scale ghi/đọc lớn với độ trễ thấp ổn định, không cần JOIN phức tạp.
-**C.** Vì DynamoDB là dịch vụ mới hơn nên luôn được ưu tiên.
-**D.** Vì DynamoDB hỗ trợ SQL đầy đủ như RDS.
+- **A.** DynamoDB mới hơn nên luôn được ưu tiên.
+- **B.** DynamoDB hỗ trợ đầy đủ SQL như RDS.
+- **C.** DynamoDB luôn rẻ hơn RDS.
+- **D.** Access pattern theo key đã biết rõ, cần scale rất lớn với độ trễ thấp ổn định, không cần JOIN.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 3 · High-Performing
+>
+> - **A — sai.** Tuổi dịch vụ không phải tiêu chí thiết kế.
+> - **B — sai.** PartiQL chỉ là cú pháp giống SQL cho một số thao tác, không có JOIN.
+> - **C — sai.** Chi phí phụ thuộc mô hình truy cập; tải nặng đều hoặc scan nhiều có thể đắt hơn.
+> - **D — đúng.** Đây đúng là điểm mạnh của key-value/document store.
+>
+> Đọc lại: [05-dynamodb.md](../02-core-services/05-dynamodb.md) · [02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md)
 
-**Giải thích ngắn:** Lý do chọn DynamoDB phải dựa trên đặc điểm dữ liệu và traffic pattern, không phải chi phí tuyệt đối hay vì "mới hơn".
-
-**Trap liên quan:** RDS/Aurora vs DynamoDB — bẫy "serverless/mới luôn tốt hơn".
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md](../04-comparison-guides/02-rds-vs-aurora-vs-dynamodb.md).
-
-## Câu 9-11: S3 vs EBS vs EFS vs FSx
+## S3 vs EBS vs EFS vs FSx
 
 ### Câu 9
 
-Dịch vụ storage nào cho phép nhiều EC2 instance Linux cùng mount và đọc/ghi chung 1 file system theo thời gian thực (POSIX)?
+Nhiều EC2 Linux ở nhiều AZ cần mount chung một POSIX file system. Chọn gì?
 
-**A.** Amazon S3
-**B.** Amazon EBS
-**C.** Amazon EFS
-**D.** Amazon EBS Multi-Attach cho mọi volume type
+- **A.** Amazon EFS.
+- **B.** Instance store.
+- **C.** Amazon S3.
+- **D.** EBS gp3 dùng Multi-Attach.
 
-**Đáp án đúng:** C
-
-**Giải thích ngắn:** EFS là managed file storage hỗ trợ shared access nhiều instance Linux đồng thời qua NFS.
-
-**Trap liên quan:** S3 vs EBS vs EFS vs FSx — bẫy "EBS chia sẻ được nhiều instance" (chỉ đúng với io1/io2 Multi-Attach, rất hạn chế và hiếm gặp trong đề).
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 3 · High-Performing
+>
+> - **A — đúng.** NFS file system có mount target ở mỗi AZ.
+> - **B — sai.** Ổ cục bộ của một instance, không chia sẻ.
+> - **C — sai.** Object storage qua API, không phải file system POSIX.
+> - **D — sai.** Multi-Attach chỉ có ở io1/io2.
+>
+> **Lưu ý:** EBS Multi-Attach (io1/io2) chỉ trong cùng 1 AZ và cần cluster-aware file system.
+>
+> Đọc lại: [01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md)
 
 ### Câu 10
 
-Dịch vụ nào KHÔNG phải là file system và không nên được dùng để mount trực tiếp như ổ đĩa cho ứng dụng cần thao tác file theo path/folder truyền thống?
+Ứng dụng cần sửa một vài byte giữa file lớn và khóa file theo POSIX. Dịch vụ nào không đáp ứng trực tiếp?
 
-**A.** Amazon EFS
-**B.** Amazon FSx
-**C.** Amazon S3
-**D.** Amazon EBS
+- **A.** Amazon S3.
+- **B.** Amazon EFS.
+- **C.** Amazon FSx for Lustre.
+- **D.** Amazon EBS với file system ext4.
 
-**Đáp án đúng:** C
-
-**Giải thích ngắn:** S3 là object storage, truy cập qua API/HTTP, không phải file system POSIX — không nên dùng như network drive cho ứng dụng cần path/folder semantics.
-
-**Trap liên quan:** S3 vs EBS vs EFS vs FSx — bẫy "dùng S3 như file system".
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 3 · High-Performing
+>
+> - **A — đúng.** S3 general purpose làm việc theo object: sửa nội dung là ghi object mới, không có POSIX lock.
+> - **B — sai.** Hỗ trợ ghi tại chỗ và file lock qua NFS.
+> - **C — sai.** File system POSIX, hỗ trợ ghi tại chỗ.
+> - **D — sai.** Block storage, file system trên đó hỗ trợ đầy đủ.
+>
+> Đọc lại: [01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md) · [03-s3.md](../02-core-services/03-s3.md)
 
 ### Câu 11
 
-Dịch vụ nào phù hợp nhất cho use case file server Windows dùng giao thức SMB, tích hợp Active Directory?
+File server cần giao thức SMB và Active Directory cho client Windows. Dịch vụ quản lý nào phù hợp?
 
-**A.** Amazon EFS
-**B.** Amazon FSx for Windows File Server
-**C.** Amazon S3
-**D.** Amazon EBS gắn vào EC2 Linux
+- **A.** EBS gắn vào EC2 Linux.
+- **B.** Amazon FSx for Windows File Server.
+- **C.** Amazon S3.
+- **D.** Amazon EFS.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 3 · High-Performing
+>
+> - **A — sai.** Phải tự dựng và vận hành Samba, không phải dịch vụ quản lý.
+> - **B — đúng.** SMB, NTFS và tích hợp AD sẵn.
+> - **C — sai.** Không phục vụ SMB.
+> - **D — sai.** Chỉ NFS cho Linux.
+>
+> Đọc lại: [02-ebs-efs-fsx.md](../02-core-services/02-ebs-efs-fsx.md) · [01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md)
 
-**Giải thích ngắn:** FSx for Windows File Server hỗ trợ SMB và tích hợp AD native — EFS chỉ hỗ trợ Linux/NFS, không phù hợp Windows.
-
-**Trap liên quan:** S3 vs EBS vs EFS vs FSx — bẫy "EFS dùng được cho Windows".
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md](../04-comparison-guides/01-s3-vs-ebs-vs-efs-vs-fsx.md).
-
-## Câu 12-13: Lambda vs ECS/Fargate vs EC2
+## Lambda vs ECS/Fargate vs EC2
 
 ### Câu 12
 
-Mô hình compute nào KHÔNG phù hợp cho workload cần chạy liên tục nhiều giờ và giữ state trong bộ nhớ giữa các request?
+Mô hình compute nào không phù hợp cho một process phải chạy liên tục nhiều giờ và giữ state trong bộ nhớ giữa các request?
 
-**A.** Amazon EC2
-**B.** ECS/Fargate
-**C.** AWS Lambda
-**D.** ECS trên EC2
+- **A.** AWS Lambda function thông thường.
+- **B.** Amazon EC2.
+- **C.** ECS trên EC2.
+- **D.** ECS service trên Fargate.
 
-**Đáp án đúng:** C
-
-**Giải thích ngắn:** Lambda giới hạn thời gian thực thi và có mô hình stateless execution — không phù hợp workload chạy dài, giữ state liên tục giữa các request.
-
-**Trap liên quan:** Lambda vs ECS/Fargate vs EC2 — bẫy "serverless luôn là lựa chọn tốt nhất".
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 3 · High-Performing
+>
+> - **A — đúng.** Invocation có giới hạn thời gian và execution environment không được đảm bảo giữ state.
+> - **B — sai.** Process chạy bao lâu tùy ý.
+> - **C — sai.** Container chạy dài hạn trên instance bạn quản lý.
+> - **D — sai.** Task của service chạy dài hạn.
+>
+> **Lưu ý:** Timeout tối đa của Lambda function hiện là 30 phút (trước đây 15 phút). Durable Functions cho workflow dài nhưng là chuỗi bước có checkpoint, không phải process giữ state trong RAM.
+>
+> Đọc lại: [04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md) · [09-lambda.md](../02-core-services/09-lambda.md)
 
 ### Câu 13
 
-Giữa ECS/Fargate và EC2 tự quản lý, tiêu chí nào là khác biệt cốt lõi khi ra quyết định?
+Khác biệt cốt lõi giữa chạy container trên Fargate và trên EC2 là gì?
 
-**A.** Fargate luôn nhanh hơn EC2 trong mọi trường hợp.
-**B.** Mức độ kiểm soát OS/server bên dưới — Fargate để AWS quản lý server, EC2 cho toàn quyền kiểm soát.
-**C.** EC2 không hỗ trợ container còn Fargate mới hỗ trợ.
-**D.** Fargate chỉ dùng được cho ứng dụng viết bằng Python.
+- **A.** Fargate chỉ chạy ứng dụng Python.
+- **B.** Với Fargate AWS quản lý máy chủ bên dưới; với EC2 bạn tự quản instance và được kiểm soát host.
+- **C.** Fargate luôn nhanh hơn EC2.
+- **D.** EC2 không chạy được container.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 2 · Resilient
+>
+> - **A — sai.** Fargate chạy container image bất kỳ ngôn ngữ.
+> - **B — đúng.** Đó là trade-off giữa operational overhead và quyền kiểm soát.
+> - **C — sai.** Hiệu năng phụ thuộc cấu hình, không có đảm bảo đó.
+> - **D — sai.** ECS và EKS đều chạy trên EC2.
+>
+> Đọc lại: [04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md)
 
-**Giải thích ngắn:** Khác biệt cốt lõi là ai quản lý server bên dưới (operational overhead) — không phải về ngôn ngữ lập trình hay việc hỗ trợ container (EC2 vẫn chạy container được qua ECS/EKS on EC2).
-
-**Trap liên quan:** Lambda vs ECS/Fargate vs EC2.
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md](../04-comparison-guides/04-lambda-vs-ecs-vs-ec2.md).
-
-## Câu 14-15: API Gateway vs ALB
+## API Gateway vs ALB
 
 ### Câu 14
 
-Dịch vụ nào cung cấp sẵn tính năng throttling, API key, và request/response transformation cho REST API mà không cần tự viết logic đó?
+Dịch vụ nào có sẵn throttling theo client, API key và usage plan cho REST API?
 
-**A.** Application Load Balancer
-**B.** Network Load Balancer
-**C.** Amazon API Gateway
-**D.** Amazon Route 53
+- **A.** Amazon Route 53.
+- **B.** Application Load Balancer.
+- **C.** Amazon API Gateway.
+- **D.** Network Load Balancer.
 
-**Đáp án đúng:** C
-
-**Giải thích ngắn:** API Gateway là tầng API management, có sẵn throttling/API key/transformation — ALB/NLB chỉ phân phối traffic ở Layer 7/Layer 4, không có các tính năng API management này.
-
-**Trap liên quan:** API Gateway vs ALB.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/10-api-gateway.md](../02-core-services/10-api-gateway.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 1 · Secure
+>
+> - **A — sai.** Chỉ trả lời DNS.
+> - **B — sai.** Định tuyến Layer 7, không có usage plan.
+> - **C — đúng.** REST API hỗ trợ usage plan và API key.
+> - **D — sai.** Layer 4, không hiểu request HTTP để áp quota.
+>
+> Đọc lại: [10-api-gateway.md](../02-core-services/10-api-gateway.md)
 
 ### Câu 15
 
-Điều nào đúng khi so sánh API Gateway và ALB cho việc expose HTTP API tới backend là EC2/containers?
+API HTTP nội bộ chạy trên container, lưu lượng cao và đều, chỉ cần routing theo path và health check, không cần API management. Chọn gì cho gọn và tiết kiệm?
 
-**A.** API Gateway luôn thay thế hoàn toàn được ALB trong mọi kiến trúc.
-**B.** ALB phù hợp hơn khi chỉ cần load balancing traffic HTTP(S) tới target group, không cần các tính năng API management.
-**C.** ALB không thể trỏ tới target là Lambda.
-**D.** API Gateway không thể tích hợp với backend là EC2/containers.
+- **A.** Network Load Balancer.
+- **B.** API Gateway REST API.
+- **C.** Application Load Balancer.
+- **D.** Một CloudFront distribution trỏ thẳng vào IP từng container.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Không định tuyến theo path HTTP.
+> - **B — sai.** Trả theo request cho các tính năng không dùng.
+> - **C — đúng.** Tính tiền theo giờ và LCU, thường kinh tế hơn tính theo từng request khi lưu lượng lớn đều, đủ routing và health check.
+> - **D — sai.** CloudFront không cân bằng tải và không theo dõi vòng đời container.
+>
+> Đọc lại: [10-api-gateway.md](../02-core-services/10-api-gateway.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
 
-**Giải thích ngắn:** Khi yêu cầu chỉ đơn thuần là load balancing (không cần throttling/API key/transformation), ALB là lựa chọn đơn giản và phù hợp hơn; API Gateway phù hợp khi cần lớp API management.
-
-**Trap liên quan:** API Gateway vs ALB — bẫy nghĩ 1 dịch vụ luôn thay thế được dịch vụ kia.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/10-api-gateway.md](../02-core-services/10-api-gateway.md).
-
-## Câu 16-18: SQS vs SNS vs EventBridge
+## SQS vs SNS vs EventBridge
 
 ### Câu 16
 
-Dịch vụ nào lưu trữ message cho tới khi được consumer xử lý/xóa, phù hợp cho mô hình buffer + retry?
+Dịch vụ nào giữ message cho tới khi consumer xử lý xong và xóa (hoặc hết retention)?
 
-**A.** Amazon SNS
-**B.** Amazon SQS
-**C.** Amazon EventBridge
-**D.** Amazon CloudWatch
+- **A.** Amazon SNS.
+- **B.** Amazon SQS.
+- **C.** Amazon CloudWatch.
+- **D.** Amazon EventBridge.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** SQS là queue, lưu trữ message cho tới khi được consume — đúng nghĩa buffer với visibility timeout và dead-letter queue hỗ trợ retry.
-
-**Trap liên quan:** SQS vs SNS vs EventBridge.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 2 · Resilient
+>
+> - **A — sai.** Đẩy message tới subscriber ngay khi publish.
+> - **B — đúng.** Hàng đợi kéo, có visibility timeout và DLQ.
+> - **C — sai.** Dịch vụ giám sát, không phải message queue.
+> - **D — sai.** Router đẩy event tới target; archive dùng để replay chứ không phải hàng đợi tiêu thụ.
+>
+> Đọc lại: [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md)
 
 ### Câu 17
 
-Điều nào đúng về Amazon SNS?
+Phát biểu nào đúng về Amazon SNS standard topic?
 
-**A.** SNS lưu trữ message giống như queue cho tới khi subscriber sẵn sàng nhận.
-**B.** SNS không lưu trữ message; cần subscriber đã đăng ký sẵn để nhận ngay khi message được publish (thường kết hợp SQS để buffer).
-**C.** SNS chỉ hỗ trợ 1 subscriber cho mỗi topic.
-**D.** SNS là dịch vụ định tuyến event theo rule phức tạp như EventBridge.
+- **A.** SNS là hàng đợi để subscriber kéo message khi nào rảnh.
+- **B.** SNS đẩy bản sao tới mọi subscription; muốn consumer xử lý theo tốc độ riêng thì subscribe SQS queue vào topic.
+- **C.** Mỗi topic chỉ có 1 subscriber.
+- **D.** SNS có partner event source để nhận event từ SaaS như EventBridge.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** SNS là pub/sub, không lưu trữ message — nếu subscriber chưa sẵn sàng, message có thể mất trừ khi kết hợp thêm SQS làm buffer cho từng subscriber.
-
-**Trap liên quan:** SQS vs SNS vs EventBridge — bẫy "SNS lưu message như queue".
-
-**Đọc lại nếu còn yếu:** [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 2 · Resilient
+>
+> - **A — sai.** SNS theo mô hình push.
+> - **B — đúng.** Đây là pattern fanout + buffer.
+> - **C — sai.** Một topic có rất nhiều subscription.
+> - **D — sai.** Đó là tính năng của EventBridge.
+>
+> **Lưu ý:** SNS vẫn retry khi giao lỗi và hỗ trợ DLQ cho subscription, nhưng không phải kho để consumer đọc lại tùy ý.
+>
+> Đọc lại: [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md)
 
 ### Câu 18
 
-Khi nào nên chọn EventBridge thay vì SQS/SNS?
+Khi nào EventBridge hợp hơn SQS hoặc SNS?
 
-**A.** Khi chỉ cần buffer đơn giản giữa 2 service.
-**B.** Khi cần định tuyến sự kiện từ nhiều nguồn (kể cả SaaS bên thứ ba) theo rule/pattern dựa trên nội dung sự kiện.
-**C.** Khi cần đảm bảo thứ tự xử lý tuyệt đối cho mọi message.
-**D.** Khi ứng dụng chỉ có 1 producer và 1 consumer duy nhất, không có logic định tuyến.
+- **A.** Khi chỉ cần một hàng đệm giữa producer và consumer.
+- **B.** Khi một consumer cần kéo message theo batch và điều tiết tốc độ.
+- **C.** Khi bắt buộc thứ tự FIFO nghiêm ngặt theo nhóm.
+- **D.** Khi cần định tuyến event từ nhiều nguồn, gồm dịch vụ AWS và SaaS, theo nội dung.
 
-**Đáp án đúng:** B
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 2 · Resilient
+>
+> - **A — sai.** SQS đơn giản và đúng việc hơn.
+> - **B — sai.** Đó là hành vi của SQS.
+> - **C — sai.** EventBridge không đảm bảo thứ tự; dùng SQS FIFO hoặc SNS FIFO.
+> - **D — đúng.** Rule và event pattern làm việc này không cần code.
+>
+> Đọc lại: [03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md)
 
-**Giải thích ngắn:** EventBridge phù hợp cho kịch bản có nhiều nguồn sự kiện và cần định tuyến theo rule — dùng cho trường hợp đơn giản (A, D) là over-engineering.
-
-**Trap liên quan:** SQS vs SNS vs EventBridge — bẫy "EventBridge thay thế hàng đợi (queue)".
-
-**Đọc lại nếu còn yếu:** [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md), [../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md](../04-comparison-guides/03-sqs-vs-sns-vs-eventbridge.md).
-
-## Câu 19-21: CloudWatch vs CloudTrail vs Config
+## CloudWatch vs CloudTrail vs Config
 
 ### Câu 19
 
-Dịch vụ nào phù hợp nhất để theo dõi metric hiệu năng (CPU, memory, latency) và kích hoạt alarm khi vượt ngưỡng?
+Cần metric, log, alarm theo ngưỡng cho latency và CPU. Dùng gì?
 
-**A.** AWS CloudTrail
-**B.** AWS Config
-**C.** Amazon CloudWatch
-**D.** AWS Trusted Advisor only
+- **A.** Amazon CloudWatch.
+- **B.** AWS Config.
+- **C.** AWS Trusted Advisor.
+- **D.** AWS CloudTrail.
 
-**Đáp án đúng:** C
-
-**Giải thích ngắn:** CloudWatch là dịch vụ metrics/logs/alarms, đúng công cụ theo dõi hiệu năng real-time.
-
-**Trap liên quan:** CloudWatch vs CloudTrail vs Config.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 3 · High-Performing
+>
+> - **A — đúng.** Nơi chứa metric, log và alarm.
+> - **B — sai.** Ghi trạng thái cấu hình và đánh giá compliance.
+> - **C — sai.** Đưa khuyến nghị best practice, không phải hệ thống metric và alarm của ứng dụng.
+> - **D — sai.** Ghi lời gọi API.
+>
+> **Lưu ý:** Memory và disk của EC2 cần CloudWatch agent.
+>
+> Đọc lại: [13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md)
 
 ### Câu 20
 
-Dịch vụ nào ghi lại lịch sử API call trong tài khoản AWS (ai gọi, khi nào, từ IP nào) phục vụ audit?
+Cần lịch sử ai đã gọi API nào, khi nào, từ đâu. Dùng gì?
 
-**A.** Amazon CloudWatch
-**B.** AWS CloudTrail
-**C.** AWS Config
-**D.** Amazon Inspector
+- **A.** Amazon CloudWatch metrics.
+- **B.** AWS Config.
+- **C.** Amazon Inspector.
+- **D.** AWS CloudTrail.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** CloudTrail là audit trail cho API call, khác hoàn toàn với việc theo dõi metric (CloudWatch) hay cấu hình resource (Config).
-
-**Trap liên quan:** CloudWatch vs CloudTrail vs Config.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 1 · Secure
+>
+> - **A — sai.** Số liệu hiệu năng, không có identity.
+> - **B — sai.** Cho biết tài nguyên trông thế nào theo thời gian, không phải nguồn chính về người gọi.
+> - **C — sai.** Quét lỗ hổng phần mềm.
+> - **D — đúng.** Audit log cho lời gọi API.
+>
+> Đọc lại: [13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md)
 
 ### Câu 21
 
-Dịch vụ nào phù hợp nhất để theo dõi và cảnh báo khi cấu hình của 1 resource (VD: Security Group) thay đổi khỏi trạng thái tuân thủ mong muốn theo thời gian?
+Cần biết cấu hình security group đã thay đổi thế nào theo thời gian và có còn đạt chuẩn không. Dùng gì?
 
-**A.** AWS Config
-**B.** Amazon CloudWatch Logs
-**C.** AWS CloudTrail
-**D.** Amazon S3 Access Logs
+- **A.** AWS Config.
+- **B.** Amazon S3 server access logs.
+- **C.** CloudWatch Logs.
+- **D.** AWS CloudTrail.
 
-**Đáp án đúng:** A
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 1 · Secure
+>
+> - **A — đúng.** Lưu configuration item theo thời gian và đánh giá bằng rule.
+> - **B — sai.** Chỉ ghi request tới bucket.
+> - **C — sai.** Chứa log ứng dụng và hệ thống, không dựng lại timeline cấu hình.
+> - **D — sai.** Cho biết lời gọi nào đã xảy ra nhưng không đánh giá trạng thái đạt chuẩn.
+>
+> Đọc lại: [13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md)
 
-**Giải thích ngắn:** Config theo dõi configuration state của resource theo thời gian và có thể đánh giá compliance dựa trên rule — không phải công cụ giám sát hiệu năng real-time.
-
-**Trap liên quan:** CloudWatch vs CloudTrail vs Config — bẫy nghĩ Config là "realtime performance monitoring tool".
-
-**Đọc lại nếu còn yếu:** [../02-core-services/13-cloudwatch-cloudtrail-config.md](../02-core-services/13-cloudwatch-cloudtrail-config.md).
-
-## Câu 22-24: KMS vs Secrets Manager vs Parameter Store
+## KMS vs Secrets Manager vs Parameter Store
 
 ### Câu 22
 
-Dịch vụ nào chịu trách nhiệm quản lý encryption key dùng để mã hóa/giải mã dữ liệu (VD: cho S3, EBS), không phải nơi lưu secret ứng dụng trực tiếp?
+Dịch vụ nào tạo và kiểm soát encryption key dùng bởi S3, EBS, RDS?
 
-**A.** AWS Secrets Manager
-**B.** AWS KMS
-**C.** AWS Systems Manager Parameter Store
-**D.** Amazon Cognito
+- **A.** Amazon Cognito.
+- **B.** SSM Parameter Store.
+- **C.** AWS Secrets Manager.
+- **D.** AWS KMS.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** KMS là key management service — quản lý vòng đời encryption key, khác với việc lưu trữ secret/credential ứng dụng.
-
-**Trap liên quan:** KMS vs Secrets Manager vs Parameter Store — bẫy "KMS là nơi lưu secret".
-
-**Đọc lại nếu còn yếu:** [../02-core-services/14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 1 · Secure
+>
+> - **A — sai.** Quản lý người dùng ứng dụng và đăng nhập.
+> - **B — sai.** Lưu tham số cấu hình, SecureString cũng dựa vào KMS.
+> - **C — sai.** Lưu secret, bản thân nó cũng dùng KMS để mã hóa.
+> - **D — đúng.** Quản lý vòng đời và quyền dùng key.
+>
+> Đọc lại: [14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md)
 
 ### Câu 23
 
-Dịch vụ nào hỗ trợ sẵn cơ chế automatic rotation cho database credential (tích hợp RDS) mà không cần tự viết logic rotation?
+Cần rotate tự động credential database, không tự viết hạ tầng rotation. Chọn gì?
 
-**A.** AWS Systems Manager Parameter Store
-**B.** AWS Secrets Manager
-**C.** AWS KMS
-**D.** Amazon CloudWatch
+- **A.** AWS KMS.
+- **B.** Amazon CloudWatch.
+- **C.** SSM Parameter Store.
+- **D.** AWS Secrets Manager.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** Secrets Manager có tính năng automatic rotation tích hợp sẵn cho RDS/Redshift/DocumentDB — đây là điểm khác biệt lớn nhất với Parameter Store.
-
-**Trap liên quan:** Secrets Manager vs Parameter Store — bẫy rất hay gặp trong đề.
-
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 1 · Secure
+>
+> - **A — sai.** Rotation của KMS là xoay key material, không đổi mật khẩu database.
+> - **B — sai.** Không lưu hay đổi secret.
+> - **C — sai.** Không có rotation sẵn.
+> - **D — đúng.** Có rotation tích hợp cho RDS, Aurora, Redshift, DocumentDB.
+>
+> Đọc lại: [06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md)
 
 ### Câu 24
 
-Loại tham số nào trong Parameter Store cho phép lưu giá trị được mã hóa bằng KMS?
+Loại tham số nào của Parameter Store được mã hóa bằng KMS?
 
-**A.** String
-**B.** StringList
-**C.** SecureString
-**D.** Parameter Store không hỗ trợ mã hóa
+- **A.** String.
+- **B.** StringList.
+- **C.** SecureString.
+- **D.** Không loại nào, Parameter Store không hỗ trợ mã hóa.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 1 · Secure
+>
+> - **A — sai.** Lưu dạng plaintext.
+> - **B — sai.** Danh sách plaintext phân tách bằng dấu phẩy.
+> - **C — đúng.** Giá trị được mã hóa bằng KMS key (AWS managed hoặc customer managed).
+> - **D — sai.** Sai vì có SecureString.
+>
+> Đọc lại: [06-secrets-manager-vs-parameter-store.md](../04-comparison-guides/06-secrets-manager-vs-parameter-store.md)
 
-**Giải thích ngắn:** SecureString là loại parameter được mã hóa bằng KMS key (managed hoặc customer managed) — String/StringList lưu dạng plaintext.
-
-**Trap liên quan:** KMS vs Secrets Manager vs Parameter Store — phân biệt encryption key management với secret/config storage.
-
-**Đọc lại nếu còn yếu:** [../02-core-services/14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md).
-
-## Câu 25-27: Route 53 vs CloudFront vs Global Accelerator
+## Route 53 vs CloudFront vs Global Accelerator
 
 ### Câu 25
 
-Dịch vụ nào chịu trách nhiệm quyết định trả về địa chỉ/endpoint nào dựa trên routing policy (latency, geolocation, weighted, failover)?
+Dịch vụ nào trả lời DNS theo policy latency, geolocation, weighted, failover?
 
-**A.** Amazon CloudFront
-**B.** Amazon Route 53
-**C.** AWS Global Accelerator
-**D.** Amazon VPC
+- **A.** Amazon CloudFront.
+- **B.** AWS Global Accelerator.
+- **C.** Amazon Route 53.
+- **D.** Amazon VPC.
 
-**Đáp án đúng:** B
-
-**Giải thích ngắn:** Route 53 là DNS service, các routing policy (latency-based, geolocation, weighted, failover) là tính năng cốt lõi của nó.
-
-**Trap liên quan:** Route 53 vs CloudFront vs Global Accelerator — bẫy "Route 53 là CDN".
-
-**Đọc lại nếu còn yếu:** [../02-core-services/07-route53.md](../02-core-services/07-route53.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 2 · Resilient
+>
+> - **A — sai.** CDN, chọn edge và cache nội dung.
+> - **B — sai.** Định tuyến bằng anycast IP ở lớp mạng, không phải DNS routing policy.
+> - **C — đúng.** Routing policy là tính năng của DNS service này.
+> - **D — sai.** Mạng ảo, không phải DNS công khai.
+>
+> Đọc lại: [07-route53.md](../02-core-services/07-route53.md)
 
 ### Câu 26
 
-Dịch vụ nào cache nội dung tại edge location để giảm latency cho traffic HTTP/HTTPS?
+Dịch vụ nào cache nội dung HTTP(S) tại edge location?
 
-**A.** AWS Global Accelerator
-**B.** Amazon Route 53
-**C.** Amazon CloudFront
-**D.** AWS Direct Connect
+- **A.** Amazon CloudFront.
+- **B.** AWS Direct Connect.
+- **C.** Amazon Route 53.
+- **D.** AWS Global Accelerator.
 
-**Đáp án đúng:** C
-
-**Giải thích ngắn:** CloudFront là CDN, cache nội dung tại edge location — đây là chức năng chính không có ở Route 53 hay Global Accelerator.
-
-**Trap liên quan:** Route 53 vs CloudFront vs Global Accelerator — bẫy "CloudFront thay thế được DNS routing".
-
-**Đọc lại nếu còn yếu:** [../02-core-services/12-cloudfront.md](../02-core-services/12-cloudfront.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 3 · High-Performing
+>
+> - **A — đúng.** CDN của AWS.
+> - **B — sai.** Đường truyền riêng từ on-premises tới AWS.
+> - **C — sai.** Chỉ DNS.
+> - **D — sai.** Không cache.
+>
+> Đọc lại: [12-cloudfront.md](../02-core-services/12-cloudfront.md)
 
 ### Câu 27
 
-Dịch vụ nào cải thiện performance/availability cho traffic non-HTTP (VD: gaming, VoIP dùng TCP/UDP) thông qua static anycast IP và mạng backbone của AWS, mà không cache nội dung?
+Game dùng UDP cần static anycast IP và đi qua backbone AWS, không cần cache. Chọn gì?
 
-**A.** Amazon CloudFront
-**B.** Amazon Route 53
-**C.** AWS Global Accelerator
-**D.** Amazon S3 Transfer Acceleration
+- **A.** Amazon Route 53.
+- **B.** AWS Global Accelerator.
+- **C.** Amazon CloudFront.
+- **D.** S3 Transfer Acceleration.
 
-**Đáp án đúng:** C
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 3 · High-Performing
+>
+> - **A — sai.** Trả địa chỉ rồi thôi, traffic vẫn đi internet.
+> - **B — đúng.** Hỗ trợ TCP và UDP, cấp static IP, đưa traffic vào backbone ở edge gần nhất.
+> - **C — sai.** Phục vụ HTTP(S), không chuyển tiếp UDP tùy ý của ứng dụng.
+> - **D — sai.** Chỉ tăng tốc upload/download với S3.
+>
+> Đọc lại: [05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md)
 
-**Giải thích ngắn:** Global Accelerator định tuyến traffic (kể cả non-HTTP) qua mạng backbone AWS bằng static IP, không phải cache layer như CloudFront.
+## HA vs Fault Tolerance vs DR
 
-**Trap liên quan:** Route 53 vs CloudFront vs Global Accelerator — bẫy "Global Accelerator là cache layer".
+### Câu 28
 
-**Đọc lại nếu còn yếu:** [../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md).
+Mô tả nào đúng nhất?
 
-## Câu 28: HA vs Fault Tolerance vs DR
+- **A.** Ba khái niệm là một.
+- **B.** HA giảm thời gian gián đoạn (chấp nhận gián đoạn ngắn); Fault Tolerance tiếp tục chạy không gián đoạn khi thành phần hỏng; DR là khôi phục sau sự cố lớn, đo bằng RTO/RPO.
+- **C.** Fault Tolerance là mức thấp hơn HA.
+- **D.** DR chỉ áp dụng trong một AZ.
 
-Điều nào mô tả đúng nhất sự khác biệt giữa High Availability, Fault Tolerance, và Disaster Recovery?
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 2 · Resilient
+>
+> - **A — sai.** Chúng khác nhau về mục tiêu và chi phí.
+> - **B — đúng.** Ba mục tiêu khác nhau về mức độ và phạm vi.
+> - **C — sai.** Ngược lại, FT yêu cầu cao hơn.
+> - **D — sai.** DR thường tính tới mất cả Region hoặc hỏng dữ liệu diện rộng.
+>
+> Đọc lại: [01-high-availability.md](../03-architecture-patterns/01-high-availability.md) · [02-fault-tolerance.md](../03-architecture-patterns/02-fault-tolerance.md) · [07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md)
 
-**A.** Cả ba là một khái niệm, dùng thay thế nhau tùy ngữ cảnh.
-**B.** HA giảm downtime khi có sự cố (chấp nhận gián đoạn ngắn), Fault Tolerance đảm bảo hệ thống không gián đoạn khi 1 thành phần lỗi, DR là chiến lược khôi phục sau sự cố lớn mất cả Region, đo bằng RTO/RPO.
-**C.** DR chỉ áp dụng trong cùng 1 Availability Zone.
-**D.** Fault Tolerance là mức độ chịu lỗi thấp hơn HA.
+## Backup vs HA vs DR
 
-**Đáp án đúng:** B
+### Câu 29
 
-**Giải thích ngắn:** Ba khái niệm ở 3 mức độ khác nhau: HA (giảm downtime, cùng Region), Fault Tolerance (không gián đoạn, mức cao hơn HA), DR (khôi phục sau sự cố lớn, khác Region, đo bằng RTO/RPO).
+RDS Single-AZ chỉ có automated backup trong cùng Region. Nhận định nào đúng?
 
-**Trap liên quan:** HA vs Fault Tolerance vs DR.
+- **A.** Đã có HA vì có backup.
+- **B.** Backup hằng ngày tương đương Multi-AZ.
+- **C.** Không cần gì thêm cho mọi yêu cầu resilience.
+- **D.** Khôi phục được dữ liệu từ backup, nhưng không có automatic failover và chưa có phương án khi mất Region.
 
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/01-high-availability.md](../03-architecture-patterns/01-high-availability.md), [../03-architecture-patterns/02-fault-tolerance.md](../03-architecture-patterns/02-fault-tolerance.md), [../03-architecture-patterns/07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 2 · Resilient
+>
+> - **A — sai.** HA cần thành phần dự phòng chạy sẵn và failover.
+> - **B — sai.** Multi-AZ replicate đồng bộ và failover; restore tạo instance mới, mất thời gian.
+> - **C — sai.** Tùy RTO/RPO; cấu hình này không đáp ứng yêu cầu downtime thấp hoặc cross-Region.
+> - **D — đúng.** Backup trả lời câu hỏi lấy lại dữ liệu, không phải giữ dịch vụ chạy.
+>
+> Đọc lại: [07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md) · [04-rds-aurora.md](../02-core-services/04-rds-aurora.md)
 
-## Câu 29: Backup vs HA vs DR
+## SQS Standard vs FIFO
 
-Một hệ thống chỉ có automated backup hàng ngày cho RDS, không có Multi-AZ, không có DR plan sang Region khác. Điều nào đúng nhất về tình trạng hiện tại của hệ thống?
+### Câu 30
 
-**A.** Hệ thống đã có đầy đủ HA vì có backup.
-**B.** Hệ thống có khả năng khôi phục dữ liệu (nhờ backup) nhưng KHÔNG có HA (không tự động failover) và KHÔNG có DR strategy sang Region khác.
-**C.** Backup hàng ngày tương đương với Multi-AZ về mặt chức năng.
-**D.** Hệ thống không cần thêm gì vì backup đã đủ cho mọi mục đích resilience.
+Khi nào chọn SQS FIFO thay vì Standard?
 
-**Đáp án đúng:** B
+- **A.** Khi cần throughput cao nhất và không quan tâm thứ tự.
+- **B.** Luôn luôn, FIFO tốt hơn mọi mặt.
+- **C.** Khi cần giữ thứ tự trong từng message group và loại message gửi trùng, chấp nhận giới hạn throughput.
+- **D.** Hai loại giống nhau về thứ tự và trùng lặp.
 
-**Giải thích ngắn:** Backup chỉ phục vụ khôi phục dữ liệu, không cung cấp failover tự động (HA) và không phải là DR strategy hoàn chỉnh (thiếu kế hoạch khôi phục ở Region khác).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 2 · Resilient
+>
+> - **A — sai.** Đó là Standard.
+> - **B — sai.** FIFO có giới hạn throughput theo partition.
+> - **C — đúng.** FIFO có ordering theo MessageGroupId và deduplication ID.
+> - **D — sai.** Standard giao ít nhất một lần và chỉ best-effort ordering.
+>
+> **Lưu ý:** Deduplication của FIFO có cửa sổ 5 phút; consumer vẫn nên idempotent.
+>
+> Đọc lại: [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md)
 
-**Trap liên quan:** Backup vs HA vs DR.
+### Câu 31
 
-**Đọc lại nếu còn yếu:** [../03-architecture-patterns/07-disaster-recovery.md](../03-architecture-patterns/07-disaster-recovery.md), [../02-core-services/04-rds-aurora.md](../02-core-services/04-rds-aurora.md).
+Producer cần gửi payload 5 MB cho consumer qua SQS. Cách đúng là gì?
 
-## Câu 30: SQS Standard vs FIFO
+- **A.** Chuyển sang FIFO queue để gửi được message lớn.
+- **B.** Lưu payload vào S3 và gửi message chứa tham chiếu tới object (SQS Extended Client Library).
+- **C.** Gửi thẳng, SQS không giới hạn kích thước.
+- **D.** Tăng visibility timeout.
 
-Khi nào nên chọn SQS FIFO queue thay vì SQS Standard queue?
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 2 · Resilient
+>
+> - **A — sai.** FIFO cùng giới hạn kích thước.
+> - **B — đúng.** SQS giới hạn kích thước message; claim check pattern giữ message nhỏ.
+> - **C — sai.** Message tối đa 1 MiB.
+> - **D — sai.** Timeout không liên quan tới kích thước message.
+>
+> **Lưu ý:** Giới hạn message SQS hiện là 1 MiB (trước đây 256 KB).
+>
+> Đọc lại: [11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md)
 
-**A.** Luôn luôn, vì FIFO tốt hơn Standard trong mọi trường hợp.
-**B.** Khi ứng dụng cần đảm bảo thứ tự xử lý message và tránh xử lý trùng lặp (exactly-once processing), chấp nhận đánh đổi throughput thấp hơn.
-**C.** Khi cần throughput cao nhất có thể, không quan tâm thứ tự.
-**D.** FIFO và Standard hoàn toàn giống nhau về throughput và ordering.
+## Chi phí
 
-**Đáp án đúng:** B
+### Câu 32
 
-**Giải thích ngắn:** FIFO đảm bảo ordering và exactly-once nhưng giới hạn throughput hơn Standard — chỉ nên chọn khi thực sự cần các đảm bảo này, không phải mặc định "tốt hơn".
+Instance trong private subnet đọc ghi hàng chục TB S3 cùng Region qua NAT gateway, phí xử lý dữ liệu NAT rất cao. Cách giảm hiệu quả nhất?
 
-**Trap liên quan:** Standard vs FIFO — bẫy "FIFO mặc định tốt hơn Standard".
+- **A.** Tăng số NAT gateway.
+- **B.** Chuyển instance sang public subnet.
+- **C.** Dùng S3 Transfer Acceleration.
+- **D.** Tạo gateway VPC endpoint cho S3.
 
-**Đọc lại nếu còn yếu:** [../02-core-services/11-sqs-sns-eventbridge.md](../02-core-services/11-sqs-sns-eventbridge.md).
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: D** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Thêm phí theo giờ, phí theo GB không giảm.
+> - **B — sai.** Đổi chi phí lấy rủi ro bảo mật.
+> - **C — sai.** Tính thêm phí và dành cho client ở xa qua internet.
+> - **D — đúng.** Traffic tới S3 đi theo route của endpoint, không qua NAT, và gateway endpoint không tính phí.
+>
+> Đọc lại: [06-vpc.md](../02-core-services/06-vpc.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
 
-## Key takeaways
+### Câu 33
 
-- Mỗi câu topic-based chỉ kiểm tra đúng 1 trap — nếu sai, đó là dấu hiệu rõ ràng cần đọc lại đúng 1 file cụ thể.
-- Các trap lặp lại nhiều nhất trong đề thật: Multi-AZ vs Read Replica, RDS/Aurora vs DynamoDB, SQS vs SNS vs EventBridge, KMS vs Secrets Manager vs Parameter Store.
-- Không học thuộc câu trả lời — học cách phân biệt để áp dụng được với wording khác trong đề thật.
+Dữ liệu trên S3 có tần suất truy cập không đoán trước và thay đổi theo thời gian; muốn tự tối ưu chi phí, không phí retrieval.
 
-## Checklist tự ôn
+- **A.** S3 Glacier Flexible Retrieval.
+- **B.** S3 Intelligent-Tiering.
+- **C.** S3 One Zone-IA.
+- **D.** S3 Standard-IA.
 
-- [ ] Tôi làm đúng tối thiểu 25/30 câu (83%) mà không xem đáp án trước.
-- [ ] Tôi có thể tự đặt lại câu hỏi tương tự cho ít nhất 5 trap mà không lặp wording gốc.
-- [ ] Tôi không còn nhầm lẫn ở bất kỳ cặp nào trong 13 nhóm trap đã liệt kê.
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: B** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Object phải restore trước khi đọc.
+> - **B — đúng.** Tự chuyển object giữa các access tier theo truy cập thực tế, không tính phí retrieval.
+> - **C — sai.** Chỉ 1 AZ và cũng có phí retrieval.
+> - **D — sai.** Có phí retrieval, đắt nếu dữ liệu bỗng được đọc nhiều.
+>
+> **Lưu ý:** Intelligent-Tiering có phí monitoring theo object; object nhỏ hơn 128 KB không được tự chuyển tier.
+>
+> Đọc lại: [03-s3.md](../02-core-services/03-s3.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
 
-## Xem tiếp / Liên kết liên quan
+### Câu 34
 
-- [01-scenario-based-questions.md](./01-scenario-based-questions.md)
-- [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md)
-- [../05-exam-drills/03-decision-trees.md](../05-exam-drills/03-decision-trees.md)
-- [README.md](./README.md)
+Tải nào phù hợp với Spot Instances? (Chọn 2)
+
+- **A.** Render video theo queue, job bị ngắt thì làm lại.
+- **B.** Giao dịch thanh toán đồng bộ trên một instance duy nhất.
+- **C.** License server phải chạy liên tục trên một host.
+- **D.** Database primary một node.
+- **E.** CI build agent không giữ state.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A, E** · Domain 4 · Cost-Optimized
+>
+> - **A — đúng.** Chịu được gián đoạn.
+> - **B — sai.** Không có chỗ cho gián đoạn.
+> - **C — sai.** Cần ổn định, không chịu thu hồi.
+> - **D — sai.** Bị thu hồi là mất dịch vụ.
+> - **E — đúng.** Build lỗi do bị thu hồi chỉ cần chạy lại.
+>
+> Đọc lại: [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md) · [01-ec2.md](../02-core-services/01-ec2.md)
+
+### Câu 35
+
+Mức cam kết nào áp được cho cả EC2, Fargate và Lambda?
+
+- **A.** Standard Reserved Instances.
+- **B.** Spot Instances.
+- **C.** Compute Savings Plans.
+- **D.** EC2 Instance Savings Plans.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Chỉ EC2.
+> - **B — sai.** Không phải cam kết và không áp cho Lambda.
+> - **C — đúng.** Áp dụng cho cả ba, linh hoạt Region và instance family.
+> - **D — sai.** Chỉ EC2 theo một family trong một Region.
+>
+> **Lưu ý:** Database có loại riêng: Database Savings Plans.
+>
+> Đọc lại: [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md) · [04-pricing-and-billing-basics.md](../01-foundation/04-pricing-and-billing-basics.md)
+
+### Câu 36
+
+Cần phân tích chi phí các tháng qua theo dịch vụ, account và tag, có dự báo, không dựng pipeline.
+
+- **A.** AWS Cost Explorer.
+- **B.** AWS Config.
+- **C.** Amazon CloudWatch Logs.
+- **D.** AWS CloudTrail.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 4 · Cost-Optimized
+>
+> - **A — đúng.** Biểu đồ, lọc, nhóm và forecast có sẵn.
+> - **B — sai.** Theo dõi cấu hình.
+> - **C — sai.** Không chứa dữ liệu billing.
+> - **D — sai.** Audit API.
+>
+> Đọc lại: [04-pricing-and-billing-basics.md](../01-foundation/04-pricing-and-billing-basics.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
+
+### Câu 37
+
+Bản sao dữ liệu có thể tạo lại dễ dàng, ít đọc, cần đọc ngay khi cần. Storage class S3 nào rẻ hơn Standard-IA cho trường hợp này?
+
+- **A.** S3 Standard.
+- **B.** S3 Glacier Deep Archive.
+- **C.** S3 One Zone-IA.
+- **D.** S3 Express One Zone.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 4 · Cost-Optimized
+>
+> - **A — sai.** Đắt hơn cho dữ liệu ít đọc.
+> - **B — sai.** Phải restore mất hàng giờ.
+> - **C — đúng.** Lưu trong 1 AZ nên rẻ hơn, chấp nhận được vì dữ liệu tạo lại được.
+> - **D — sai.** Tối ưu độ trễ rất thấp, không phải để tiết kiệm lưu trữ dữ liệu lạnh.
+>
+> Đọc lại: [03-s3.md](../02-core-services/03-s3.md) · [05-cost-optimization.md](../03-architecture-patterns/05-cost-optimization.md)
+
+## IAM và bảo vệ dữ liệu
+
+### Câu 38
+
+Cần chặn mọi request không dùng TLS tới một S3 bucket.
+
+- **A.** Bật versioning.
+- **B.** Bật SSE-S3.
+- **C.** Bucket policy Deny khi điều kiện aws:SecureTransport là false.
+- **D.** Bật Block Public Access.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: C** · Domain 1 · Secure
+>
+> - **A — sai.** Không liên quan tới giao thức.
+> - **B — sai.** Mã hóa at rest, không phải in transit.
+> - **C — đúng.** Deny tường minh áp cho mọi principal.
+> - **D — sai.** Chặn public, request có xác thực qua HTTP vẫn được.
+>
+> Đọc lại: [03-s3.md](../02-core-services/03-s3.md) · [06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md)
+
+### Câu 39
+
+Policy có một Allow s3:* và một SCP, identity policy hoặc bucket policy khác có Deny tường minh cho s3:DeleteObject. Kết quả khi gọi DeleteObject?
+
+- **A.** Bị từ chối, vì explicit deny luôn thắng allow.
+- **B.** Được phép nếu principal là IAM role.
+- **C.** Phụ thuộc policy nào tạo sau.
+- **D.** Được phép, vì Allow rộng hơn.
+
+> [!question]- Đáp án và giải thích
+> **Đáp án đúng: A** · Domain 1 · Secure
+>
+> - **A — đúng.** Đó là quy tắc đánh giá của IAM.
+> - **B — sai.** Role cũng chịu explicit deny.
+> - **C — sai.** IAM không xét thứ tự tạo.
+> - **D — sai.** Độ rộng không ảnh hưởng.
+>
+> Đọc lại: [02-iam-basics.md](../01-foundation/02-iam-basics.md)
+
+## Phân bổ domain
+
+| Domain | Số câu | Tỷ lệ | Trọng số đề thi |
+|---|---|---|---|
+| Domain 1 · Secure | 12 | 31% | 30% |
+| Domain 2 · Resilient | 10 | 26% | 26% |
+| Domain 3 · High-Performing | 10 | 26% | 24% |
+| Domain 4 · Cost-Optimized | 7 | 18% | 20% |
+
+## Tham khảo
+
+- [SAA-C03 Exam Guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [SQS message quotas](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/quotas-messages.html)
+- [Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)
+- [Upload object lên S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/upload-objects.html)
+- [RDS Multi-AZ DB cluster](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts.html)
+
+---
+
+← Bài trước: [Scenario-Based Questions](./01-scenario-based-questions.md) · Bài sau: [Mini Mock Exam 1](./03-mini-mock-exam-1.md) →

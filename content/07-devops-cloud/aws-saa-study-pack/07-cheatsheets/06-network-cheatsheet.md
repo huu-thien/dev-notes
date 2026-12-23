@@ -1,137 +1,158 @@
+---
+title: "Network Cheatsheet"
+status: done
+---
+
 # Network Cheatsheet
 
-Tóm tắt siêu nhanh VPC, routing, Security Group vs NACL, Route 53/CloudFront/Global Accelerator, hybrid connectivity. Xem [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md) để đào sâu.
+VPC, đi ra vào Internet, load balancer, DNS, hybrid.
 
-## Mục tiêu sử dụng cheatsheet
-
-- Rà nhanh IGW vs NAT Gateway, VPC Peering vs Transit Gateway, VPC Endpoint.
-- Phân biệt public subnet vs public resource.
-- Chọn đúng Route 53 vs CloudFront vs Global Accelerator theo đúng mục đích.
+> [!summary] Tóm tắt 30 giây
+> - Subnet **public** khi route table có đường tới Internet Gateway. Instance ra vào được còn cần public IP và SG, NACL cho phép.
+> - **NAT gateway** chỉ cho chiều khởi tạo từ trong ra.
+> - Mỗi subnet thuộc 1 AZ và mất **5 địa chỉ** cho AWS.
 
 ## Mục lục
 
-- [VPC & Subnet cơ bản](#vpc--subnet-cơ-bản)
-- [IGW vs NAT Gateway](#igw-vs-nat-gateway)
-- [Security Group vs NACL](#security-group-vs-nacl)
-- [Public subnet vs public resource](#public-subnet-vs-public-resource)
-- [VPC Endpoint / Transit Gateway / VPC Peering](#vpc-endpoint--transit-gateway--vpc-peering)
-- [Route 53 vs CloudFront vs Global Accelerator](#route-53-vs-cloudfront-vs-global-accelerator)
-- [Hybrid connectivity: VPN vs Direct Connect](#hybrid-connectivity-vpn-vs-direct-connect)
-- [Must remember](#must-remember)
-- [Common traps / easy confusion](#common-traps--easy-confusion)
-- [Exam keywords](#exam-keywords)
-- [Quick decision hints](#quick-decision-hints)
-- [Checklist tự rà soát](#checklist-tự-rà-soát)
+- [VPC và địa chỉ](#vpc-và-địa-chỉ)
+- [Cổng ra vào](#cổng-ra-vào)
+- [SG và NACL](#sg-và-nacl)
+- [Endpoint và kết nối](#endpoint-và-kết-nối)
+- [Load balancer](#load-balancer)
+- [Route 53 và edge](#route-53-và-edge)
+- [Port hay gặp](#port-hay-gặp)
+- [Debug kết nối](#debug-kết-nối)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## VPC & Subnet cơ bản
+## VPC và địa chỉ
 
-- VPC là network riêng biệt trong AWS; subnet chia VPC theo AZ.
-- Route table quyết định traffic của subnet đi đâu — subnet là "public" hay "private" phụ thuộc vào route table, không phải tự thân subnet.
-- Mỗi resource cần đủ 3 điều kiện để thực sự "public tiếp cận được từ Internet": route table trỏ IGW + có public IP + Security Group/NACL cho phép.
-
-## IGW vs NAT Gateway
-
-| Tiêu chí | Internet Gateway (IGW) | NAT Gateway |
-|---|---|---|
-| Chiều traffic | 2 chiều (inbound + outbound) | Chỉ outbound (từ private subnet ra ngoài) |
-| Dùng cho | Resource cần nhận traffic từ Internet (VD: web server public) | Resource ở private subnet cần gọi ra ngoài (VD: tải update, gọi API) mà không nhận kết nối inbound |
-| Vị trí đặt | Gắn ở cấp VPC | Đặt trong public subnet, private subnet route qua nó |
-| Chi phí | Không tính theo giờ | Tính theo giờ + theo data processed |
-
-## Security Group vs NACL
-
-| Tiêu chí | Security Group | NACL |
-|---|---|---|
-| Phạm vi | Instance (ENI) | Subnet |
-| Stateful/Stateless | Stateful | Stateless |
-| Rule | Chỉ allow | Allow và deny |
-| Đánh giá | Toàn bộ rule | Theo thứ tự số rule |
-
-> Xem thêm: [03-security-cheatsheet.md](./03-security-cheatsheet.md#security-group-vs-nacl).
-
-## Public subnet vs public resource
-
-- "Public subnet" = subnet có route table trỏ tới IGW.
-- "Public resource" = resource thực sự truy cập được từ Internet — cần cả public IP lẫn Security Group/NACL cho phép, không chỉ nằm trong public subnet.
-- Bẫy: đặt EC2 trong public subnet nhưng không gán public IP → vẫn không truy cập được từ Internet trực tiếp.
-- Bẫy ngược: route table sai (0.0.0.0/0 → IGW) trong 1 subnet lẽ ra phải private → vô tình biến private subnet thành public.
-
-## VPC Endpoint / Transit Gateway / VPC Peering
-
-| Nhu cầu | Công cụ |
+| Mục | Giá trị |
 |---|---|
-| Truy cập AWS service (S3/DynamoDB...) từ private subnet, không qua Internet | VPC Endpoint |
-| Kết nối đơn giản 2 VPC | VPC Peering |
-| Kết nối nhiều VPC dạng hub-and-spoke (nhiều team/account) | Transit Gateway |
+| CIDR IPv4 của VPC | /16 tới /28 |
+| Địa chỉ AWS giữ mỗi subnet | 4 đầu và 1 cuối (/24 còn 251) |
+| Public IPv4 | Tính phí theo giờ, kể cả đang dùng |
+| IPv6 chiều ra | Egress-only internet gateway |
 
-- VPC Peering không bắc cầu (non-transitive) — A-B và B-C peering không tự cho A-C giao tiếp.
+```mermaid
+flowchart TD
+  i["Internet"] --> igw["Internet Gateway"]
+  igw --> alb["ALB ở public subnet"]
+  alb --> app["App ở private subnet"]
+  app --> db["Database ở isolated subnet"]
+  app --> nat["NAT gateway"]
+  nat --> igw
+  app --> ep["Gateway endpoint tới S3"]
+```
 
-## Route 53 vs CloudFront vs Global Accelerator
+## Cổng ra vào
 
-| Dịch vụ | Vai trò | Không phải |
+| | Chiều | Ghi nhớ |
 |---|---|---|
-| Route 53 | DNS, routing policy (weighted/latency/failover/geo) | Không phải CDN, không cache nội dung |
-| CloudFront | CDN, cache nội dung tĩnh/động ở edge location | Không thay thế DNS routing logic |
-| Global Accelerator | Định tuyến traffic qua mạng backbone AWS bằng static anycast IP, cải thiện latency/availability cho TCP/UDP | Không cache nội dung — không phải CDN |
+| Internet Gateway | Hai chiều | Gắn vào VPC, không phí theo giờ |
+| NAT gateway zonal | Ra | Đặt ở public subnet, mỗi AZ một cái để HA |
+| NAT gateway regional (mới) | Ra | Một ID, tự trải AZ, không cần public subnet, không hỗ trợ private NAT |
+| NAT instance | Ra | Tự quản, phải tắt source/destination check |
 
-Xem chi tiết: [../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md](../04-comparison-guides/05-cloudfront-vs-route53-vs-global-accelerator.md).
+NAT gateway: 5 Gbps, tự scale tới 100 Gbps, không gắn SG. Đề cũ luôn coi NAT gateway là tài nguyên theo AZ.
 
-## Hybrid connectivity: VPN vs Direct Connect
+## SG và NACL
 
-| Tiêu chí | Site-to-Site VPN | Direct Connect |
+| | SG | NACL |
 |---|---|---|
-| Thiết lập | Nhanh (phút - giờ) | Chậm hơn (tuần - tháng, qua đối tác) |
-| Băng thông/độ trễ | Qua Internet công cộng, biến động | Dedicated, ổn định, băng thông cao |
-| Chi phí | Thấp hơn | Cao hơn nhưng ổn định lâu dài |
-| Dùng khi | Cần kết nối nhanh, tạm thời, hoặc backup | Production lâu dài, cần băng thông cao ổn định |
-| Kết hợp | Thường dùng làm backup cho Direct Connect | Kết hợp VPN làm failover |
+| Cấp | ENI | Subnet |
+| Stateful | Có | Không |
+| Deny | Không | Có |
 
-## Must remember
+Chi tiết: [Security Cheatsheet](./03-security-cheatsheet.md).
 
-- IGW = 2 chiều; NAT Gateway = chỉ outbound.
-- Security Group = stateful/instance; NACL = stateless/subnet.
-- "Public subnet" ≠ "public resource" — cần đủ điều kiện (route + IP + SG/NACL).
-- Route 53 = DNS, CloudFront = cache, Global Accelerator = network routing — 3 vai trò hoàn toàn khác nhau.
-- Direct Connect cho production ổn định lâu dài; VPN cho thiết lập nhanh/backup.
+## Endpoint và kết nối
 
-## Common traps / easy confusion
+| Cần | Dùng |
+|---|---|
+| S3, DynamoDB từ VPC | Gateway endpoint (không phí) |
+| AWS service khác, service riêng | Interface endpoint (PrivateLink) |
+| 2 VPC | Peering (không bắc cầu) |
+| Nhiều VPC, on-premises | Transit Gateway |
+| On-premises nhanh | Site-to-Site VPN, 1,25 Gbps mỗi tunnel (large bandwidth 5 Gbps) |
+| On-premises ổn định | Direct Connect (không mã hoá mặc định) |
+| Người dùng cá nhân | Client VPN |
 
-- Nghĩ NAT Gateway cho phép traffic 2 chiều như IGW — sai, NAT Gateway chỉ outbound.
-- Nghĩ đặt trong public subnet là đủ để truy cập từ Internet — sai, còn cần public IP + SG/NACL.
-- Nghĩ Global Accelerator là CDN — sai, nó không cache nội dung.
-- Nghĩ VPC Peering bắc cầu được (A-B, B-C ⇒ A-C) — sai, cần Transit Gateway cho hub-and-spoke.
+Xem [bài so sánh kết nối mạng](../04-comparison-guides/08-vpc-connectivity.md).
 
-## Exam keywords
+## Load balancer
 
-- "traffic 2 chiều từ Internet" → IGW
-- "private subnet cần gọi ra ngoài, không nhận inbound" → NAT Gateway
-- "chặn theo instance, tự động traffic trả về" → Security Group
-- "chặn theo subnet, cần deny rule" → NACL
-- "cache nội dung tĩnh toàn cầu" → CloudFront
-- "static anycast IP, network layer routing" → Global Accelerator
-- "kết nối hybrid ổn định lâu dài" → Direct Connect
-- "kết nối nhanh, tạm thời hoặc backup" → Site-to-Site VPN
-- "truy cập S3 từ private subnet không qua Internet" → VPC Endpoint
-- "nhiều VPC giao tiếp hub-and-spoke" → Transit Gateway
+| | Dùng | Cross-zone mặc định |
+|---|---|---|
+| ALB | HTTP, host và path routing | Bật |
+| NLB | TCP, UDP, TLS, IP tĩnh | Tắt |
+| GWLB | Appliance, GENEVE 6081 | Tắt |
 
-## Quick decision hints
+Xem [bài so sánh load balancer](../04-comparison-guides/07-alb-vs-nlb-vs-gwlb-vs-api-gateway.md).
 
-- Đề hỏi "resource cần nhận kết nối từ Internet" → IGW + public IP + SG cho phép.
-- Đề hỏi "private subnet cần update/gọi API AWS mà không lộ ra Internet" → NAT Gateway (traffic ra ngoài chung) hoặc VPC Endpoint (chỉ riêng AWS service).
-- Đề hỏi "định tuyến DNS theo latency/failover" → Route 53. Đề hỏi "giảm tải origin bằng cache" → CloudFront. Đề hỏi "cải thiện performance traffic TCP/UDP qua mạng AWS" → Global Accelerator.
-- Đề hỏi "kết nối hybrid dùng lâu dài, băng thông cao" → Direct Connect (kèm VPN backup nếu đề nhắc failover).
+## Route 53 và edge
 
-## Checklist tự rà soát
+| Policy | Một câu |
+|---|---|
+| Simple | Một đích |
+| Weighted | Chia tỉ lệ |
+| Latency | Region nhanh nhất |
+| Failover | Primary, secondary |
+| Geolocation | Theo nơi người dùng |
+| Geoproximity | Theo khoảng cách và bias |
+| Multivalue | Nhiều IP healthy |
+| IP-based | Theo dải IP |
 
-- [ ] Tôi phân biệt được IGW vs NAT Gateway theo chiều traffic.
-- [ ] Tôi phân biệt được Security Group vs NACL theo đủ 4 tiêu chí.
-- [ ] Tôi phân biệt được public subnet vs public resource.
-- [ ] Tôi phân biệt được Route 53 vs CloudFront vs Global Accelerator.
-- [ ] Tôi biết khi nào chọn VPN vs Direct Connect.
+| | Cache | IP tĩnh |
+|---|---|---|
+| CloudFront | Có | Tuỳ chọn Anycast static IP |
+| Global Accelerator | Không | Có |
 
-## Xem tiếp / Liên kết liên quan
+- Alias dùng được ở zone apex, CNAME thì không.
+- Private hosted zone cần `enableDnsSupport` và `enableDnsHostnames`.
+- DNS hybrid: **Route 53 Resolver** inbound và outbound endpoint.
 
-- [03-security-cheatsheet.md](./03-security-cheatsheet.md)
-- [../02-core-services/06-vpc.md](../02-core-services/06-vpc.md)
-- [../05-exam-drills/03-decision-trees.md](../05-exam-drills/03-decision-trees.md)
-- [README.md](./README.md)
+## Port hay gặp
+
+| Port | Dịch vụ |
+|---|---|
+| 22, 3389 | SSH, RDP |
+| 80, 443 | HTTP, HTTPS |
+| 3306, 5432 | MySQL, PostgreSQL |
+| 1433, 1521 | SQL Server, Oracle |
+| 2049 | NFS (EFS) |
+| 445 | SMB |
+| 6379 | Redis, Valkey |
+
+## Debug kết nối
+
+1. Route table của subnet nguồn **và** đích.
+2. SG inbound của đích, SG outbound của nguồn.
+3. NACL cả hai chiều, gồm ephemeral port.
+4. Public IP, DNS resolve.
+5. **Reachability Analyzer** để kiểm tra cấu hình, **VPC Flow Logs** để xem ACCEPT, REJECT.
+
+## Lỗi thường gặp
+
+- ❌ NAT gateway đặt ở private subnet. ✅ Public NAT gateway zonal phải ở public subnet.
+- ❌ Một NAT gateway cho 3 AZ. ✅ Mỗi AZ một cái, hoặc regional NAT gateway.
+- ❌ Instance có public IP nhưng route không tới IGW. ✅ Kiểm tra route table.
+- ❌ Mở `0.0.0.0/0` cho port database. ✅ Chỉ cho SG của tầng app.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Điều gì làm một subnet là public?
+> Route table gắn với nó có route tới Internet Gateway. Tên subnet không có ý nghĩa kỹ thuật.
+
+> [!question]- Instance private tải bản cập nhật thế nào?
+> Route `0.0.0.0/0` tới NAT gateway. Traffic tới S3 nên đi gateway endpoint.
+
+## Tham khảo
+
+- [NAT gateway basics](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateway-basics.html)
+- [Regional NAT gateway](https://docs.aws.amazon.com/vpc/latest/userguide/nat-gateways-regional.html)
+- [Subnet sizing](https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html)
+- [Route 53 routing policy](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/routing-policy.html)
+
+← [Database Cheatsheet](./05-database-cheatsheet.md) · [Mục lục study pack](../README.md) →

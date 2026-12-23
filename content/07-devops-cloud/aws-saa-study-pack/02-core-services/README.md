@@ -1,60 +1,74 @@
-# 02 — Core Services
+---
+title: "02. Core Services"
+status: done
+---
 
-> Chi tiết từng dịch vụ AWS trọng tâm của SAA-C03. Đây là phần lớn nhất của study pack — học kỹ nhóm này trước khi sang [`03-architecture-patterns`](../03-architecture-patterns/README.md) và [`04-comparison-guides`](../04-comparison-guides/README.md).
+# 02. Core Services
 
-## Thư mục này bao phủ gì
+> [!summary] Tóm tắt 30 giây
+> - 20 bài về dịch vụ AWS trong phạm vi SAA-C03, mỗi bài có cơ chế, giới hạn, ví dụ, bảng chọn, lỗi thường gặp và câu hỏi phỏng vấn.
+> - Bài 01 đến 10: compute, storage, database, network, serverless. Bài 11 đến 20: tích hợp, edge, quan sát, bảo mật, container, analytics, migration, governance.
+> - Học kỹ EC2, S3, VPC, ELB/Auto Scaling, RDS, DynamoDB, IAM/KMS và SQS trước.
+> - Một số dịch vụ còn trong exam guide nhưng AWS đã ngừng nhận khách mới: các bài có ghi rõ.
 
-- Compute: EC2 và các compute alternative liên quan (Lambda, ECS/Fargate ở mức so sánh).
-- Storage: EBS, EFS, FSx, S3.
-- Networking: VPC, Route 53, CloudFront.
-- Database: RDS, Aurora, DynamoDB.
-- Application/Integration: Lambda, API Gateway, SQS/SNS/EventBridge.
-- Observability & Security: CloudWatch/CloudTrail/Config, KMS/Secrets Manager/Parameter Store.
+## Bản đồ
 
-Tính đến lượt này, toàn bộ 14 file của `02-core-services` đã hoàn thành.
+```mermaid
+flowchart LR
+    C[Compute 01 09 15] --> N[Network 06 07 08 12]
+    N --> D[Data 02 03 04 05 16]
+    D --> I[Tích hợp 10 11]
+    I --> O[Quan sát và bảo mật 13 14 17]
+    O --> M[Analytics migration governance 18 19 20]
+```
 
-## Mapping từ Foundation sang Core Services
+## Danh sách bài
 
-| Foundation đã học | Core Service liên quan trực tiếp |
-|---|---|
-| [../01-foundation/01-global-infrastructure.md](../01-foundation/01-global-infrastructure.md) | Multi-AZ trong [08-elb-and-auto-scaling.md](./08-elb-and-auto-scaling.md) |
-| [../01-foundation/02-iam-basics.md](../01-foundation/02-iam-basics.md) | Security Group trong [01-ec2.md](./01-ec2.md) |
-| [../01-foundation/03-networking-basics.md](../01-foundation/03-networking-basics.md) | CIDR áp dụng thực tế trong [06-vpc.md](./06-vpc.md) |
-| [../01-foundation/04-pricing-and-billing-basics.md](../01-foundation/04-pricing-and-billing-basics.md) | Purchasing options áp dụng trong [01-ec2.md](./01-ec2.md) |
+| # | Bài | Nội dung chính | Ưu tiên |
+|---|---|---|---|
+| 01 | [EC2](./01-ec2.md) | instance, purchasing, AMI, placement group | Cao |
+| 02 | [EBS, EFS, FSx](./02-ebs-efs-fsx.md) | block và file storage | Cao |
+| 03 | [S3](./03-s3.md) | object storage | Cao |
+| 04 | [RDS và Aurora](./04-rds-aurora.md) | relational database | Cao |
+| 05 | [DynamoDB](./05-dynamodb.md) | key-value, document | Cao |
+| 06 | [VPC](./06-vpc.md) | subnet, route, security group, endpoint | Cao |
+| 07 | [Route 53](./07-route53.md) | DNS, routing policy | Vừa |
+| 08 | [ELB và Auto Scaling](./08-elb-and-auto-scaling.md) | ALB, NLB, GWLB, ASG | Cao |
+| 09 | [Lambda](./09-lambda.md) | serverless function | Cao |
+| 10 | [API Gateway](./10-api-gateway.md) | REST, HTTP, WebSocket API | Vừa |
+| 11 | [SQS, SNS, EventBridge](./11-sqs-sns-eventbridge.md) | thêm Step Functions, MQ, AppFlow | Cao |
+| 12 | [CloudFront](./12-cloudfront.md) | CDN, OAC, signed URL | Vừa |
+| 13 | [CloudWatch, CloudTrail, Config](./13-cloudwatch-cloudtrail-config.md) | thêm X-Ray | Cao |
+| 14 | [KMS, Secrets Manager, Parameter Store](./14-kms-secrets-manager-parameter-store.md) | khoá và secret | Cao |
+| 15 | [ECS, EKS, Fargate](./15-ecs-eks-fargate.md) | container, ECR | Cao |
+| 16 | [ElastiCache và database chuyên dụng](./16-elasticache-and-purpose-built-databases.md) | cache, MemoryDB, DocumentDB, Neptune, Keyspaces | Cao |
+| 17 | [Bảo mật và định danh](./17-security-identity-services.md) | Cognito, WAF, Shield, GuardDuty, ACM... | Cao |
+| 18 | [Analytics và streaming](./18-analytics-and-streaming.md) | Kinesis, Athena, Glue, Redshift, EMR | Vừa |
+| 19 | [Migration, transfer, backup](./19-migration-transfer-backup.md) | DMS, MGN, DataSync, Storage Gateway, Backup | Vừa |
+| 20 | [Governance và dịch vụ khác](./20-governance-and-other-services.md) | Organizations, CloudFormation, chi phí, AI | Vừa |
 
-## Thứ tự đọc đề xuất
+## Cách học
 
-| # | File | Chủ đề chính | Priority | Trạng thái |
-|---|---|---|---|---|
-| 1 | [01-ec2.md](./01-ec2.md) | EC2, instance families, purchasing options, AMI, ENI, placement groups | Must know | Đã có |
-| 2 | [02-ebs-efs-fsx.md](./02-ebs-efs-fsx.md) | Block/File storage: EBS, EFS, FSx | Must know | Đã có |
-| 3 | [03-s3.md](./03-s3.md) | Object storage: S3 | Must know | Đã có |
-| 4 | [04-rds-aurora.md](./04-rds-aurora.md) | RDS, Aurora | Must know | Đã có |
-| 5 | [05-dynamodb.md](./05-dynamodb.md) | DynamoDB | Must know | Đã có |
-| 6 | [06-vpc.md](./06-vpc.md) | VPC, Subnet, Route Table, SG/NACL | Must know | Đã có |
-| 7 | [07-route53.md](./07-route53.md) | DNS routing policies | Important | Đã có |
-| 8 | [08-elb-and-auto-scaling.md](./08-elb-and-auto-scaling.md) | ALB/NLB/GWLB, Auto Scaling Group | Must know | Đã có |
-| 9 | [09-lambda.md](./09-lambda.md) | AWS Lambda | Must know | Đã có |
-| 10 | [10-api-gateway.md](./10-api-gateway.md) | API Gateway | Important | Đã có |
-| 11 | [11-sqs-sns-eventbridge.md](./11-sqs-sns-eventbridge.md) | SQS, SNS, EventBridge | Must know | Đã có |
-| 12 | [12-cloudfront.md](./12-cloudfront.md) | CloudFront | Important | Đã có |
-| 13 | [13-cloudwatch-cloudtrail-config.md](./13-cloudwatch-cloudtrail-config.md) | CloudWatch, CloudTrail, Config | Must know | Đã có |
-| 14 | [14-kms-secrets-manager-parameter-store.md](./14-kms-secrets-manager-parameter-store.md) | KMS, Secrets Manager, Parameter Store | Must know | Đã có |
+1. Đọc callout tóm tắt, rồi bảng so sánh, rồi phần lỗi thường gặp.
+2. Tự trả lời câu hỏi phỏng vấn trước khi mở đáp án.
+3. Sau mỗi nhóm, đối chiếu ở [comparison guides](../04-comparison-guides/README.md).
 
-> Toàn bộ 14/14 file đã hoàn thành. Xem tiến độ tổng thể tại [../GENERATION-PLAN.md](../GENERATION-PLAN.md).
+> [!tip]
+> Câu tình huống của SAA thường xoay quanh từ khoá: "least operational overhead" (chọn managed, serverless), "most cost-effective", "highly available", "secure". Đọc kỹ từ khoá trước khi chọn dịch vụ.
 
-## File quan trọng nhất cho kỳ thi
+## Lỗi thường gặp khi ôn
 
-`01-ec2.md`, `03-s3.md`, `06-vpc.md`, `08-elb-and-auto-scaling.md`, `04-rds-aurora.md`, `05-dynamodb.md`, và `11-sqs-sns-eventbridge.md` — nhóm này xuất hiện trong phần lớn câu hỏi tình huống của cả 4 domain (đặc biệt domain Design Resilient Architectures và Design High-Performing Architectures).
+- ❌ Học thuộc tên dịch vụ. ✅ Học vì sao chọn nó thay cho lựa chọn gần nhất.
+- ❌ Tin con số trong tài liệu cũ. ✅ Kiểm tra docs: giới hạn đổi thường xuyên (ví dụ SQS đã lên 1 MiB).
 
-## Xem thêm khi so sánh dịch vụ
+> [!question]- Đề hỏi một dịch vụ AWS đã ngừng nhận khách mới thì sao?
+> Trả lời theo phạm vi của đề (ví dụ Snowball cho truyền offline), nhưng khi thiết kế thật thì kiểm tra trang trạng thái dịch vụ.
 
-Khi đã học xong toàn bộ core services, nên đối chiếu tại `../04-comparison-guides/` (sẽ mở rộng ở lượt sau), đặc biệt:
-- S3 vs EBS vs EFS vs FSx
-- RDS vs Aurora vs DynamoDB
-- SQS vs SNS vs EventBridge
-- Lambda vs ECS/Fargate vs EC2
-- CloudFront vs Route 53 vs Global Accelerator
-- Secrets Manager vs Parameter Store
+## Tham khảo
 
-**Xem tiếp:** [../01-foundation/README.md](../01-foundation/README.md) · [../README.md](../README.md)
+- [SAA-C03 exam guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [AWS services in maintenance](https://docs.aws.amazon.com/general/latest/gr/maintenance_services.html)
+
+---
+
+← [01. Foundation](../01-foundation/README.md) · [01. EC2](./01-ec2.md) →

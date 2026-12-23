@@ -1,130 +1,270 @@
+---
+title: "Secrets Manager vs Parameter Store (và KMS, AppConfig)"
+status: done
+---
+
 # Secrets Manager vs Parameter Store
 
-So sánh hai dịch vụ lưu trữ secret/cấu hình dễ nhầm nhất trong nhóm bảo mật SAA-C03.
+Đọc sau [KMS, Secrets Manager, Parameter Store](../02-core-services/14-kms-secrets-manager-parameter-store.md).
 
-## Mục tiêu học
+> [!summary] Tóm tắt 30 giây
+> - **Secrets Manager**: lưu secret, **rotation có sẵn**, nhân bản sang Region khác, cross-account. Trả phí theo secret.
+> - **Parameter Store**: lưu cấu hình và `SecureString`, tier standard không tính phí lưu trữ, **không tự rotate**.
+> - **KMS** quản lý khoá mã hoá, không phải nơi chứa secret của ứng dụng.
+> - Tín hiệu "automatic rotation" → Secrets Manager. "Cost-effective, không cần rotation" → Parameter Store.
 
-- Phân biệt secret lifecycle management (Secrets Manager) và config storage (Parameter Store).
-- Biết khi nào cần rotation tự động và khi nào chỉ cần lưu trữ an toàn đơn thuần.
-- Tránh nhầm cả hai với KMS (key management).
+## Mục lục
 
-## Khi nào nên đọc file này
-
-Sau khi đã đọc [`../02-core-services/14-kms-secrets-manager-parameter-store.md`](../02-core-services/14-kms-secrets-manager-parameter-store.md).
+- [Bảng so sánh nhanh](#bảng-so-sánh-nhanh)
+- [Parameter Store chi tiết](#parameter-store-chi-tiết)
+- [Secrets Manager chi tiết](#secrets-manager-chi-tiết)
+- [Những thứ hay bị nhầm](#những-thứ-hay-bị-nhầm)
+- [Khi nào chọn cái nào](#khi-nào-chọn-cái-nào)
+- [Ví dụ hoàn chỉnh](#ví-dụ-hoàn-chỉnh)
+- [Đọc secret từ code](#đọc-secret-từ-code)
+- [Must know for exam](#must-know-for-exam)
+- [Common traps](#common-traps)
+- [Lỗi thường gặp](#lỗi-thường-gặp)
+- [Mini scenario](#mini-scenario)
+- [Key takeaways](#key-takeaways)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Checklist tự ôn](#checklist-tự-ôn)
+- [Tham khảo](#tham-khảo)
+- [Xem tiếp / Liên kết liên quan](#xem-tiếp--liên-kết-liên-quan)
 
 ## Bảng so sánh nhanh
 
 | Tiêu chí | Secrets Manager | Parameter Store |
 |---|---|---|
-| Mục đích chính | Quản lý secret có vòng đời, đặc biệt cần rotation | Lưu cấu hình/tham số, có hỗ trợ SecureString |
-| Rotation tự động | Có, tích hợp sẵn cho nhiều AWS service (VD: RDS) | Hạn chế, không tích hợp mạnh như Secrets Manager |
-| Chi phí | Cao hơn (theo secret + API call) | Thấp hơn (tier miễn phí rộng) |
-| Encryption | Dùng KMS phía sau | SecureString dùng KMS phía sau |
-| Use case điển hình | Database credentials cần đổi định kỳ | Cấu hình ứng dụng, feature flag, connection string ít nhạy cảm hơn |
+| Rotation | Có sẵn | Không (chỉ có thể tự dựng) |
+| Kích thước giá trị | 64 KB | Standard 4 KB, advanced 8 KB |
+| Mã hoá | Luôn mã hoá bằng KMS | Chỉ `SecureString` mã hoá bằng KMS |
+| Cross-account | Resource policy | Chỉ advanced parameter (chia sẻ qua AWS RAM) |
+| Nhân bản đa Region | Có (replica secret) | Không có sẵn |
+| Phí | Theo secret mỗi tháng và theo API call | Standard không phí lưu, advanced có phí |
 
-## So sánh theo tiêu chí ra đề thi
+Giá ví dụ trên trang pricing: 0,40 USD mỗi secret mỗi tháng và 0,05 USD mỗi 10.000 API call. Giá có thể khác theo Region, kiểm tra trước khi tính.
 
-- **Cần tự động đổi password/API key định kỳ** → Secrets Manager.
-- **Chỉ cần lưu cấu hình/tham số an toàn, không cần rotation** → Parameter Store.
-- **Ngân sách hạn chế, secret không đổi thường xuyên** → Parameter Store (SecureString) thường "MOST cost-effective".
-- **Tích hợp rotation sẵn có cho RDS** → Secrets Manager.
+## Parameter Store chi tiết
 
-🧠 **Bài toán cốt lõi mỗi service giải quyết:** Secrets Manager giải quyết "quản lý vòng đời của một secret nhạy cảm, đặc biệt khi cần tự động xoay vòng (rotate) định kỳ mà không sửa code ứng dụng". Parameter Store giải quyết "lưu trữ tham số/cấu hình an toàn với chi phí thấp, khi không cần cơ chế rotation phức tạp". Cả hai đều **không phải** nơi quản lý encryption key — đó là vai trò của KMS đứng phía sau cả hai dịch vụ. Ranh giới quyết định nằm ở: **có cần rotation tự động tích hợp sẵn hay không**, và **ngân sách có phải yếu tố quan trọng hay không**.
+| | Standard | Advanced |
+|---|---|---|
+| Số parameter mỗi account mỗi Region | 10.000 | 100.000 |
+| Parameter policy (hết hạn, nhắc đổi) | Không | Có |
+| Chuyển đổi | Nâng lên advanced được | Không hạ xuống standard được |
 
-## Keyword nhận diện trong đề
+- Đặt tên phân cấp: `/shop/prod/db/host`. Lấy cả nhánh bằng `GetParametersByPath` và cấp IAM theo prefix.
+- Mỗi lần ghi tạo **version** mới.
+- Kiểu: `String`, `StringList`, `SecureString`.
+- Đọc secret của Secrets Manager qua Parameter Store bằng tên `/aws/reference/secretsmanager/<tên-secret>`.
 
-| Keyword trong đề | Service gợi ý |
-|---|---|
-| "automatic rotation", "rotate credentials periodically" | Secrets Manager |
-| "database password", "need to rotate" | Secrets Manager |
-| "configuration parameter", "feature flag", "cost-effective secret storage" | Parameter Store |
-| "SecureString", "no rotation needed" | Parameter Store |
+## Secrets Manager chi tiết
 
-## Khi nào chọn A / B / C
+Ba kiểu rotation:
 
-- Chọn **Secrets Manager** khi: secret cần rotation tự động, đặc biệt database credentials tích hợp sẵn (RDS, Redshift...).
-- Chọn **Parameter Store** khi: chỉ cần lưu cấu hình/tham số (kể cả nhạy cảm ở mức vừa phải qua SecureString) mà không cần rotation phức tạp, ưu tiên chi phí thấp.
+| Kiểu | Ai làm | Dùng cho |
+|---|---|---|
+| **Managed rotation** | Service sở hữu secret, không cần Lambda | Ví dụ master password của RDS, Aurora |
+| **Managed external secrets** | Secrets Manager rotate trên hệ thống đối tác | Secret của SaaS partner được hỗ trợ |
+| **Rotation bằng Lambda** | Function của bạn hoặc template AWS | Database khác, API key tự quản |
 
-| Tín hiệu trong đề | Dẫn tới |
-|---|---|
-| 🧠 "automatic rotation", "rotate credentials without redeploying application" | Secrets Manager |
-| 🧠 "cost-effective", "no rotation required", "simple configuration storage" | Parameter Store |
-| ⚠️ "encryption key management" | Không phải Secrets Manager/Parameter Store — đây là vai trò của KMS |
-| ⚠️ Đề chỉ nhắc "cần lưu trữ an toàn" nhưng không nhắc rotation | Mặc định nghiêng về Parameter Store (rẻ hơn) trừ khi có tín hiệu khác |
+Rotation chạy theo lịch, có thể dày tới mỗi 4 giờ.
 
-## Khi nào không nên chọn
+```mermaid
+sequenceDiagram
+  participant S as Secrets Manager
+  participant L as Rotation Lambda
+  participant D as Database
+  S->>L: createSecret
+  L->>S: lưu mật khẩu mới với nhãn AWSPENDING
+  S->>L: setSecret
+  L->>D: đổi mật khẩu
+  S->>L: testSecret
+  L->>D: thử đăng nhập bằng mật khẩu mới
+  S->>L: finishSecret
+  L->>S: chuyển nhãn AWSCURRENT sang bản mới
+```
 
-- Không chọn Secrets Manager nếu chỉ cần lưu cấu hình đơn giản không cần rotation — tốn chi phí không cần thiết.
-- Không chọn Parameter Store nếu yêu cầu rõ ràng cần rotation tự động tích hợp sẵn cho database — Parameter Store không có tính năng này mạnh như Secrets Manager.
-- Không nhầm cả hai với KMS — KMS quản lý key mã hoá, không phải nơi lưu giá trị secret cụ thể.
+Version cũ mang nhãn `AWSPREVIOUS`. Chiến lược **alternating users** (hai user database luân phiên) tránh khoảng thời gian connection dùng mật khẩu cũ bị từ chối.
 
-### Why-not reasoning: vì sao đáp án "nghe hợp lý" vẫn sai
+## Những thứ hay bị nhầm
 
-- **"Parameter Store cũng SecureString được nên dùng thay Secrets Manager cho mọi secret"** nghe hợp lý vì cả hai đều mã hoá bằng KMS, nhưng sai khi đề yêu cầu rotation tự động định kỳ — Parameter Store không có cơ chế rotation tích hợp mạnh như Secrets Manager, chọn nó sẽ không đáp ứng được functional requirement dù chi phí thấp hơn.
-- **"Secrets Manager luôn tốt hơn vì có nhiều tính năng hơn nên luôn chọn để an toàn"** nghe hợp lý vì "nhiều tính năng hơn" tạo cảm giác là lựa chọn an toàn, nhưng sai khi đề nhấn "cost-effective" và không yêu cầu rotation — dùng Secrets Manager cho một feature flag đơn giản là over-engineering không cần thiết, tốn kém hơn mà không tăng thêm giá trị thực tế.
-- **"Cả hai đều dùng KMS nên coi Secrets Manager/Parameter Store là công cụ quản lý encryption key"** nghe hợp lý vì KMS xuất hiện ở cả hai, nhưng sai vì cả hai chỉ **sử dụng** KMS để mã hoá giá trị lưu trữ — bản thân chúng quản lý secret/tham số cụ thể, không phải là nơi tạo/quản lý encryption key.
+| Nhu cầu | Đúng công cụ | Ghi chú |
+|---|---|---|
+| Khoá mã hoá, ai được decrypt | KMS | Automatic key rotation 90 tới 2.560 ngày (mặc định 365), khác với rotate secret |
+| Feature flag, đổi cấu hình có rollout và rollback | AWS AppConfig | Tốt hơn tự đọc Parameter Store |
+| App trên AWS đăng nhập database không dùng mật khẩu | IAM database authentication | RDS, Aurora MySQL và PostgreSQL |
+| Quyền tạm cho workload | IAM role | Không lưu access key ở đâu cả |
+| Khoá trong HSM riêng, single tenant | CloudHSM | Yêu cầu tuân thủ đặc biệt |
+| Certificate TLS | ACM | Không phải Secrets Manager |
 
-## Trade-offs
+## Khi nào chọn cái nào
 
-| Lựa chọn | Đánh đổi |
-|---|---|
-| Secrets Manager | Rotation mạnh, tích hợp sẵn nhưng chi phí cao hơn |
-| Parameter Store | Chi phí thấp, đơn giản nhưng thiếu rotation tích hợp mạnh |
+```mermaid
+flowchart TD
+  a{"Có thể thay secret bằng IAM role?"} -->|"Có"| iam["Dùng IAM role, không lưu secret"]
+  a -->|"Không"| b{"Cần rotation tự động, đa Region?"}
+  b -->|"Có"| sm["Secrets Manager"]
+  b -->|"Không"| c{"Nhạy cảm?"}
+  c -->|"Có"| ss["Parameter Store SecureString"]
+  c -->|"Không, là cấu hình"| st["Parameter Store String hoặc AppConfig"]
+```
 
-## Anti-patterns / lựa chọn sai thường gặp
+## Ví dụ hoàn chỉnh
 
-| Anti-pattern | Vì sao người học hay nhầm | Hậu quả | Cách loại nhanh trong đề |
-|---|---|---|---|
-| ❌ Chọn Parameter Store khi đề nhấn automatic rotation | Cả hai đều "lưu trữ an toàn" nên nghe như tương đương | Không đáp ứng được yêu cầu rotation tự động — phải tự xây dựng cơ chế rotation thủ công, tăng ops effort đáng kể | Thấy "rotate automatically", "no application redeploy needed for credential change" → chọn Secrets Manager |
-| ❌ Nghĩ Secrets Manager và Parameter Store hoàn toàn giống nhau, dùng cái nào cũng được | Cả hai đều SecureString/KMS-backed nên dễ nghĩ chỉ khác tên gọi | Bỏ lỡ yêu cầu rotation (chọn Parameter Store) hoặc tốn kém không cần thiết (chọn Secrets Manager cho nhu cầu đơn giản) | Luôn kiểm tra tín hiệu rotation + ngân sách trước khi chọn |
-| ❌ Nhầm secret storage (Secrets Manager/Parameter Store) với key management (KMS) | Cả ba dịch vụ đều nằm trong nhóm "bảo mật thông tin nhạy cảm" | Chọn sai dịch vụ cho đúng nhu cầu — VD: dùng KMS để "lưu" API key trực tiếp thay vì Secrets Manager | Secrets Manager/Parameter Store = lưu giá trị secret cụ thể; KMS = quản lý key dùng để mã hoá các giá trị đó |
-| ❌ Over-engineering bằng Secrets Manager khi chỉ cần lưu config đơn giản | Tâm lý "chọn dịch vụ mạnh hơn để chắc chắn không sai" | Tăng chi phí không cần thiết (Secrets Manager tính phí theo secret + API call), không phù hợp tinh thần "cost-effective" của đề | Thấy "feature flag", "simple config value", "no rotation needed" → chọn Parameter Store |
+Tạo và đọc (giá trị giả, lệnh chưa chạy thử):
+
+```bash
+aws ssm put-parameter --name /shop/prod/db/host \
+  --type String --value db.internal.example
+
+aws secretsmanager create-secret --name shop/prod/db \
+  --secret-string file://secret.json
+
+aws ssm get-parameters-by-path --path /shop/prod/ \
+  --recursive --with-decryption
+```
+
+Đưa secret vào ECS task mà không ghi vào image:
+
+```json
+{
+  "secrets": [
+    {
+      "name": "DB_PASSWORD",
+      "valueFrom": "arn:aws:secretsmanager:ap-southeast-1:111122223333:secret:shop/prod/db-AbCdEf:password::"
+    },
+    {
+      "name": "DB_HOST",
+      "valueFrom": "arn:aws:ssm:ap-southeast-1:111122223333:parameter/shop/prod/db/host"
+    }
+  ]
+}
+```
+
+ECS đọc giá trị lúc **khởi động task**. Sau khi rotate phải chạy task mới, hoặc để ứng dụng gọi API và cache ngắn.
+
+IAM policy chỉ cho đọc một nhánh:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["ssm:GetParameter", "ssm:GetParametersByPath"],
+      "Resource": "arn:aws:ssm:ap-southeast-1:111122223333:parameter/shop/prod/*"
+    }
+  ]
+}
+```
+
+Nếu `SecureString` dùng customer managed key, role còn cần `kms:Decrypt` trên key đó.
+
+## Đọc secret từ code
+
+Lấy lúc chạy, cache có hạn, và lấy lại khi xác thực thất bại (dấu hiệu vừa rotate). Ví dụ minh hoạ, chưa chạy thử:
+
+```python
+import json
+import time
+import boto3
+
+client = boto3.client("secretsmanager")
+_cache = {}
+
+def get_secret(name, ttl=300, force=False):
+    value, expires = _cache.get(name, (None, 0))
+    if force or time.time() >= expires:
+        raw = client.get_secret_value(SecretId=name)["SecretString"]
+        value = json.loads(raw)
+        _cache[name] = (value, time.time() + ttl)
+    return value
+```
+
+Khi database trả lỗi đăng nhập, gọi lại với `force=True` một lần rồi mới báo lỗi. Không ghi giá trị secret vào log.
+
+## Must know for exam
+
+- Rotation tự động cho database credential → Secrets Manager.
+- Cấu hình và secret đơn giản, rẻ → Parameter Store.
+- Cả hai dựa vào KMS để mã hoá.
+- Lambda, ECS, EC2 lấy secret bằng IAM role.
+
+### Important
+
+- Secret cross-account cần resource policy và **customer managed key** (AWS managed key không chia sẻ được).
+- Multi-Region DR: replica secret.
+
+### Nice to know
+
+- Lambda extension và SDK caching client giảm số API call.
+- Xoá secret có recovery window 7 tới 30 ngày.
 
 ## Common traps
 
-### ⚠️ Trap: Secrets Manager vs Parameter Store
-Bẫy trọng tâm của cặp này — đề thi thường cho tín hiệu "cần rotation" (→ Secrets Manager) hoặc "cost-effective, không cần rotation" (→ Parameter Store). Đọc kỹ yêu cầu rotation trước khi chọn.
+### Trap: SecureString thay được mọi chức năng của Secrets Manager
+Mã hoá thì giống, nhưng không có rotation và replica.
 
-### ⚠️ Trap: secret storage vs key management
-Cả Secrets Manager và Parameter Store đều dùng KMS để mã hoá giá trị lưu trữ, nhưng bản thân chúng quản lý **secret/tham số cụ thể**, còn KMS quản lý **key mã hoá** — hai lớp trách nhiệm khác nhau, không thay thế nhau.
+### Trap: rotate KMS key là rotate mật khẩu
+Rotate KMS key đổi key material, mật khẩu database không đổi.
 
-### ⚠️ Trap: nghĩ Parameter Store không mã hoá được
-Parameter Store vẫn hỗ trợ SecureString (mã hoá bằng KMS) — khác biệt với Secrets Manager chủ yếu ở khả năng rotation và chi phí, không phải ở khả năng mã hoá.
+### Trap: environment variable là chỗ an toàn
+Người có quyền xem cấu hình function, task đọc được giá trị plaintext. Chỉ đặt **tên** hoặc ARN của secret.
 
-## Mini scenarios
+## Lỗi thường gặp
 
-🧪 **Scenario 1 — Rotation credential RDS định kỳ**
+- ❌ Commit mật khẩu vào Git hoặc bake vào AMI. ✅ Lưu ở Secrets Manager, cấp role đọc.
+- ❌ Gọi `GetSecretValue` mỗi request. ✅ Cache trong bộ nhớ với TTL, refresh khi xác thực lỗi.
+- ❌ Lambda trong private subnet timeout khi đọc secret. ✅ Cần interface VPC endpoint hoặc NAT gateway.
+- ❌ Bật rotation nhưng Lambda rotation không kết nối được database. ✅ Đặt function trong VPC, mở Security Group, và cho đường tới Secrets Manager.
 
-**Tình huống:** Ứng dụng kết nối RDS bằng password, yêu cầu bảo mật là password phải tự động đổi mỗi 30 ngày mà không cần deploy lại ứng dụng, ngân sách không phải yếu tố quyết định.
-**Đáp án đúng:** Secrets Manager với rotation configuration.
-**Vì sao:** Yêu cầu rotation tự động định kỳ là tín hiệu rõ ràng cho Secrets Manager — Parameter Store không có khả năng rotation tích hợp mạnh tương đương.
+## Mini scenario
 
-🧪 **Scenario 2 — Feature flag cho ứng dụng nội bộ, ngân sách hạn chế**
+**Tình huống:** Mật khẩu RDS phải đổi mỗi 30 ngày, không deploy lại ứng dụng, ít vận hành nhất.
+**Đáp án đúng:** Secrets Manager với managed rotation, ứng dụng lấy secret lúc chạy.
+**Vì sao:** Có sẵn cho RDS, không phải viết cron.
 
-**Tình huống:** Đội phát triển cần lưu trữ một số feature flag và connection string ít nhạy cảm cho ứng dụng nội bộ, các giá trị này hiếm khi thay đổi và không yêu cầu rotation, ngân sách team eng khá hạn chế.
-**Đáp án đúng:** Parameter Store (SecureString cho giá trị nhạy cảm, String thường cho feature flag không nhạy cảm).
-**Vì sao:** Không có yêu cầu rotation, ưu tiên chi phí thấp — đúng use case "đủ tốt" của Parameter Store; dùng Secrets Manager ở đây là over-engineering không cần thiết.
-
-🧪 **Scenario 3 — Anti-pattern: lưu API key trực tiếp trong KMS**
-
-**Tình huống:** Một lập trình viên mới muốn lưu trữ API key của bên thứ ba một cách an toàn, và nhầm lẫn nghĩ rằng có thể "lưu API key vào KMS" vì KMS "là dịch vụ bảo mật của AWS".
-**Đáp án đúng:** Lưu API key vào Secrets Manager (nếu cần rotation) hoặc Parameter Store SecureString (nếu không cần rotation) — cả hai sẽ dùng KMS ở phía sau để mã hoá giá trị đó.
-**Vì sao đây là anti-pattern cần tránh:** KMS không phải nơi lưu trữ giá trị secret cụ thể — nó chỉ quản lý encryption key dùng để mã hoá/giải mã dữ liệu ở các dịch vụ khác; cố lưu trực tiếp API key "vào KMS" không phải cách KMS hoạt động và cho thấy sự nhầm lẫn giữa secret storage và key management.
+**Tình huống:** 500 giá trị cấu hình không nhạy cảm, đội muốn chi phí thấp nhất.
+**Đáp án đúng:** Parameter Store standard.
+**Vì sao:** Không phí lưu trữ. Secrets Manager sẽ tính phí từng secret.
 
 ## Key takeaways
 
-- Secrets Manager = secret + rotation tự động, chi phí cao hơn, mạnh cho database credentials.
-- Parameter Store = cấu hình/tham số, chi phí thấp, SecureString dùng KMS nhưng thiếu rotation mạnh.
-- KMS là lớp nền tảng encryption chung cho cả hai, không cạnh tranh trực tiếp với chúng.
+- Rotation là điểm phân biệt chính, giá là điểm thứ hai.
+- Ưu tiên không có secret (IAM role) hơn là giấu secret giỏi.
+- Lấy secret lúc chạy và cache có hạn.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Rotation làm sao không gây downtime?
+> Tạo version mới, test, rồi mới chuyển nhãn AWSCURRENT. Với alternating users, mật khẩu cũ vẫn dùng được tới vòng sau. Ứng dụng phải lấy lại secret khi xác thực lỗi.
+
+> [!question]- Envelope encryption là gì?
+> KMS tạo data key, data key mã hoá dữ liệu, KMS key mã hoá data key. Dữ liệu lớn không gửi qua KMS.
+
+> [!question]- Vì sao không lưu secret trong environment variable?
+> Dễ lộ qua console, log, crash dump, và không đổi được khi đang chạy.
+
+> [!question]- Làm sao audit ai đã đọc secret?
+> CloudTrail ghi `GetSecretValue`, `GetParameter` và `Decrypt` của KMS.
 
 ## Checklist tự ôn
 
-- [ ] Tôi chọn đúng dịch vụ cho ít nhất 2 kịch bản có/không cần rotation.
-- [ ] Tôi giải thích được vì sao KMS không phải đối thủ cạnh tranh của Secrets Manager/Parameter Store.
-- [ ] Tôi biết Parameter Store vẫn hỗ trợ mã hoá qua SecureString.
+- [ ] Vẽ được 4 bước của rotation Lambda.
+- [ ] Viết được IAM policy đọc một nhánh parameter.
+- [ ] Phân biệt rotate secret và rotate KMS key.
+
+## Tham khảo
+
+- [Rotate secrets](https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html)
+- [Parameter tiers](https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html)
+- [Rotate KMS keys](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)
+- [Secrets Manager pricing](https://aws.amazon.com/secrets-manager/pricing/)
 
 ## Xem tiếp / Liên kết liên quan
 
-- [../02-core-services/14-kms-secrets-manager-parameter-store.md](../02-core-services/14-kms-secrets-manager-parameter-store.md)
-- [../03-architecture-patterns/06-security-architecture.md](../03-architecture-patterns/06-security-architecture.md)
-- [README.md](./README.md)
+- [Security Architecture](../03-architecture-patterns/06-security-architecture.md)
+- [Security Cheatsheet](../07-cheatsheets/03-security-cheatsheet.md)
+
+← [CloudFront vs Route 53 vs Global Accelerator](./05-cloudfront-vs-route53-vs-global-accelerator.md) · [ALB vs NLB vs GWLB vs API Gateway](./07-alb-vs-nlb-vs-gwlb-vs-api-gateway.md) →

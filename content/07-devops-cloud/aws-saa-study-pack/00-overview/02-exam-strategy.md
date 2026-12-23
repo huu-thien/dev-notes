@@ -1,95 +1,142 @@
-# Exam Strategy
+---
+title: "Exam strategy SAA-C03"
+status: done
+---
 
-Chiến lược làm bài thi SAA-C03: cách đọc đề, loại đáp án sai, nhận diện từ khóa, và quản lý thời gian.
+# Exam strategy SAA-C03
+
+> [!summary] Tóm tắt 30 giây
+> - 65 câu trong 130 phút (khoảng 2 phút/câu). Chỉ 50 câu tính điểm, 15 câu thử nghiệm không được đánh dấu.
+> - Thang 100-1000, đậu từ **720**. Chấm bù trừ: không cần đậu từng domain.
+> - Không trừ điểm khi đoán: **không bỏ trống câu nào**.
+> - Đọc ràng buộc trước, chọn đáp án thoả **mọi** ràng buộc, rồi mới so "MOST / LEAST".
 
 ## Mục lục
 
-- [Cấu trúc đề thi (tổng quan)](#cấu-trúc-đề-thi-tổng-quan)
-- [Cách đọc đề hiệu quả](#cách-đọc-đề-hiệu-quả)
-- [Keyword spotting](#keyword-spotting)
-- [Elimination technique](#elimination-technique)
-- [Time management](#time-management)
-- [Must know for exam](#must-know-for-exam)
-- [Common traps](#common-traps)
-- [Mini scenario](#mini-scenario)
-- [Key takeaways](#key-takeaways)
-- [Checklist tự ôn](#checklist-tự-ôn)
+- [1. Cấu trúc đề](#1-cấu-trúc-đề)
+- [2. Cách đọc một câu](#2-cách-đọc-một-câu)
+- [3. Từ khoá và hướng nghĩ](#3-từ-khoá-và-hướng-nghĩ)
+- [4. Kỹ thuật loại trừ](#4-kỹ-thuật-loại-trừ)
+- [5. Ví dụ giải một câu](#5-ví-dụ-giải-một-câu)
+- [6. Câu multiple response](#6-câu-multiple-response)
+- [7. Quản lý thời gian](#7-quản-lý-thời-gian)
+- [8. Ngày thi và sau khi thi](#8-ngày-thi-và-sau-khi-thi)
+- [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
+- [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
 
-## Cấu trúc đề thi (tổng quan)
+## 1. Cấu trúc đề
 
-> Cần verify lại theo AWS official exam guide mới nhất — số lượng câu hỏi, thời gian, và điểm đậu có thể thay đổi.
-
-Đề thi SAA-C03 gồm câu hỏi trắc nghiệm 1 đáp án và câu hỏi nhiều đáp án (multiple response), thường có khoảng 65 câu trong 130 phút, điểm đậu theo thang scaled score (thường dùng mốc tham chiếu 720/1000). Một số câu là "unscored" dùng để thử nghiệm, không phân biệt được với câu tính điểm — nên xử lý mọi câu như nhau.
-
-## Cách đọc đề hiệu quả
-
-1. Đọc câu hỏi (phần cuối đoạn) trước để biết đề đang hỏi gì, trước khi đọc chi tiết tình huống.
-2. Xác định **domain** đang được test (Security / Resilient / High-Performing / Cost-Optimized).
-3. Gạch chân (tinh thần) các ràng buộc: "MOST cost-effective", "MOST operationally efficient", "with the LEAST operational overhead", "MINIMUM downtime".
-4. Chú ý các ràng buộc phụ dễ bỏ sót: "without changing application code", "using managed services", "in a single Region".
-
-## Keyword spotting
-
-**Keyword spotting** là kỹ thuật nhận diện cụm từ khóa để định hướng domain/service phù hợp.
-
-| Cụm từ trong đề | Gợi ý hướng đến |
+| Mục | Giá trị |
 |---|---|
-| "MOST cost-effective" | Domain 4 — Cost Optimization: Spot, Reserved, S3 lifecycle |
-| "MOST operationally efficient" / "LEAST operational overhead" | Ưu tiên managed service / serverless (Lambda, Fargate, Aurora Serverless) |
-| "MINIMUM downtime" / "no data loss" | Domain 2 — Resilient Architecture: Multi-AZ, DR strategy |
-| "MOST secure" / "encrypt" | Domain 1 — Security: KMS, IAM policy, Security Group/NACL |
-| "high throughput" / "low latency" | Domain 3 — High-Performing: caching (ElastiCache, CloudFront), read replica |
+| Mã đề | SAA-C03, exam guide bản 1.1 (29/10/2026) |
+| Số câu | 65 (50 tính điểm, 15 không tính) |
+| Thời gian | 130 phút |
+| Dạng câu | Multiple choice (1 đúng trong 4). Multiple response (từ 2 đúng trong 5 phương án trở lên) |
+| Điểm đậu | 720/1000 (scaled score) |
+| Lệ phí | 150 USD, chưa gồm thuế và chênh tỷ giá |
+| Hình thức | Trung tâm Pearson VUE hoặc online có giám thị |
 
-## Elimination technique
+720 **không** có nghĩa là đúng 72% số câu: scaled score cân độ khó giữa các bộ đề.
 
-**Elimination technique**: loại đáp án sai trước khi chọn đáp án đúng, theo thứ tự:
+> [!tip] Thêm 30 phút cho người không bản ngữ tiếng Anh
+> Xin accommodation **ESL +30 MINUTES** trong tài khoản AWS Certification **trước khi đăng ký thi**. Làm một lần, áp dụng cho các lần sau.
 
-1. Loại đáp án vi phạm ràng buộc kỹ thuật rõ ràng (sai use case của service).
-2. Loại đáp án đúng về mặt kỹ thuật nhưng không đáp ứng tiêu chí đề bài (VD: đúng nhưng tốn kém hơn khi đề hỏi "MOST cost-effective").
-3. Loại đáp án yêu cầu thay đổi kiến trúc lớn khi đề chỉ cần thay đổi nhỏ (over-engineering).
-4. Trong 2 đáp án còn lại có vẻ đều đúng, chọn đáp án bám sát nhất với keyword trong đề.
+## 2. Cách đọc một câu
 
-## Time management
+```mermaid
+flowchart TD
+    A["Đọc câu hỏi cuối đoạn trước"] --> B["Gạch ràng buộc: MOST, LEAST, without, must"]
+    B --> C["Đọc tình huống, ghi số liệu: RTO, RPO, tần suất, dung lượng"]
+    C --> D["Loại phương án vi phạm ràng buộc cứng"]
+    D --> E{"Còn mấy phương án?"}
+    E -->|"Một"| F["Chọn"]
+    E -->|"Nhiều"| G["So theo tiêu chí MOST hoặc LEAST"]
+    G --> F
+```
 
-- 130 phút / ~65 câu ≈ trung bình dưới 2 phút/câu.
-- Đánh dấu "flag for review" với câu phân vân, làm tiếp, quay lại sau nếu còn thời gian.
-- Không dừng quá lâu ở 1 câu — mất thời gian ở câu khó ảnh hưởng cả bài.
-- Dành 5-10 phút cuối để rà lại các câu đã flag.
+## 3. Từ khoá và hướng nghĩ
 
-## Must know for exam
+Từ khoá chỉ **gợi ý**, ràng buộc còn lại mới quyết định.
 
-- Luôn xác định domain trước khi chọn đáp án.
-- Luôn để ý cụm từ ràng buộc ("MOST", "LEAST", "without", "using managed service").
-- Ưu tiên managed/serverless service khi đề nhấn mạnh "operational overhead thấp".
+| Trong đề | Nghĩ tới | Cẩn thận |
+|---|---|---|
+| least operational overhead | Managed, serverless | Không chọn serverless nếu job chạy quá giới hạn thời gian |
+| most cost-effective | Spot, Savings Plans, lifecycle, gateway endpoint | Vẫn phải đạt yêu cầu HA và hiệu năng |
+| highly available | Multi-AZ, ASG, load balancer | Khác với Multi-Region |
+| disaster recovery, another Region | Cross-Region replica, Global Database, backup copy | Đọc RTO/RPO rồi mới chọn chiến lược |
+| decouple, spikes, do not lose messages | SQS | SNS không giữ message cho consumer đến sau |
+| fanout | SNS → nhiều SQS | |
+| real-time streaming, replay | Kinesis Data Streams hoặc MSK | SQS không replay |
+| SQL ad hoc trên S3 | Athena | Redshift cho warehouse dùng thường xuyên |
+| static IP, UDP, global | Global Accelerator | CloudFront là CDN cho HTTP(S) |
+| no code changes, lift and shift | MGN, FSx, RDS Proxy | Tránh phương án đòi viết lại |
+| temporary credentials | IAM role, STS, Identity Center | Không bao giờ chọn access key dài hạn nhúng trong code |
+| automatically rotate database password | Secrets Manager | |
 
-## Common traps
+## 4. Kỹ thuật loại trừ
 
-### Trap: chọn đáp án "đúng kỹ thuật" nhưng sai tiêu chí đề bài
-Một đáp án có thể hoàn toàn khả thi về mặt kỹ thuật nhưng không phải là "MOST" theo tiêu chí đề (cost, performance, operational overhead). Luôn đối chiếu lại với keyword đã xác định.
+1. **Không làm được**: dịch vụ không có tính năng đó (ví dụ NACL không tham chiếu security group).
+2. **Làm được nhưng trái ràng buộc**: đòi sửa code khi đề cấm, hoặc một AZ khi đề đòi HA.
+3. **Làm được nhưng thừa**: Multi-Region active-active khi RTO cho phép vài giờ.
+4. **Tự chế**: script cron trên EC2 trong khi có tính năng sẵn.
 
-### Trap: bỏ sót ràng buộc phụ trong đề
-Đề dài thường có 1 ràng buộc phụ ẩn ở giữa đoạn (VD: "in a different Region", "without downtime") — bỏ sót sẽ chọn sai dù hiểu đúng service.
+## 5. Ví dụ giải một câu
 
-## Mini scenario
+**Đề:** Ứng dụng trên EC2 ở private subnet ghi nhiều dữ liệu vào S3 cùng Region qua NAT gateway. Cần giảm chi phí mà traffic không đi ra internet, ít vận hành nhất.
 
-**Tình huống:** Đề yêu cầu kiến trúc "MOST cost-effective" để lưu trữ log truy cập ít khi đọc lại, cần giữ tối thiểu 1 năm.
-**Đáp án đúng:** Đưa dữ liệu vào S3 với lifecycle policy chuyển sang S3 Glacier sau một khoảng thời gian ngắn.
-**Vì sao:** Keyword "cost-effective" + "ít khi đọc lại" trỏ thẳng tới storage class rẻ hơn qua lifecycle, thay vì giữ nguyên S3 Standard hoặc dùng EBS.
+| Phương án | Đánh giá |
+|---|---|
+| Chuyển EC2 sang public subnet | ❌ Đi qua địa chỉ public, giảm bảo mật |
+| NAT instance thay NAT gateway | ❌ Tự vận hành, vẫn đi đường internet |
+| Gateway VPC endpoint cho S3 | ✅ Không tính phí endpoint, traffic ở trong mạng AWS, chỉ thêm route |
+| Interface endpoint cho S3 | ❌ Dùng được nhưng tính phí theo giờ và GB |
 
-## Key takeaways
+## 6. Câu multiple response
 
-- Luôn đọc câu hỏi trước, xác định domain và keyword trước khi phân tích đáp án.
-- Elimination technique giúp thu hẹp từ 4 đáp án xuống 2 trước khi quyết định cuối.
-- Quản lý thời gian bằng flag-and-review, không sa đà vào 1 câu khó.
+- Đề ghi rõ số đáp án cần chọn. Chọn đủ đúng số đó.
+- Coi như phải đúng toàn bộ: exam guide không công bố điểm từng phần.
+- Hai đáp án thường bổ sung nhau (một cho bảo mật, một cho tính sẵn sàng), không trùng chức năng.
 
-## Checklist tự ôn
+## 7. Quản lý thời gian
 
-- [ ] Tôi có thể liệt kê ít nhất 5 cụm từ khóa thường gặp và domain tương ứng.
-- [ ] Tôi hiểu sự khác nhau giữa "đúng kỹ thuật" và "đúng tiêu chí đề bài".
-- [ ] Tôi có chiến lược quản lý thời gian rõ ràng cho ngày thi.
+| Vòng | Thời gian | Việc |
+|---|---|---|
+| 1 | ~100 phút | Trả lời hết, câu quá 2-3 phút thì chọn tạm và **flag** |
+| 2 | ~25 phút | Xem lại câu flag |
+| 3 | ~5 phút | Kiểm tra không còn câu trống, đủ số đáp án |
 
-## Xem tiếp / Liên kết liên quan
+Chỉ đổi đáp án khi tìm ra lý do cụ thể (đọc sót ràng buộc), không đổi vì cảm giác.
 
-- [03-domain-weight-and-focus.md](./03-domain-weight-and-focus.md)
-- [../05-exam-drills/01-common-question-patterns.md](../05-exam-drills/01-common-question-patterns.md)
-- [../05-exam-drills/02-exam-traps.md](../05-exam-drills/02-exam-traps.md)
+## 8. Ngày thi và sau khi thi
+
+- Online: chạy system test trước, phòng kín, bàn trống, giấy tờ tuỳ thân đúng tên đăng ký. Test center: đến sớm.
+- Kết quả có trong tài khoản AWS Certification trong tối đa 5 ngày làm việc.
+- Trượt: chờ **14 ngày** mới được thi lại, đóng phí đầy đủ, không giới hạn số lần.
+- Đậu: chứng chỉ hạn 3 năm. Tài khoản certification thường có voucher giảm 50% cho lần thi sau.
+- Không chia sẻ nội dung đề: vi phạm thoả thuận thi.
+
+## 9. Lỗi thường gặp
+
+- ❌ Thấy tên dịch vụ quen là chọn. ✅ Kiểm tra từng ràng buộc.
+- ❌ Thêm giả định đề không nói. ✅ Chỉ dùng dữ kiện trong đề.
+- ❌ Dành 8 phút cho một câu. ✅ Flag và đi tiếp.
+- ❌ Bỏ trống câu khó. ✅ Đoán sau khi đã loại trừ.
+
+## 10. Câu hỏi phỏng vấn
+
+Cách làm bài này cũng là cách trả lời câu thiết kế.
+
+> [!question]- "Thiết kế hệ thống upload ảnh" thì bạn bắt đầu thế nào?
+> Hỏi ràng buộc trước: lưu lượng, kích thước file, độ trễ, RTO/RPO, ngân sách, compliance. Sau đó mới đề xuất: client upload thẳng S3 bằng presigned URL, S3 event đưa vào SQS, worker xử lý, CloudFront phục vụ. Nêu trade-off của từng lựa chọn.
+
+## Tham khảo
+
+- [SAA-C03 exam guide](https://docs.aws.amazon.com/aws-certification/latest/solutions-architect-associate-03/solutions-architect-associate-03.html)
+- [Trang chứng chỉ](https://aws.amazon.com/certification/certified-solutions-architect-associate/)
+- [Chính sách trước khi thi](https://aws.amazon.com/certification/policies/before-testing/)
+- [Chính sách sau khi thi](https://aws.amazon.com/certification/policies/after-testing/)
+
+---
+
+[← Cách dùng study pack](./01-how-to-use-this-pack.md) | [Domain và trọng tâm →](./03-domain-weight-and-focus.md)
