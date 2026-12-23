@@ -43,11 +43,12 @@ Nhìn một lần thấy ngay: thời gian nằm ở lời gọi cổng thanh to
 
 ## 2. Truyền context
 
-```text
-traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
-             │  │                                │                │
-          version        trace-id (32 hex)       parent-id (16)  flags (01 = sampled)
+```mermaid
+flowchart LR
+  V["00<br/>version"] --- T["4bf92f35...0e0e4736<br/>trace-id (32 hex)"] --- P["00f067aa0ba902b7<br/>parent-id (16 hex)"] --- F["01<br/>flags: sampled"]
 ```
+
+Header đầy đủ: `traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`
 
 `tracestate` mang dữ liệu riêng của nhà cung cấp. `baggage` mang cặp key/value đi cùng request: không đưa dữ liệu nhạy cảm vào đó vì nó lan tới mọi service, kể cả bên thứ ba.
 

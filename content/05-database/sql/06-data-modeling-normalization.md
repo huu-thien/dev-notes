@@ -123,9 +123,17 @@ Dấu hiệu vi phạm: phải dùng `LIKE '%,5,%'` hoặc tách chuỗi trong q
 
 **3NF**: đạt 2NF và cột không khóa không phụ thuộc **bắc cầu** qua cột không khóa khác.
 
-```text
-❌ orders(id, customer_id, customer_city)      id → customer_id → customer_city
-✅ orders(id, customer_id)   customers(id, city)
+```mermaid
+flowchart TB
+  subgraph X["❌ Phụ thuộc bắc cầu trong một bảng orders"]
+    direction LR
+    A["id"] --> B["customer_id"] --> C["customer_city"]
+  end
+  subgraph Y["✅ Tách thành hai bảng"]
+    direction LR
+    O["orders<br/>id, customer_id"] --> K["customers<br/>id, city"]
+  end
+  X --> Y
 ```
 
 **BCNF** chặt hơn: với mọi phụ thuộc hàm không tầm thường `X → Y`, `X` phải là superkey.

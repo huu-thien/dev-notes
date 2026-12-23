@@ -72,7 +72,7 @@ Chuẩn bị: tường dài (hoặc bảng online như Miro), nhiều giấy not
 ## 5. Ví dụ: quy trình đặt sách
 
 ```mermaid
-flowchart LR
+flowchart TB
     C1["Command: Đặt đơn"] --> E1["Đơn đã đặt"]
     E1 --> P1["Policy: khi đơn đã đặt thì giữ hàng"]
     P1 --> C2["Command: Giữ hàng"]

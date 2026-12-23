@@ -149,12 +149,12 @@ deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart myapp.service
 
 ## 5. Quyền rwx
 
-```text
--rwxr-x---  1  myapp  web  4096  app.sh
-│└┬┘└┬┘└┬┘
-│ u  g  o      u = owner, g = group, o = others
-└ loại: - file, d thư mục, l symlink
+```mermaid
+flowchart LR
+  T["-<br/>loại: file"] --- U["rwx<br/>u: owner"] --- G["r-x<br/>g: group"] --- O["---<br/>o: others"]
 ```
+
+Dòng đầy đủ của `ls -l`: `-rwxr-x---  1  myapp  web  4096  app.sh`. Ký tự đầu là loại: `-` file, `d` thư mục, `l` symlink.
 
 | Bit | Trên file | Trên thư mục |
 |---|---|---|

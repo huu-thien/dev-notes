@@ -193,8 +193,20 @@ Kết quả:
 ## 6. Thứ tự xử lý logic
 
 ```mermaid
-flowchart LR
-    F["FROM, JOIN"] --> W["WHERE"] --> G["GROUP BY"] --> H["HAVING"] --> S["SELECT + window"] --> D["DISTINCT"] --> U["UNION..."] --> O["ORDER BY"] --> L["LIMIT, OFFSET"]
+flowchart TB
+    subgraph A["Lấy và lọc dòng"]
+        direction LR
+        F["FROM, JOIN"] --> W["WHERE"] --> G["GROUP BY"] --> H["HAVING"]
+    end
+    subgraph B["Tính cột và gộp kết quả"]
+        direction LR
+        S["SELECT + window"] --> D["DISTINCT"] --> U["UNION..."]
+    end
+    subgraph C["Sắp xếp và cắt"]
+        direction LR
+        O["ORDER BY"] --> L["LIMIT, OFFSET"]
+    end
+    A --> B --> C
 ```
 
 Đây là thứ tự **ý nghĩa**. Planner được phép chạy theo cách khác miễn là kết quả như nhau, ví dụ lọc sớm bằng index.

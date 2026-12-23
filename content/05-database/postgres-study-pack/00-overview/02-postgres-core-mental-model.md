@@ -59,10 +59,17 @@ Một backend process (riêng cho connection của bạn) làm toàn bộ các b
 
 Bảng `orders` là tập hợp **page** 8 KB. Mỗi page chứa các **tuple** (phiên bản vật lý của row).
 
-```text
-Page 0 (8 KB): header | line pointers →        ← tuples
-Page 1 (8 KB): header | line pointers →        ← tuples
-...
+```mermaid
+flowchart TB
+  subgraph P0["Page 0 (8 KB)"]
+    direction LR
+    H0["header"] --- L0["line pointers<br/>lớn dần về sau"] --- F0["vùng trống"] --- T0["tuples<br/>lớn dần về trước"]
+  end
+  subgraph P1["Page 1 (8 KB)"]
+    direction LR
+    H1["header"] --- L1["line pointers"] --- F1["vùng trống"] --- T1["tuples"]
+  end
+  P0 ~~~ P1
 ```
 
 Vị trí vật lý của một tuple là `ctid = (số page, số line pointer)`. Nó **thay đổi** khi row được update. Mỗi tuple header có `xmin` (XID tạo ra) và `xmax` (XID xoá hoặc thay thế, hoặc khoá row).

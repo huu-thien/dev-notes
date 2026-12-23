@@ -36,10 +36,12 @@ API key **không** định danh người dùng cuối. Đừng nhúng key bí m�
 
 ## 2. Thiết kế API key
 
-```txt
-sk_live_3f9a1c2b7d4e_<32 byte ngẫu nhiên>
-└ prefix ┘└ key id ┘ └ secret ┘
+```mermaid
+flowchart LR
+  P["sk_live<br/>prefix"] --- K["3f9a1c2b7d4e<br/>key id"] --- S["32 byte ngẫu nhiên<br/>secret"]
 ```
+
+Ghép lại: `sk_live_3f9a1c2b7d4e_<32 byte ngẫu nhiên>`
 
 Prefix giúp nhận ra loại và môi trường, và cho công cụ **secret scanning** phát hiện key bị commit. `key id` để tra DB và hiện trên UI, không phải bí mật.
 

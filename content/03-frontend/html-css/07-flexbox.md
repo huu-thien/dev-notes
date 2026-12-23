@@ -21,13 +21,16 @@ status: done
 
 ## 1. Trục và thuật ngữ
 
-```
-flex-direction: row
-main-start ──────────── main axis ────────────▶ main-end
- cross-start  ┌──────┐ ┌──────┐ ┌──────┐
-     │        │ item │ │ item │ │ item │
-     ▼        └──────┘ └──────┘ └──────┘
- cross-end
+```mermaid
+flowchart TB
+  CS["cross-start"]
+  subgraph F["flex-direction: row"]
+    direction LR
+    MS(["main-start"]) --> I1["item"] --> I2["item"] --> I3["item"] -->|main axis| ME(["main-end"])
+  end
+  CE["cross-end"]
+  CS -->|cross axis| F
+  F --> CE
 ```
 
 | Thuật ngữ | Nghĩa |

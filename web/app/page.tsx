@@ -1,6 +1,7 @@
-import { ArrowRight, Boxes, GraduationCap, Timer } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import type { CSSProperties } from 'react';
+import CourseCards from '@/components/cert/CourseCards';
 import HeroArt from '@/components/HeroArt';
 import { TOPICS } from '@/components/topics';
 import { COURSES } from '@/lib/cert/courses';
@@ -44,20 +45,11 @@ export default function Home() {
         <HeroArt items={topics} />
       </section>
 
-      {Object.values(COURSES).map((c) => (
-        <Link key={c.id} href={`/certification/${c.id}/`} className={`feature ${c.id}`}>
-          <span className="feature-icon"><GraduationCap size={28} /></span>
-          <span className="feature-body">
-            <b>{c.title} {c.accent}: lộ trình 3D &amp; thi thử</b>
-            <span className="feature-chips">
-              <i><Boxes size={13} /> {c.roadmap.length} chặng, sa bàn 3D</i>
-              <i><GraduationCap size={13} /> Quiz từng chặng</i>
-              <i><Timer size={13} /> Thi thử {c.exam.length} câu</i>
-            </span>
-          </span>
-          <ArrowRight className="feature-arrow" size={22} />
-        </Link>
-      ))}
+      <h2>Luyện thi chứng chỉ</h2>
+      <CourseCards courses={Object.values(COURSES).map((c) => ({
+        id: c.id, code: c.code, title: `${c.title} ${c.accent}`, flat: c.flat, exam: c.exam.length,
+        stages: c.roadmap.map((r) => ({ id: r.id, lessons: c.stages[r.id]?.lessons.length ?? 0 })),
+      }))} />
 
       <h2 id="chu-de">Chủ đề</h2>
       <div className="cards">

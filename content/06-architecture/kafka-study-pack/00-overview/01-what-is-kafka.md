@@ -53,14 +53,27 @@ Producer chỉ biết topic, không biết ai đọc. Hai consumer group đọc 
 
 Bên trong topic:
 
-```text
-Topic "orders", 3 partition
-
-  Partition 0  [0][1][2][3][4]     ──► billing consumer 1
-  Partition 1  [0][1][2][3]        ──► billing consumer 2
-  Partition 2  [0][1][2][3][4][5]  ──► billing consumer 3
-
-  Group analytics-service chỉ có 1 instance: instance đó đọc cả 3 partition.
+```mermaid
+flowchart LR
+  subgraph T["Topic orders"]
+    P0["Partition 0<br/>offset 0 đến 4"]
+    P1["Partition 1<br/>offset 0 đến 3"]
+    P2["Partition 2<br/>offset 0 đến 5"]
+  end
+  subgraph G1["Group billing: 3 instance"]
+    C1["billing consumer 1"]
+    C2["billing consumer 2"]
+    C3["billing consumer 3"]
+  end
+  subgraph G2["Group analytics-service: 1 instance"]
+    A1["đọc cả 3 partition"]
+  end
+  P0 --> C1
+  P1 --> C2
+  P2 --> C3
+  P0 -.-> A1
+  P1 -.-> A1
+  P2 -.-> A1
 ```
 
 1. **Producer chỉ append.** Đây là khác biệt lớn với RPC: hai đầu không biết nhau.
@@ -73,12 +86,9 @@ Topic "orders", 3 partition
 
 Nếu rút Kafka về một ý: **một chuỗi bản ghi bất biến, có thứ tự, đánh số bằng offset, chỉ ghi thêm vào cuối.**
 
-```text
-offset:   0     1     2     3     4     5     6
-         [m0]  [m1]  [m2]  [m3]  [m4]  [m5]  [m6]  ◄── ghi mới nối vào đây
-                      ▲                       ▲
-                 group A đang ở 2        group B đang ở 6
-                 (đang đuổi theo)        (gần real-time)
+```mermaid
+flowchart LR
+  P["offset 0, 1<br/>đã đọc xong"] --- A["offset 2<br/>group A đang ở đây<br/>(đang đuổi theo)"] --- M["offset 3, 4, 5"] --- B["offset 6<br/>group B đang ở đây<br/>(gần real-time)"] --> W["ghi mới<br/>nối vào đây"]
 ```
 
 Vì sao ý này quan trọng:

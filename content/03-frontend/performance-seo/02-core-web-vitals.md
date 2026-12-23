@@ -65,11 +65,9 @@ flowchart LR
 
 **Interaction to Next Paint**: độ trễ từ lúc người dùng click, tap, nhấn phím tới **frame kế tiếp được vẽ**. Tính trên **cả vòng đời trang**, lấy gần như tương tác tệ nhất (bỏ qua một giá trị cao nhất cho mỗi 50 tương tác). Cuộn, hover, zoom không tính.
 
-```
- click                                               frame mới
-  │◄── input delay ──►│◄── processing ──►│◄── presentation ──►│
-  │ main thread bận   │ event handler    │ style, layout,     │
-  │ việc khác         │ chạy             │ paint              │
+```mermaid
+flowchart LR
+  C(["click"]) --> I["input delay<br/>main thread bận việc khác"] --> P["processing<br/>event handler chạy"] --> R["presentation<br/>style, layout, paint"] --> F(["frame mới"])
 ```
 
 | Phần | Cách giảm |

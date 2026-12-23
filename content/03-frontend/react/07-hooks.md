@@ -34,10 +34,19 @@ Với class, logic của một tính năng bị xé ra nhiều lifecycle method,
 
 Vì sao: React không biết tên biến của bạn. Nó lưu state của một component thành danh sách và ghép theo thứ tự gọi.
 
-```text
-Lần render 1:  useState → ô 0 | useState → ô 1 | useEffect → ô 2
-Lần render 2 (bỏ qua hook đầu vì if):
-               useState → ô 0 (nhận nhầm state của hook thứ hai!)
+```mermaid
+flowchart TB
+  subgraph L1["Lần render 1"]
+    direction LR
+    A1["useState (hook 1)"] --> A0["ô 0"]
+    B1["useState (hook 2)"] --> B0["ô 1"]
+    C1["useEffect"] --> C0["ô 2"]
+  end
+  subgraph L2["Lần render 2: hook 1 bị if bỏ qua"]
+    direction LR
+    B2["useState (hook 2)"] -->|nhận nhầm state| D0["ô 0"]
+  end
+  L1 --> L2
 ```
 
 ```jsx

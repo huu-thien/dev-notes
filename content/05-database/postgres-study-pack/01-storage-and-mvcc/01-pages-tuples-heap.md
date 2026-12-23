@@ -45,16 +45,12 @@ Heap **không có thứ tự**. Insert vào bất cứ page nào còn chỗ. Kh�
 
 ## 2. Cấu trúc một page
 
-```text
-┌──────────────────────────────────────────────┐
-│ Page header (24 byte)                        │
-│ lp1 lp2 lp3 ...   →  (mỗi cái 4 byte)        │
-│                    lower                     │
-│               vùng trống                     │
-│                    upper                     │
-│                  ← tuple3  tuple2  tuple1    │
-│ special space (index dùng, heap để trống)    │
-└──────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  H["Page header (24 byte)"] --- L["lp1, lp2, lp3...<br/>mỗi cái 4 byte, thêm dần xuống dưới"]
+  L ---|lower| F["vùng trống"]
+  F ---|upper| T["tuple3, tuple2, tuple1<br/>thêm dần lên trên"]
+  T --- S["special space<br/>index dùng, heap để trống"]
 ```
 
 Xem thật bằng `pageinspect`:

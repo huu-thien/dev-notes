@@ -84,7 +84,7 @@ Trong lúc đợi, partition đứng yên, thứ tự được giữ. Giới h�
 ## 4. Retry topic và DLQ
 
 ```mermaid
-flowchart LR
+flowchart TB
     Main["payments"] --> C["Consumer chính"]
     C -- "lỗi tạm thời" --> R1["payments.retry.30s"]
     R1 --> C1["Consumer retry 30s"]

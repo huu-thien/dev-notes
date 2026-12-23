@@ -1,0 +1,286 @@
+---
+title: "Fault Tolerance: chịu lỗi mà người dùng không nhận ra"
+status: done
+---
+
+# Fault Tolerance: chịu lỗi mà người dùng không nhận ra
+
+> [!summary]
+> HA chấp nhận gián đoạn ngắn rồi tự hồi phục. Fault tolerance đòi hỏi không có gián đoạn đáng kể, nên phần dự phòng phải **đang chạy sẵn** chứ không phải sẽ được dựng lên. Với phần không thể nhân đôi, mục tiêu là giữ cho lỗi không lan ra: queue, timeout, idempotency, và cho phép tính năng phụ hỏng riêng.
+
+## Mục lục
+
+- [Khác HA ở đâu](#khác-ha-ở-đâu)
+- [Đủ công suất trước khi cần](#đủ-công-suất-trước-khi-cần)
+- [Lỗi lan như thế nào](#lỗi-lan-như-thế-nào)
+- [Làm hai lần mà như một](#làm-hai-lần-mà-như-một)
+- [Message không xử lý được](#message-không-xử-lý-được)
+- [Phục hồi cũng nguy hiểm](#phục-hồi-cũng-nguy-hiểm)
+- [Cái giá](#cái-giá)
+- [Tình huống](#tình-huống)
+- [Câu hỏi phỏng vấn](#câu-hỏi-phỏng-vấn)
+- [Tham khảo](#tham-khảo)
+
+## Khác HA ở đâu
+
+| | High Availability | Fault Tolerance |
+|---|---|---|
+| Khi một thành phần lỗi | Gián đoạn ngắn rồi tự phục hồi | Không gián đoạn đáng kể |
+| Kiểu dự phòng | Có thể chờ (standby) hoặc dựng thêm | Chạy sẵn, đang nhận tải (active-active) |
+| Ví dụ | RDS Multi-AZ failover | Nhiều target sau ALB đủ tải khi mất một AZ |
+| Chi phí | Vừa | Cao |
+
+Ranh giới trong thực tế là một dải liên tục. Kể cả active-active, request đang xử lý trên máy vừa chết vẫn hỏng, nên client cần retry.
+
+## Đủ công suất trước khi cần
+
+**Static stability** nghĩa là khi sự cố xảy ra, hệ thống tiếp tục chạy bằng những gì **đã có**, không cần tạo tài nguyên mới. Tạo instance là thao tác **control plane**, đúng lúc sự cố lớn nó có thể chậm hoặc lỗi, và mọi người khác cũng đang xin capacity.
+
+Cần 4 instance để chịu tải đỉnh, muốn mất một AZ vẫn đủ 4:
+
+| Số AZ | Instance mỗi AZ | Tổng chạy sẵn | Dư so với nhu cầu |
+|---|---|---|---|
+| 2 | 4 | 8 | 100% |
+| 3 | 2 | 6 | 50% |
+| 4 (nếu Region có) | 2 (làm tròn lên) | 8 | 100% |
+
+Công thức: mỗi AZ cần `ceil(nhu cầu / (số AZ - 1))`. Ba AZ thường là điểm cân bằng tốt. Nếu đề viết "minimum 4 instances must be running even if one AZ fails, with 3 AZs", đáp án là 2 instance mỗi AZ, tổng 6.
+
+```mermaid
+flowchart LR
+    subgraph Before["Bình thường"]
+        A1["AZ a: 2"]
+        B1["AZ b: 2"]
+        C1["AZ c: 2"]
+    end
+    subgraph After["AZ a lỗi, chưa cần scale"]
+        B2["AZ b: 2"]
+        C2["AZ c: 2"]
+    end
+    Before -->|"mất AZ a"| After
+```
+
+Cách làm này còn có lợi ích ít nói tới: bình thường hệ thống chạy ở mức tải thấp hơn, nên latency ổn định hơn và chịu được đợt tăng nhỏ. Kiểm tra bằng con số: ba AZ thì CPU lúc cao điểm không nên quá khoảng 60%, vì mất một AZ thì tải mỗi máy còn lại tăng 1,5 lần.
+
+| Tầng | Cách dự phòng |
+|---|---|
+| Compute | Nhiều target ở nhiều AZ, đủ capacity sẵn |
+| Database quan hệ | Aurora với replica (storage 6 bản trên 3 AZ) |
+| NoSQL | DynamoDB, nhiều AZ tự động |
+| Object | S3 lưu trên ít nhất 3 AZ (trừ One Zone) |
+| Liên Region | DynamoDB global tables, Aurora Global Database |
+| Kết nối on-premises | Nhiều Direct Connect ở nhiều location, VPN dự phòng |
+
+Aurora vẫn có một writer (dạng single-writer thông thường): writer chết thì có vài chục giây không ghi được. Muốn ghi liên tục qua sự cố, cân nhắc DynamoDB, hoặc Aurora DSQL (database SQL phân tán, serverless), đổi lại phải xét giới hạn tính năng của nó.
+
+## Lỗi lan như thế nào
+
+Dịch vụ gợi ý sản phẩm chậm từ 50 ms lên 30 giây. Nó không quan trọng. Nhưng trang sản phẩm gọi nó đồng bộ và không đặt timeout. Mỗi request giữ một thread 30 giây, 200 thread hết sau vài giây, và trang sản phẩm chết. Trang chủ gọi trang sản phẩm nên cũng chết. ALB thấy health check không trả lời nên rút máy, dồn tải sang các máy khác, và chúng chết nhanh hơn. Một tính năng phụ vừa làm sập cả trang bán hàng.
+
+Mỗi kỹ thuật dưới đây chặn một mắt xích trong chuỗi đó. **Chậm nguy hiểm hơn chết**: dịch vụ chết trả lỗi ngay, dịch vụ chậm giữ tài nguyên của mọi người gọi nó.
+
+### Cho phép phần phụ hỏng
+
+Tính năng phụ lỗi thì ẩn hoặc trả dữ liệu cũ, không làm hỏng luồng chính.
+
+```js
+async function productPage(id) {
+  const product = await getProduct(id); // bắt buộc, lỗi thì trả lỗi
+
+  const recommendations = await fetch(`${RECO_URL}/items/${id}`, {
+    signal: AbortSignal.timeout(300), // tính năng phụ, chờ tối đa 300 ms
+  })
+    .then((r) => (r.ok ? r.json() : []))
+    .catch(() => []);
+
+  return { product, recommendations };
+}
+```
+
+### Tách bằng hàng đợi
+
+Gọi đồng bộ A → B → C nghĩa là C chậm thì A cũng chậm. Đặt **SQS** ở giữa thì A vẫn nhận request khi B đang chết.
+
+```mermaid
+flowchart LR
+    API["API đơn hàng"] --> SNS["SNS topic OrderPlaced"]
+    SNS --> Q1["SQS thanh toán"]
+    SNS --> Q2["SQS email"]
+    SNS --> Q3["SQS phân tích"]
+    Q1 --> W1["Worker thanh toán"]
+    Q2 --> W2["Worker email"]
+    Q3 --> W3["Worker phân tích"]
+    Q1 -.-> D1["DLQ"]
+    Q2 -.-> D2["DLQ"]
+```
+
+SNS fanout sang nhiều queue: mỗi consumer có backlog riêng, worker email chết không ảnh hưởng thanh toán.
+
+Thông số SQS cần biết:
+
+- Message tối đa **1 MiB** (trước đây là 256 KB). Payload lớn hơn: lưu S3, gửi tham chiếu.
+- Retention từ 60 giây tới 14 ngày, mặc định 4 ngày.
+- Visibility timeout mặc định 30 giây, tối đa 12 giờ. Đặt dài hơn thời gian xử lý, nếu không message bị giao lại khi đang làm dở.
+- Standard queue giao **at-least-once**, có thể trùng và không giữ thứ tự. FIFO queue giữ thứ tự theo message group và chống trùng trong cửa sổ 5 phút.
+
+### Thử lại cho đúng
+
+Retry ngay lập tức từ hàng nghìn client làm dịch vụ đang yếu sập hẳn (retry storm).
+
+```js
+// Exponential backoff + full jitter, có giới hạn số lần
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function withRetry(fn, { attempts = 4, baseMs = 100, capMs = 2000 } = {}) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i === attempts - 1 || !err.retryable) throw err;
+      await sleep(Math.random() * Math.min(capMs, baseMs * 2 ** i));
+    }
+  }
+}
+```
+
+Đi cùng retry:
+
+- **Timeout** cho mọi lời gọi ra ngoài. Không có timeout thì không có retry, chỉ có treo.
+- **Circuit breaker**: lỗi liên tục thì ngừng gọi một lúc, trả fallback.
+- Chỉ retry ở **một tầng**. Ba tầng mỗi tầng 3 lần là tới 27 lần gọi.
+- AWS SDK đã có retry sẵn cho lỗi tạm thời và throttling.
+
+Retry chỉ là một nửa. Khi quá tải thật, phải có bên chịu **từ chối sớm**: trả 429 hoặc 503 ngay cho phần vượt khả năng thì phần còn lại vẫn được phục vụ. Nhận hết rồi làm chậm hết thì tới lúc trả lời, client đã bỏ đi và công sức đó thành vô ích.
+
+### Giới hạn vùng ảnh hưởng
+
+| Kỹ thuật | Ý tưởng |
+|---|---|
+| Bulkhead | Tách pool connection, concurrency, queue cho từng loại việc |
+| Lambda reserved concurrency | Giới hạn một function để nó không ăn hết quota chung |
+| Cell-based architecture | Chia hệ thống thành nhiều bản độc lập, mỗi bản phục vụ một nhóm khách |
+| Shuffle sharding | Mỗi khách dùng một tổ hợp tài nguyên khác nhau, một khách "độc" ít ảnh hưởng khách khác |
+| Tách account, Region | Giới hạn phạm vi ảnh hưởng (blast radius) |
+
+Shuffle sharding đáng hiểu vì nó gần như miễn phí. Có 8 worker, mỗi khách được gán 2. Chia cố định thành 4 cặp thì khách gây lỗi kéo theo 1/4 số khách khác. Gán ngẫu nhiên thì có 28 cặp khác nhau, và chỉ khoảng 1/28 số khách trùng *cả hai* worker. Những khách trùng một worker vẫn còn worker kia.
+
+## Làm hai lần mà như một
+
+Retry và at-least-once nghĩa là cùng một việc có thể tới hai lần. Consumer phải cho cùng kết quả.
+
+```js
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, PutCommand, UpdateCommand, DeleteCommand }
+  from "@aws-sdk/lib-dynamodb";
+
+const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const TableName = process.env.IDEMPOTENCY_TABLE;
+
+export async function once(key, work) {
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    // Chỉ một consumer giành được khóa. Khóa hết hạn thì được giành lại
+    await db.send(new PutCommand({
+      TableName,
+      Item: { pk: key, state: "IN_PROGRESS", expiresAt: now + 120 },
+      ConditionExpression: "attribute_not_exists(pk) OR expiresAt < :now",
+      ExpressionAttributeValues: { ":now": now },
+    }));
+  } catch (err) {
+    if (err.name !== "ConditionalCheckFailedException") throw err;
+    const e = new Error("duplicate or in progress");
+    e.duplicate = true;
+    throw e; // caller đọc lại state để quyết định bỏ qua hay chờ giao lại
+  }
+
+  try {
+    await work();
+  } catch (err) {
+    await db.send(new DeleteCommand({ TableName, Key: { pk: key } }));
+    throw err;
+  }
+
+  await db.send(new UpdateCommand({
+    TableName,
+    Key: { pk: key },
+    UpdateExpression: "SET #s = :done, expiresAt = :exp",
+    ExpressionAttributeNames: { "#s": "state" },
+    ExpressionAttributeValues: { ":done": "DONE", ":exp": now + 86400 },
+  }));
+}
+```
+
+Đoạn trên minh họa ý tưởng. Nếu `state` là `IN_PROGRESS` thì **đừng xóa message**, để nó được giao lại sau. Nếu là `DONE` thì xóa. Khi process chết giữa chừng, khóa hết hạn và việc được làm lại, nên bản thân `work()` cũng nên idempotent (ví dụ gửi idempotency key cho cổng thanh toán). Trong production, **Powertools for AWS Lambda** có sẵn module idempotency.
+
+## Message không xử lý được
+
+- **Redrive policy** của SQS: sau `maxReceiveCount` lần nhận không xóa, message chuyển sang DLQ. Đặt alarm trên số message của DLQ, và dùng redrive để đẩy lại sau khi sửa lỗi.
+- Lambda đọc SQS theo batch. Một message lỗi mặc định làm **cả batch** được giao lại. Bật `ReportBatchItemFailures` để chỉ trả lại message lỗi.
+
+```js
+export const handler = async (event) => {
+  const batchItemFailures = [];
+  for (const record of event.Records) {
+    try {
+      await handle(JSON.parse(record.body));
+    } catch (err) {
+      console.error(record.messageId, err);
+      batchItemFailures.push({ itemIdentifier: record.messageId });
+    }
+  }
+  return { batchItemFailures };
+};
+```
+
+- Lambda gọi **bất đồng bộ** tự retry 2 lần với lỗi function. Cấu hình on-failure destination hoặc DLQ để không mất event.
+
+Queue không giữ việc mãi. Consumer chết lâu hơn retention thì việc mất. Alarm trên `ApproximateAgeOfOldestMessage`, và đặt retention đủ dài để qua được một kỳ nghỉ lễ.
+
+## Phục hồi cũng nguy hiểm
+
+Dịch vụ sống lại sau một giờ và nhận cùng lúc: tải bình thường, tồn đọng một giờ, và retry của mọi client. Nó lại sập. Cần giới hạn concurrency khi xử lý tồn đọng, ưu tiên việc mới nếu việc cũ đã hết ý nghĩa, và nạp ấm cache trước khi mở toàn bộ traffic.
+
+## Cái giá
+
+| Yếu tố | Đánh đổi |
+|---|---|
+| Static stability | Trả tiền cho capacity nhàn rỗi |
+| Bất đồng bộ qua queue | Eventual consistency, khó debug hơn, cần theo dõi backlog |
+| Active-active đa Region | Phải giải quyết xung đột ghi, chi phí cao |
+| Suy giảm mềm | Thêm nhánh code phải test |
+
+## Tình huống
+
+**Tình huống:** Cần tối thiểu 6 instance phục vụ ngay cả khi một AZ lỗi, Region dùng 3 AZ, chi phí thấp nhất.
+**Đáp án đúng:** Mỗi AZ 3 instance, tổng 9.
+**Vì sao:** Mất một AZ còn 6. Dùng 2 AZ sẽ phải chạy 12.
+
+**Tình huống:** API nhận đơn hàng gọi đồng bộ sang hệ thống kho. Kho bảo trì thì khách không đặt được hàng.
+**Đáp án đúng:** Ghi đơn rồi đẩy message vào SQS, worker đồng bộ sang kho. DLQ cho đơn lỗi.
+**Vì sao:** Kho chết chỉ làm backlog tăng, không làm đứt luồng đặt hàng.
+
+**Tình huống:** Lambda xử lý thanh toán từ SQS Standard, thỉnh thoảng khách bị trừ tiền hai lần.
+**Đáp án đúng:** Làm consumer idempotent (lưu khóa giao dịch bằng conditional write), xét FIFO nếu cần thứ tự.
+**Vì sao:** At-least-once là hành vi đúng của Standard queue, sửa ở consumer mới bền.
+
+## Câu hỏi phỏng vấn
+
+> [!question]- Static stability là gì, cho ví dụ?
+> Hệ thống chịu lỗi mà không cần thay đổi cấu hình hay tạo tài nguyên lúc sự cố. Ví dụ chạy sẵn 150% capacity trên 3 AZ, mất một AZ vẫn đủ 100%. Đổi lại trả tiền cho phần dư.
+
+> [!question]- Exactly-once có đạt được không?
+> Ở tầng giao message trong hệ phân tán thì không nên giả định. Thực tế dùng at-least-once cộng xử lý idempotent để đạt hiệu ứng "đúng một lần": khóa idempotency, unique constraint, conditional write.
+
+> [!question]- Khi nào không nên retry?
+> Lỗi do dữ liệu sai (4xx trừ 429), thao tác không idempotent mà không có idempotency key, hoặc khi hạ nguồn đang quá tải và bạn đã hết retry budget.
+
+> [!question]- Circuit breaker khác retry thế nào?
+> Retry hy vọng lần sau được. Circuit breaker thừa nhận đang hỏng, ngừng gọi một thời gian để fail nhanh và cho dịch vụ kia thở.
+
+## Tham khảo
+
+- [Static stability using Availability Zones](https://aws.amazon.com/builders-library/static-stability-using-availability-zones/)
+- [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)
+- [Amazon SQS dead-letter queues](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html)
+- [Using Lambda with Amazon SQS](https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html)
+- [Well-Architected: Reliability Pillar](https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html)

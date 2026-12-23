@@ -36,17 +36,17 @@ export interface Lesson {
   /** Markdown, hỗ trợ bảng GFM. */
   body: string;
   /** Khối được làm nổi trong bài này (rỗng = tất cả). */
-  focus: string[];
+  focus?: string[];
   /** Khối chỉ xuất hiện trên sa bàn ở bài này và các bài sau (id). */
-  adds: string[];
-  flows: Flow[];
+  adds?: string[];
+  flows?: Flow[];
 }
 
 export interface ScenarioStep {
   label: string;
   /** Khối bị hỏng hoặc bị gỡ ở trạng thái này. */
-  failed: string[];
-  flows: Flow[];
+  failed?: string[];
+  flows?: Flow[];
   explanation: string;
 }
 
@@ -75,8 +75,8 @@ export interface Stage {
   id: string;
   title: string;
   summary: string;
-  /** Toàn bộ khối của sa bàn. */
-  nodes: SceneNode[];
+  /** Toàn bộ khối của sa bàn. Bỏ trống: khoá không có 3D, trang chỉ gồm phần đọc. */
+  nodes?: SceneNode[];
   lessons: Lesson[];
   scenarios: Scenario[];
   quiz: Question[];

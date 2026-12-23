@@ -205,11 +205,9 @@ Những thứ có thể phá thứ tự:
 
 ## 8. Offset
 
-```text
-partition 0:
-  [ đã bị xóa ][ 120 ... 180 ... 195 ... 200 ]→ ghi tiếp
-                 ↑        ↑        ↑      ↑
-         log start   committed     HW    LEO
+```mermaid
+flowchart LR
+  X["đã bị xóa"] --- A["120<br/>log start"] --- B["180<br/>committed"] --- C["195<br/>HW"] --- E["200<br/>LEO"] --> N["ghi tiếp"]
 ```
 
 | Khái niệm | Ý nghĩa |

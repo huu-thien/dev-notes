@@ -1,3 +1,4 @@
+import { ChevronLeft } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -17,8 +18,8 @@ export default async function ExamPage({ params }: Props) {
   const course = COURSES[(await params).course];
   if (!course) notFound();
   return (
-    <div className="cert-page narrow">
-      <p className="meta"><Link href={`/certification/${course.id}/`}>← Lộ trình {course.short}</Link></p>
+    <div className="cert-page narrow" data-course={course.id}>
+      <Link href={`/certification/${course.id}/`} className="back"><ChevronLeft size={15} /> Lộ trình {course.short}</Link>
       <h1>Thi thử {course.code}</h1>
       <Exam courseId={course.id} questions={course.exam} />
     </div>

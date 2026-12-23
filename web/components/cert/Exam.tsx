@@ -45,6 +45,7 @@ export default function Exam({ courseId, questions }: { courseId: string; questi
   }, [draft?.endsAt, submit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ready) return null;
+  if (questions.length === 0) return <div className="panel"><p>Đề thi của khoá này đang được soạn, quay lại sau nhé.</p></div>;
 
   const patch = (fn: (d: ExamDraft) => ExamDraft) => update((p) => (p.draft ? { ...p, draft: fn(p.draft) } : p));
   const start = () => {

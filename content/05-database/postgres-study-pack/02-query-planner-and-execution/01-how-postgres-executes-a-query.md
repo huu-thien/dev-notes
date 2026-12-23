@@ -73,12 +73,12 @@ PostgreSQL **không có hint** trong core. Muốn đổi plan thì đổi đầu
 
 Plan là một cây. Node gốc xin một row, yêu cầu truyền xuống lá (mô hình **Volcano**).
 
-```text
-Limit
-└─ Sort                  ← phải đọc HẾT con mới trả được row đầu
-   └─ Nested Loop        ← trả row ngay khi ghép được
-      ├─ Scan orders
-      └─ Scan order_items (chạy lại mỗi row ngoài)
+```mermaid
+flowchart BT
+  O["Scan orders"] --> N["Nested Loop<br/>trả row ngay khi ghép được"]
+  I["Scan order_items<br/>chạy lại mỗi row ngoài"] --> N
+  N --> S["Sort<br/>phải đọc hết con mới trả được row đầu"]
+  S --> L["Limit"]
 ```
 
 | Node trả row ngay | Node phải gom hết trước (blocking) |

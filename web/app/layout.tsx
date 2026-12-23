@@ -18,7 +18,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body>
+      {/* Extension trình duyệt (vd. Grammarly) chèn thuộc tính vào body trước khi hydrate */}
+      <body suppressHydrationWarning>
         <Shell>{children}</Shell>
       </body>
     </html>

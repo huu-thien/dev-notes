@@ -74,9 +74,17 @@ Worker chết thì task của nó được **rebalance** sang worker còn lại.
 ## 3. Converter và SMT
 
 ```mermaid
-flowchart LR
-    S["Nguồn"] --> SC["Source task"] --> T1["SMT"] --> CV1["Converter: serialize"] --> K["Topic"]
-    K --> CV2["Converter: deserialize"] --> T2["SMT"] --> SK["Sink task"] --> D["Đích"]
+flowchart TB
+    subgraph SRC["Source connector"]
+        direction LR
+        S["Nguồn"] --> SC["Source task"] --> T1["SMT"] --> CV1["Converter: serialize"]
+    end
+    K["Topic"]
+    subgraph SNK["Sink connector"]
+        direction LR
+        CV2["Converter: deserialize"] --> T2["SMT"] --> SK["Sink task"] --> D["Đích"]
+    end
+    SRC --> K --> SNK
 ```
 
 **Converter** quyết định định dạng bytes trên topic, độc lập với connector:

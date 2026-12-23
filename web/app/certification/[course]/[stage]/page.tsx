@@ -1,6 +1,8 @@
+import { ChevronLeft } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import StageRail from '@/components/cert/StageRail';
 import StageView from '@/components/cert/StageView';
 import { COURSES } from '@/lib/cert/courses';
 
@@ -25,17 +27,23 @@ export default async function StagePage({ params }: Props) {
   const prev = course.roadmap[index - 1];
   const next = course.roadmap[index + 1];
   return (
-    <div className="cert-page">
-      <p className="meta"><Link href={`${base}/`}>← Lộ trình {course.short}</Link> · Chặng {index + 1}/{course.roadmap.length}</p>
-      <h1>{stage.title}</h1>
-      <p className="lead">{stage.summary}</p>
+    <div className="cert-page" data-course={course.id}>
+      <header className="stage-head">
+        <div className="stage-nav">
+          <Link href={`${base}/`} className="back"><ChevronLeft size={15} /> Lộ trình {course.short}</Link>
+          <StageRail courseId={course.id} current={stage.id}
+            items={course.roadmap.map((r) => ({ id: r.id, title: r.title, ready: r.ready, lessons: course.stages[r.id]?.lessons.length ?? 0 }))} />
+        </div>
+        <h1>{stage.title}</h1>
+        <p className="lead">{stage.summary}</p>
+      </header>
       {/* key: đổi chặng thì làm mới toàn bộ trạng thái bài học, kịch bản, câu hỏi. */}
       <StageView key={`${course.id}/${stage.id}`} courseId={course.id} stage={stage} />
-      <nav className="pager">
-        {prev?.ready ? <Link className="btn" href={`${base}/${prev.id}/`}>← {prev.title}</Link> : <span />}
+      <nav className="stage-pager" aria-label="Chặng trước và sau">
+        {prev?.ready ? <Link href={`${base}/${prev.id}/`}><small>Chặng trước</small>{prev.title}</Link> : <span />}
         {next?.ready
-          ? <Link className="btn" href={`${base}/${next.id}/`}>{next.title} →</Link>
-          : <Link className="btn" href={`${base}/exam/`}>Thi thử →</Link>}
+          ? <Link className="next" href={`${base}/${next.id}/`}><small>Chặng sau</small>{next.title}</Link>
+          : <Link className="next" href={`${base}/exam/`}><small>Hết chặng</small>Thi thử {course.code}</Link>}
       </nav>
     </div>
   );

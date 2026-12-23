@@ -24,14 +24,15 @@ status: done
 
 ## 1. Bốn lớp của hộp
 
-```
-┌──────────────── margin (trong suốt) ────────────────┐
-│  ┌──────────────── border ───────────────────────┐  │
-│  │  ┌──────────── padding (có màu nền) ────────┐ │  │
-│  │  │            content (width × height)      │ │  │
-│  │  └──────────────────────────────────────────┘ │  │
-│  └───────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph M["margin (trong suốt)"]
+    subgraph B["border"]
+      subgraph P["padding (có màu nền)"]
+        C["content<br/>width × height"]
+      end
+    end
+  end
 ```
 
 | Lớp | Là gì | Property |

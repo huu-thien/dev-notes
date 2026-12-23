@@ -127,14 +127,11 @@ Không có bố cục "chính thức" bắt buộc; hướng dẫn chính thức
 
 Tư tưởng: **phụ thuộc đi vào trong**, core không phụ thuộc framework hay database.
 
-```
-Handler (HTTP)        →  chuyển request/response
-   ↓
-Service (nghiệp vụ)   →  quy tắc, không biết HTTP hay SQL
-   ↓  qua interface
-Repository (dữ liệu)  →  SQL, cache
-   ↓
-Database
+```mermaid
+flowchart TB
+  H["Handler (HTTP)<br/>chuyển request, response"] --> S["Service (nghiệp vụ)<br/>không biết HTTP hay SQL"]
+  S -->|qua interface| R["Repository (dữ liệu)<br/>SQL, cache"]
+  R --> DB[(Database)]
 ```
 
 Luồng **gọi** đi từ trên xuống, nhưng phụ thuộc **mã nguồn** của repository lại trỏ ngược vào core (dependency inversion):

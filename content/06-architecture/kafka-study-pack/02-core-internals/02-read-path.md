@@ -78,11 +78,9 @@ Chi phí định vị một offset gần như không phụ thuộc kích thướ
 
 ## 4. Các mốc offset và lag
 
-```text
-offset:   0 ....... 40 ........ 70 ........ 90 ....... 100
-                     ^           ^           ^           ^
-              committed      position        HW         LEO
-              (đã lưu)     (sẽ fetch)   (đọc được tới)  (leader đã ghi)
+```mermaid
+flowchart LR
+  Z["0"] --- A["40: committed<br/>đã lưu"] --- B["70: position<br/>sẽ fetch"] --- C["90: HW<br/>đọc được tới"] --- E["100: LEO<br/>leader đã ghi"]
 ```
 
 | Mốc | Nghĩa | Nằm ở |

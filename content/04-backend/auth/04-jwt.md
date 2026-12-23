@@ -26,10 +26,12 @@ status: done
 
 ## 1. Cấu trúc
 
-```txt
-eyJhbGciOiJIUzI1NiIsInR5cCI6ImF0K2p3dCJ9 . eyJzdWIiOiJ1MSJ9 . 3n0…
-└──────────── header (base64url) ────────┘   └── payload ───┘   └ signature
+```mermaid
+flowchart LR
+  H["header (base64url)<br/>eyJhbGciOiJI..."] ---|dấu chấm| P["payload (base64url)<br/>eyJzdWIiOiJ1MSJ9"] ---|dấu chấm| S["signature<br/>3n0..."]
 ```
+
+Token đầy đủ: `eyJhbGciOiJIUzI1NiIsInR5cCI6ImF0K2p3dCJ9.eyJzdWIiOiJ1MSJ9.3n0…`
 
 | Phần | Nội dung | Ai đọc được |
 |---|---|---|

@@ -58,13 +58,22 @@ Một partition có một HW nhưng nhiều committed offset, mỗi group một 
 
 ### 1.2 Consumer group
 
-```text
-Topic orders (3 partition), group order-service
-
-  Partition 0 ──► Consumer 1
-  Partition 1 ──► Consumer 2
-  Partition 2 ──► Consumer 3
-                  Consumer 4: không có partition, đứng chờ (dự phòng)
+```mermaid
+flowchart LR
+  subgraph T["Topic orders"]
+    P0["Partition 0"]
+    P1["Partition 1"]
+    P2["Partition 2"]
+  end
+  subgraph G["Group order-service"]
+    C1["Consumer 1"]
+    C2["Consumer 2"]
+    C3["Consumer 3"]
+    C4["Consumer 4<br/>không có partition, đứng chờ"]
+  end
+  P0 --> C1
+  P1 --> C2
+  P2 --> C3
 ```
 
 Với consumer group, số consumer **có việc làm** tối đa bằng số partition. Việc gán không cố định: thành viên vào ra thì rebalance. Share group (4.2+) không bị giới hạn này nhưng cũng không giữ thứ tự xử lý như vậy.

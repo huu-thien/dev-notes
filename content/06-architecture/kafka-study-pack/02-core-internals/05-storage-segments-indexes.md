@@ -75,11 +75,21 @@ Từ 4.0, `segment.bytes` tối thiểu là 1 MiB.
 
 Index **thưa**: cứ khoảng `index.interval.bytes` (4 KiB) dữ liệu thì thêm một mốc, không phải mỗi record một mục.
 
-```text
-index                 log
-offset 13 -> 7292     byte 7292:  batch 7..13
-offset 20 -> 14584    byte 14584: batch 14..20
-offset 27 -> 21876    ...
+```mermaid
+flowchart LR
+  subgraph I["index"]
+    I1["offset 13"]
+    I2["offset 20"]
+    I3["offset 27"]
+  end
+  subgraph L["log"]
+    L1["byte 7292<br/>batch 7..13"]
+    L2["byte 14584<br/>batch 14..20"]
+    L3["byte 21876<br/>batch tiếp theo"]
+  end
+  I1 --> L1
+  I2 --> L2
+  I3 --> L3
 ```
 
 Tìm offset 23: binary search được mốc `20 -> 14584`, quét tới batch chứa 23. Index được memory-map nên tra rất rẻ, và chi phí không tăng theo kích thước log.

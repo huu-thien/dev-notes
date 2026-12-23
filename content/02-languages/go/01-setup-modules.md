@@ -161,12 +161,16 @@ tool golang.org/x/tools/cmd/stringer
 
 `go.sum` chứa hash của nội dung module để phát hiện bị tráo đổi. Version được chọn đã xác định bởi `go.mod` theo thuật toán **Minimal Version Selection (MVS)**: lấy version **cao nhất trong số các version tối thiểu được yêu cầu**, không tự nhảy lên bản mới nhất.
 
+```mermaid
+flowchart LR
+  App --> A["A v1.2"]
+  App --> B["B v1.0"]
+  A -->|cần| C3["C v1.3"]
+  B -->|cần| C5["C v1.5<br/>được chọn"]
+  C9["C v1.9<br/>đã phát hành, không dùng"]
 ```
-App   require A v1.2, B v1.0
-A     require C v1.3
-B     require C v1.5
-→ build dùng C v1.5 (dù C v1.9 đã phát hành)
-```
+
+→ Build dùng C v1.5, dù C v1.9 đã phát hành.
 
 So với npm: không có range `^1.2.0`, không có hai bản minor của cùng một module trong một build, kết quả build lặp lại được mà không cần lock file.
 

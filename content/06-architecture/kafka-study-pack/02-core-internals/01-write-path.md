@@ -30,7 +30,7 @@ status: done
 ## 1. Toàn cảnh
 
 ```mermaid
-flowchart LR
+flowchart TB
     A["send()"] --> S["Serializer"]
     S --> P["Partitioner"]
     P --> B["Record accumulator<br/>batch theo partition"]

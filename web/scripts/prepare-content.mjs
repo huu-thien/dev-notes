@@ -36,7 +36,7 @@ const NAMES = {
   linux: 'Linux', networking: 'Networking', 'ci-cd': 'CI/CD', terraform: 'Terraform', monitoring: 'Monitoring', 'application-architecture': 'Kiến trúc ứng dụng', microservices: 'Microservices', 'api-design': 'API design', logging: 'Logging & Observability', nodejs: 'Node.js', auth: 'Authentication', streams: 'Stream', general: 'Tổng quan', sql: 'SQL', mongodb: 'MongoDB',
   redis: 'Redis', ddd: 'Domain-Driven Design', kafka: 'Kafka', mqtt: 'MQTT', diagram: 'Diagram', docker: 'Docker',
   kubernetes: 'Kubernetes', nginx: 'Nginx', ftps: 'FTPS', aws: 'AWS', 'kafka-study-pack': 'Kafka chuyên sâu',
-  'postgres-study-pack': 'PostgreSQL chuyên sâu', 'aws-saa-study-pack': 'AWS SAA-C03', 'sql-practice-queries': 'Bài tập SQL',
+  'postgres-study-pack': 'PostgreSQL chuyên sâu', 'sql-practice-queries': 'Bài tập SQL',
 };
 const pretty = (d) => NAMES[d] ?? d.replace(/^\d+[-. ]+/, '').replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
@@ -96,28 +96,15 @@ for (const p of pages.filter((x) => !x.hidden)) {
   level.push({ title: p.title, slug: p.slug, done: p.done });
 }
 
-// Mục Certification gom theo khoá: mỗi khoá chứa trang lộ trình (nằm ngoài content/) và tài liệu đọc nếu có.
-const certification = tree.find((n) => n.dir === '08-certification');
-if (certification) {
-  // `dir` phải giữ đúng tên thư mục tài liệu để breadcrumb của bài viết tìm ra tên.
-  const COURSES = [
-    { dir: 'aws-saa-study-pack', title: 'AWS SAA-C03', href: '/certification/aws-saa/' },
-    { dir: 'istqb-ctfl', title: 'ISTQB CTFL v4.0', href: '/certification/istqb-ctfl/' },
-    { dir: 'kafka-ccdak', title: 'Kafka CCDAK', href: '/certification/kafka-ccdak/' },
-  ];
-  const rest = certification.children.filter((n) => !COURSES.some((c) => c.dir === n.dir));
-  certification.children = [
-    ...COURSES.map(({ dir, title, href }) => ({
-      dir,
-      title,
-      children: [
-        { title: 'Lộ trình 3D & thi thử', href },
-        ...(certification.children.find((n) => n.dir === dir)?.children ?? []),
-      ],
-    })),
-    ...rest,
-  ];
-}
+// Mục Certification chỉ có trang lộ trình của từng khoá (nằm ngoài content/). Ghi chú đọc thêm ở đúng chủ đề của nó.
+let certification = tree.find((n) => n.dir === '08-certification');
+if (!certification) tree.push((certification = { dir: '08-certification', title: LABELS['08-certification'], children: [] }));
+certification.children.unshift(
+  { title: 'AWS SAA-C03', href: '/certification/aws-saa/' },
+  { title: 'ISTQB CTFL v4.0', href: '/certification/istqb-ctfl/' },
+  { title: 'Kafka CCDAK', href: '/certification/kafka-ccdak/' },
+  { title: 'TOEIC L&R', href: '/certification/toeic/' },
+);
 
 fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, 'pages.json'), JSON.stringify(pages));

@@ -28,7 +28,7 @@ status: done
 ## 1. Ba khái niệm
 
 ```mermaid
-flowchart LR
+flowchart TB
     C["Commit"] --> CI["CI: build, test, scan"]
     CI --> A["Artifact bất biến"]
     A --> S["Staging"]
@@ -50,15 +50,20 @@ CI không chỉ là "có server chạy test": nhánh sống nhiều tuần thì 
 ## 2. Một pipeline tốt
 
 ```mermaid
-flowchart LR
-    L["Lint, type check"] --> U["Unit test"]
-    U --> I["Integration test"]
-    I --> B["Build image, SBOM"]
-    B --> SC["Scan"]
-    SC --> PU["Push registry theo digest"]
-    PU --> DS["Deploy staging"]
-    DS --> E["Smoke, E2E"]
-    E --> DP["Deploy production"]
+flowchart TB
+    subgraph T["Kiểm tra"]
+        direction LR
+        L["Lint, type check"] --> U["Unit test"] --> I["Integration test"]
+    end
+    subgraph P["Đóng gói"]
+        direction LR
+        B["Build image, SBOM"] --> SC["Scan"] --> PU["Push registry theo digest"]
+    end
+    subgraph D["Triển khai"]
+        direction LR
+        DS["Deploy staging"] --> E["Smoke, E2E"] --> DP["Deploy production"]
+    end
+    T --> P --> D
 ```
 
 | Nguyên tắc | Vì sao |

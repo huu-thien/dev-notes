@@ -26,7 +26,7 @@ status: done
 ## 1. Bức tranh tổng
 
 ```mermaid
-flowchart LR
+flowchart TB
     Req["Request"] --> MW["Middleware"]
     MW --> G["Guard"]
     G --> I1["Interceptor trước"]
