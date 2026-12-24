@@ -11,7 +11,7 @@ status: done
 > - Nhiều thứ từng cần package nay có sẵn: fetch, WebSocket client, test runner, watch, `.env`, glob, TypeScript.
 > - Đọc nhãn **stability** trước khi dùng tính năng mới.
 
-Thông tin tính đến **22/12/2026** (bản mới nhất: 26.15.1 LTS, 27.0.0-alpha).
+Thông tin tính đến **24/12/2026**, đối chiếu `nodejs.org`: bản mới nhất của các dòng là 26.15.1, 24.24.0, 22.24.0 (đều LTS) và 27.0.0-alpha.
 
 ## Mục lục
 
@@ -40,6 +40,10 @@ Thông tin tính đến **22/12/2026** (bản mới nhất: 26.15.1 LTS, 27.0.0-
 - **Active LTS**: sửa lỗi và tính năng được backport chọn lọc.
 - **Maintenance LTS**: chủ yếu vá bảo mật và lỗi nghiêm trọng.
 
+Tại thời điểm trên: 26 là Active LTS, 24 và 22 ở Maintenance. Dự án mới chọn 26; dự án đang ở 22 cần lên kế hoạch vì hết hỗ trợ ngày 30/04/2027. "End-of-life" nghĩa là lỗ hổng phát hiện sau đó không được vá cho dòng đó, dù ứng dụng vẫn chạy bình thường, nên rủi ro không tự lộ ra.
+
+Dòng LTS vẫn có thay đổi: security release có thể đổi hành vi để vá lỗi. Ghim version đầy đủ trong image và nâng có chủ đích, đừng để tag nổi tự trôi.
+
 ## 2. Mô hình phát hành mới
 
 ```mermaid
@@ -56,6 +60,8 @@ flowchart LR
 | Số hiệu | Tăng dần | Theo năm phát hành: 27 ra 2027 |
 | Tổng thời gian hỗ trợ | Khoảng 36 tháng | 36 tháng kể từ bản Current đầu tiên |
 
+Ví dụ một thư viện muốn sẵn sàng cho 27: từ 10/2026 chạy CI thử với alpha để phát hiện breaking change sớm; 04/2027 bản 27 thành Current; 10/2027 thành LTS và lúc đó người dùng mới đưa vào production.
+
 Bản alpha dành cho tác giả thư viện và CI thử tương thích sớm, không dùng cho production. Lịch có thể được điều chỉnh: nguồn chuẩn là `schedule.json` của `nodejs/release`.
 
 ## 3. Mức độ ổn định
@@ -66,6 +72,8 @@ Bản alpha dành cho tác giả thư viện và CI thử tương thích sớm, 
 | 1.0 / 1.1 / 1.2 | Experimental: sơ khai / đang phát triển / release candidate |
 | 2 | Stable |
 | 3 | Legacy: vẫn chạy, không khuyến khích cho code mới |
+
+Experimental nghĩa là API có thể đổi hoặc bị gỡ ở bất kỳ bản nào, kể cả minor của LTS, không theo semver. "Bật mặc định" không đồng nghĩa "stable": nhãn trong tài liệu của từng API mới là căn cứ.
 
 ## 4. Node 26
 
@@ -99,12 +107,14 @@ Thêm trong các bản minor của 26 (đến 26.15), chọn lọc:
 |---|---|---|
 | 26.1 | `crypto.randomUUIDv7()`, `req.signal` ở HTTP server, `node:ffi` | UUIDv7 sắp xếp được theo thời gian |
 | 26.3 | `process.permission.drop`, `Buffer.poolSize` 64 KiB | |
-| 26.4 | `node:vfs` (hệ thống file ảo) | Experimental |
+| 26.4 | `node:vfs` (virtual file system); `closeIdleConnections` đóng cả socket chưa gửi request | `node:vfs` experimental |
 | 26.8 | ZIP trong `node:zlib` | Experimental, xem [bài ZIP](10-web-streams-zip.md#8-zip-api-có-sẵn-của-node) |
-| 26.9 | `node:bench`, Web Workers | Mới, kiểm tra stability |
+| 26.9 | `node:bench`, Web Workers, `node:ffi` bật mặc định | Mới, kiểm tra stability |
 | 26.10 | `util.debounce`, `util.throttle` | Mới, kiểm tra stability |
-| 26.11 | `--process-timeout` | Đang phát triển |
+| 26.11 | `--process-timeout`; `node:sqlite` có tên class mới `Database`, `Statement` | `--process-timeout` đang phát triển |
 | 26.14 | `subprocess.timedOut`, `fs.mkstemp()` | |
+
+Các dòng 22 và 24 cũng nhận backport riêng, nên "từ 26.x" không nói gì về việc dòng cũ có hay không: tra mục History của từng API.
 
 Tính năng minor có thể chưa có trên bản 26 cũ hơn: nếu dùng, ghi `engines` cho đúng.
 
@@ -138,7 +148,7 @@ Tính năng minor có thể chưa có trên bản 26 cũ hơn: nếu dùng, ghi 
 | `better-sqlite3` (nhu cầu nhỏ) | `node:sqlite` (release candidate) |
 | `ws` (chỉ client) | `WebSocket` |
 
-Package vẫn đáng dùng khi bạn cần tính năng vượt mức cơ bản.
+Package vẫn đáng dùng khi bạn cần tính năng vượt mức cơ bản. Built-in không tự tương đương: `fetch` không có interceptor như `axios`; type stripping không type-check, không xử lý `enum` và `paths`, nên vẫn cần `tsc --noEmit` trong CI ([Module và TypeScript](03-modules-typescript.md)); `--env-file` không nội suy biến như `dotenv-expand`.
 
 ## 7. Đã bị gỡ hoặc deprecated
 
@@ -158,7 +168,9 @@ Package vẫn đáng dùng khi bạn cần tính năng vượt mức cơ bản.
 2. Chạy test với `--trace-deprecation`, hoặc `--throw-deprecation` trên CI.
 3. Kiểm tra `engines` của dependency, build lại addon native.
 4. Cập nhật đồng bộ `.nvmrc`, CI, image Docker, `@types/node`.
-5. Triển khai dần, theo dõi bộ nhớ và độ trễ.
+5. Triển khai dần, theo dõi bộ nhớ và latency.
+
+Vì sao bước 3: native addon biên dịch theo `NODE_MODULE_VERSION` của từng major, đổi major mà không build lại sẽ lỗi lúc `require`. Addon viết bằng Node-API thì ABI ổn định qua các major. Deprecation thường đi theo ba nấc: chỉ ghi trong tài liệu, cảnh báo lúc chạy, rồi gỡ; `--throw-deprecation` biến nấc hai thành lỗi test để sửa trước khi tới nấc ba.
 
 ## 9. Câu hỏi phỏng vấn
 

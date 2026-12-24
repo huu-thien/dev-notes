@@ -93,6 +93,52 @@ console.log(await handle(null, async () => 'ok'));
 // middleware | guard | global before | controller before | route before | pipe | route after | controller after | global after | filter: body rỗng
 ```
 
+Mô phỏng trên rút gọn hai điểm: Nest nối interceptor bằng Observable, và pipe của nhiều tham số không chạy lần lượt (xem dưới).
+
+### Trace một request thật
+
+Đăng ký: `RequestIdMiddleware` cho mọi route, `APP_GUARD` là `AuthGuard`, `APP_INTERCEPTOR` là `TimingInterceptor`, global `ValidationPipe({ transform: true })`.
+
+```ts
+@Controller('orders')
+@UseGuards(RolesGuard)
+export class OrdersController {
+  @Post(':id/items')
+  @UseInterceptors(EnvelopeInterceptor)
+  addItem(@Param('id', ParseIntPipe) id: number, @Body() dto: AddItemDto) {
+    return this.orders.addItem(id, dto);
+  }
+}
+```
+
+`POST /orders/7/items` với body `{"qty": 2}`:
+
+| Bước | Chạy gì | Trạng thái sau bước |
+|---|---|---|
+| 1 | `RequestIdMiddleware` | Có `x-request-id`; chưa biết handler |
+| 2 | `AuthGuard` (global) | `request.user` được gán |
+| 3 | `RolesGuard` (controller) | Đọc metadata của `addItem`, cho qua |
+| 4 | `TimingInterceptor` trước | Bấm giờ, gọi `next.handle()` |
+| 5 | `EnvelopeInterceptor` trước | Gọi `next.handle()` |
+| 6 | Pipe của `dto` và `id` | `dto` là instance `AddItemDto`, `id` là số `7` |
+| 7 | `addItem(7, dto)` | Trả `{ itemId: 3 }` |
+| 8 | `EnvelopeInterceptor` sau | `{ data: { itemId: 3 } }` |
+| 9 | `TimingInterceptor` sau | Log thời gian |
+| 10 | Adapter ghi response | `201`, sự kiện `finish` cho middleware log |
+
+Đổi một điều kiện thì đường đi đổi:
+
+| Điều kiện | Dừng ở | Không chạy | Ai thấy lỗi |
+|---|---|---|---|
+| Không có token | Bước 2 (`401`) | Interceptor, pipe, handler | Filter; `TimingInterceptor` **không** thấy |
+| Sai role | Bước 3 (`403`) | Từ bước 4 | Filter |
+| `qty: -1` | Bước 6 (`400`) | Handler | `finalize` của interceptor, rồi filter |
+| Service ném `ConflictException` | Bước 7 (`409`) | `map` của envelope | `finalize`/`catchError`, rồi filter |
+
+Hai hệ quả suy ra từ thứ tự này. Guard chạy **trước** pipe nên chỉ thấy input thô: `request.params.id` còn là chuỗi `'7'` và body chưa được validate, đừng tin kiểu của chúng trong guard. Log những request bị guard chặn thì phải đặt ở middleware hoặc filter, không đặt ở interceptor.
+
+Thứ tự được cố định lúc boot: khi đăng ký route, Nest gom sẵn guard, interceptor, pipe của từng method thành một closure. Class truyền vào `@UseGuards(RolesGuard)` được container của **module chứa controller** khởi tạo, nên dependency của guard phải nhìn thấy được từ module đó.
+
 ## 2. Middleware
 
 ```ts
@@ -163,7 +209,7 @@ export class AdminController {
 }
 ```
 
-`getAllAndOverride` lấy giá trị đầu tiên tìm thấy (handler đè class). `getAllAndMerge` gộp cả hai. Xác thực JWT chi tiết: [bài 14](./14-auth-and-security.md).
+`canActivate` có thể trả `Promise` hoặc `Observable`; Nest chạy guard **tuần tự** và dừng ở guard đầu tiên từ chối, nên guard sau được phép giả định guard trước đã thành công. `getAllAndOverride` lấy giá trị đầu tiên tìm thấy (handler đè class). `getAllAndMerge` gộp cả hai. Xác thực JWT chi tiết: [bài 14](./14-auth-and-security.md).
 
 ## 4. Interceptor
 
@@ -204,6 +250,8 @@ export class TimeoutInterceptor implements NestInterceptor {
 > [!warning] Timeout không huỷ công việc
 > Client nhận `408` nhưng Promise bên trong vẫn chạy tiếp và có thể vẫn ghi DB. Muốn dừng thật phải truyền `AbortSignal` xuống tầng dưới.
 
+`intercept()` chạy phần "trước" khi được gọi và trả về một Observable mô tả phần "sau". `next.handle()` của interceptor ngoài dẫn vào `intercept()` của interceptor trong; lớp trong cùng mới chạy pipe và handler. Vì handler nằm sau `next.handle()`, operator như `retry()` subscribe lại sẽ **chạy lại cả pipe và handler**: chỉ dùng cho thao tác idempotent.
+
 Interceptor có thể **không gọi** `next.handle()` (ví dụ cache):
 
 ```ts
@@ -212,6 +260,8 @@ intercept(ctx: ExecutionContext, next: CallHandler) {
   return cached ? of(cached) : next.handle();   // handler không chạy
 }
 ```
+
+Khi cache hit, **pipe cũng không chạy** vì pipe nằm bên trong `next.handle()`. Key cache do đó dựng từ input thô chưa validate, và đừng đặt logic bắt buộc (audit, kiểm tra quyền) trong pipe hay handler rồi kỳ vọng nó luôn chạy.
 
 Map response không hoạt động khi handler dùng `@Res()` không có `passthrough`.
 
@@ -247,7 +297,9 @@ export class SlugPipe implements PipeTransform<unknown, string> {
 }
 ```
 
-Thứ tự pipe: global → controller → route → pipe gắn ở tham số; pipe ở tham số được áp **từ tham số cuối về tham số đầu**.
+Trên **một tham số**, các pipe chạy nối tiếp: global → controller → route → pipe gắn ở tham số, đầu ra của pipe trước là đầu vào của pipe sau. Giữa **nhiều tham số**, docs mô tả thứ tự từ tham số cuối về đầu. Trong source 12.7.6 đó là thứ tự **khởi động**: các chuỗi pipe chạy đồng thời và được gom bằng `Promise.all`. Vì vậy đừng để pipe của tham số này phụ thuộc vào kết quả pipe của tham số khác, và khi nhiều tham số cùng sai thì client chỉ nhận một lỗi.
+
+Global `ValidationPipe({ transform: true })` chạy trước pipe ở tham số và có thể đổi giá trị trước khi `ParseBoolPipe` thấy, xem [bài 06](./06-validation-and-serialization.md#2-validationpipe-và-class-validator).
 
 ## 6. Exception filter
 
@@ -290,7 +342,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
 }
 ```
 
-Muốn giữ hành vi mặc định và chỉ thêm việc (ví dụ gửi Sentry), kế thừa `BaseExceptionFilter` rồi gọi `super.catch()`.
+Muốn giữ hành vi mặc định và chỉ thêm việc (ví dụ gửi Sentry), extend `BaseExceptionFilter` rồi gọi `super.catch()`.
+
+Nest chọn filter bằng cách xếp danh sách `[global, controller, route]`, đảo ngược lại rồi lấy filter **đầu tiên** có `@Catch()` khớp kiểu exception (`instanceof`; `@Catch()` rỗng khớp mọi thứ). Đó là lý do route thắng global, và trong cùng một `@UseFilters(A, B)` thì `B` được xét trước `A`.
+
+Lỗi ném **trong chính filter** không được filter khác đỡ, nên filter phải viết phòng thủ. Nếu response đã bắt đầu gửi (stream), filter không đổi được status nữa.
 
 Quy tắc:
 

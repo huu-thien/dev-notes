@@ -40,7 +40,41 @@ class OrdersService {
 
 Đó là **Inversion of Control**: quyền tạo và lắp ráp object chuyển cho framework. Lợi ích: giảm phụ thuộc cứng, thay được khi test, tái sử dụng, quản lý vòng đời tập trung.
 
-Khi khởi động, Nest:
+### Container biết constructor cần gì nhờ đâu
+
+JavaScript lúc runtime chỉ thấy `constructor(a, b)`, không có kiểu. Với `emitDecoratorMetadata`, compiler ghi lại kiểu từng tham số của class **có decorator**. Đoạn sau:
+
+```ts
+import { Repo } from './repo.js';
+import type { Clock } from './clock.js';
+interface Mailer { send(): void }
+
+@Injectable()
+export class OrdersService {
+  constructor(repo: Repo, mailer: Mailer, @Inject('TTL') ttl: number, clock: Clock) {}
+}
+```
+
+được `tsc` 7.1 sinh ra (rút gọn):
+
+```js
+OrdersService = __decorate([
+  Injectable(),
+  __param(2, Inject('TTL')),
+  __metadata('design:paramtypes', [Repo, Object, Number, Function]),
+], OrdersService);
+```
+
+| Tham số | Metadata | Nest dùng gì làm token |
+|---|---|---|
+| `repo: Repo` | `Repo` | Chính class `Repo` |
+| `mailer: Mailer` (interface) | `Object` | Không resolve được: cần `@Inject(token)` |
+| `ttl: number` + `@Inject('TTL')` | `Number`, bị `@Inject` ghi đè | `'TTL'` |
+| `clock: Clock` (`import type`) | `Function` | Không còn là class: lỗi |
+
+Token là **giá trị**, so bằng identity, không so theo tên. Hai class cùng tên `Logger` ở hai file là hai token. Hệ quả hay gặp trong monorepo: package bị cài hai bản thì có hai object class khác nhau, provider đăng ký bằng bản này, constructor đòi bản kia, và Nest báo không resolve được dù tên trong message trông đúng.
+
+### Các bước khi khởi động
 
 ```mermaid
 flowchart TD
@@ -50,9 +84,22 @@ flowchart TD
     D --> E["Cache instance (singleton)"]
 ```
 
+Nest dựng instance theo hai lượt. Lượt một tạo **prototype rỗng** (object đúng class nhưng chưa chạy constructor) cho mọi provider, injectable và controller của mọi module. Lượt hai mới gọi constructor hoặc factory: các module chạy song song, trong một module thì provider trước, rồi guard/pipe/interceptor, rồi controller; các phần tử cùng nhóm cũng song song. Provider nào cần dependency chưa xong thì chờ promise của dependency đó.
+
+Ví dụ `OrdersController → OrdersService → UsersService` (của `UsersModule`):
+
+| Bước | Trạng thái |
+|---|---|
+| 1. Quét module | Hai module, mỗi module một bảng `token → cách tạo` |
+| 2. Tạo prototype | Ba object rỗng, chưa constructor nào chạy |
+| 3. `OrdersService` cần `UsersService` | Không có trong `OrdersModule`, tìm thấy trong export của `UsersModule` |
+| 4. Chạy constructor | `UsersService`, rồi `OrdersService`, rồi `OrdersController` |
+
+Thứ tự constructor do **đồ thị dependency** quyết định, không do thứ tự khai báo trong `providers`. Đừng viết code giả định hai provider không phụ thuộc nhau sẽ được tạo theo thứ tự nào.
+
 ## 2. Tự viết container 40 dòng
 
-Đây không phải code của Nest, chỉ để thấy bản chất: map `token → cách tạo`, resolve đệ quy, cache, phát hiện vòng. Chạy được bằng `node di.ts` (Node 24+).
+Đây không phải code của Nest, chỉ để thấy bản chất: map `token → cách tạo`, resolve bằng recursion, cache, phát hiện vòng. Chạy được bằng `node di.ts` (Node 24+).
 
 ```ts
 type Token<T = unknown> = string | (new (...args: any[]) => T);
@@ -194,6 +241,8 @@ Symbol tránh đụng tên giữa các thư viện, khác với token chuỗi.
 
 Mọi provider phụ thuộc vào nó sẽ chờ promise resolve. Factory reject thì app không khởi động (đúng ý: fail fast).
 
+Factory không reject mà **treo** (DB không phản hồi, driver không đặt timeout) thì app cũng treo ở `NestFactory.create`. Luôn đặt connect timeout cho client.
+
 ## 6. Scope
 
 | Scope | Số instance | Dùng khi | Giá phải trả |
@@ -213,6 +262,8 @@ export class TenantContext {
 ```
 
 **Request scope lan ngược lên**: ai phụ thuộc vào provider request-scoped thì cũng thành request-scoped.
+
+Lý do: singleton chỉ được tạo một lần lúc boot, khi đó chưa có request nào, nên nó không thể giữ một instance "của request hiện tại". Nest buộc phải tạo lại cả người phụ thuộc. Mỗi request nhận một context id; Nest dựng instance của các class request-scoped trong chuỗi đó theo id ấy, còn singleton thì lấy từ cache như cũ. Chi phí vì thế tỉ lệ với **số class bị lan**, không phải một class bạn đánh dấu. Một logger request-scoped được inject khắp nơi có thể biến gần cả app thành request-scoped.
 
 ```mermaid
 flowchart BT
@@ -306,10 +357,17 @@ export class UsersService {
 // Giữa hai module: imports: [forwardRef(() => AuthModule)] ở cả hai phía
 ```
 
+Cần phân biệt hai loại vòng, vì lỗi trông khác nhau:
+
+| Loại vòng | Triệu chứng | `forwardRef` giải quyết vì |
+|---|---|---|
+| Giữa hai **provider** | `CircularDependencyException` hoặc lỗi không resolve được lúc boot | Cho một phía nhận object chưa dựng xong |
+| Giữa hai **file import** nhau | Metadata nhận `undefined`, lỗi resolve ghi `?` hoặc `undefined` | `() => AuthService` đọc class muộn, sau khi cả hai file nạp xong |
+
 `forwardRef` chỉ là băng dán:
 
 - Thứ tự khởi tạo không xác định.
-- Trong constructor chưa được dùng dependency đó: Nest đưa một placeholder rồi mới chép thuộc tính sang, nên field `#private` không hoạt động.
+- Trong constructor chưa được dùng dependency đó. Nest đưa vào prototype rỗng tạo ở lượt một; sau khi chạy constructor thật, nó chép property sang object ấy bằng `Object.assign`. Field `#private` không được chép, nên gọi method đụng tới `#field` sẽ ném `TypeError`.
 - Với request-scoped hoặc durable provider, giá trị có thể `undefined`.
 
 Cách sửa tận gốc:

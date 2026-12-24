@@ -6,7 +6,7 @@ status: done
 # Transaction, migration và N+1
 
 > [!summary] Tóm tắt
-> - Transaction: mọi câu lệnh phải đi qua **cùng một kết nối** (`manager`, `tx`, `session`). Dùng nhầm repository/client bên ngoài là lệnh nằm ngoài transaction.
+> - Transaction: mọi câu lệnh phải đi qua **cùng một connection** (`manager`, `tx`, `session`). Dùng nhầm repository/client bên ngoài là lệnh nằm ngoài transaction.
 > - Migration: thay đổi schema có phiên bản, chạy như **một bước deploy riêng**.
 > - N+1: 1 query lấy danh sách + N query lấy quan hệ. Sửa bằng join hoặc nạp theo `IN`.
 
@@ -21,6 +21,17 @@ status: done
 - [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
 
 ## 1. Transaction
+
+Transaction là trạng thái của **một session database**: `BEGIN` mở nó trên một connection, mọi câu sau đó trên connection ấy thuộc transaction, tới khi `COMMIT`/`ROLLBACK`. Ứng dụng dùng connection pool, nên hai lời gọi liên tiếp có thể đi qua hai connection khác nhau. Vì thế mỗi ORM phải đưa cho bạn một object đã ghim vào connection đó.
+
+```text
+dataSource.transaction(async (manager) => { ... })
+  conn#3: START TRANSACTION
+  conn#3: INSERT INTO "order" ...          ← manager.save
+  conn#5: UPDATE product SET stock ...     ← this.productRepo (ngoài transaction, autocommit)
+  callback throw
+  conn#3: ROLLBACK                         → order biến mất, stock ĐÃ bị trừ
+```
 
 Cơ chế chung, chạy được với `node:sqlite`:
 
@@ -74,7 +85,7 @@ try {
   await qr.rollbackTransaction();
   throw e;
 } finally {
-  await qr.release();      // quên release → rò kết nối, pool cạn
+  await qr.release();      // quên release → leak connection, pool cạn
 }
 ```
 
@@ -97,6 +108,14 @@ await this.prisma.$transaction(
 
 **Drizzle:** `await this.db.transaction(async (tx) => { ... })`, throw thì rollback.
 
+### Transaction lồng nhau và pool cạn
+
+Trong TypeORM, `manager.transaction(...)` gọi bên trong một transaction dùng lại query runner, nên lớp trong là `SAVEPOINT`; rollback lớp trong không huỷ lớp ngoài nếu lỗi được bắt. Còn `this.dataSource.transaction(...)` gọi bên trong lại lấy **connection thứ hai** và mở transaction độc lập.
+
+Trường hợp sau gây treo khi tải cao. Pool `max: 10`, 10 request cùng vào transaction ngoài (hết 10 connection), rồi mỗi request xin thêm một connection cho transaction trong: không ai trả connection, tất cả chờ nhau. Database không thấy deadlock nào vì phần đang chờ nằm ở pool trong app. Triệu chứng: latency tăng vọt, connection ở trạng thái `idle in transaction` trong `pg_stat_activity`. Đặt timeout lấy connection (`connectionTimeoutMillis` của `pg`) để lỗi nổ ra thay vì treo.
+
+Với Prisma, interactive transaction có hai giới hạn mặc định: `maxWait` 2000 ms (chờ lấy được transaction) và `timeout` 5000 ms (thời gian chạy). Vượt `timeout` thì transaction bị rollback, nên đừng đặt việc chậm vào trong.
+
 **Mongoose** (cần replica set):
 
 ```ts
@@ -118,7 +137,7 @@ try {
 | `this.repo.save()` bên trong `dataSource.transaction` | `manager.save()` |
 | `this.prisma.x` bên trong `$transaction` | `tx.x` |
 | Quên `{ session }` ở một lệnh Mongo | Truyền cho **mọi** lệnh |
-| `Promise.all` nhiều query trên cùng một `tx` | Chạy tuần tự: một kết nối xử lý lần lượt |
+| `Promise.all` nhiều query trên cùng một `tx` | Chạy tuần tự: một connection xử lý lần lượt |
 
 ## 2. Truyền transaction qua nhiều service
 
@@ -151,6 +170,17 @@ const p = await manager.findOneByOrFail(Product, { id });
 if (p.stock > 0) await manager.update(Product, id, { stock: p.stock - 1 });
 ```
 
+Với PostgreSQL ở `READ COMMITTED`:
+
+| Thời điểm | Request A | Request B | `stock` trong DB |
+|---|---|---|---|
+| t1 | `SELECT` thấy 1 | | 1 |
+| t2 | | `SELECT` thấy 1 | 1 |
+| t3 | `UPDATE stock = 0`, commit | | 0 |
+| t4 | | `UPDATE stock = 0`, commit | 0 |
+
+Hai đơn hàng được nhận cho một sản phẩm, và `stock` vẫn là 0 nên không constraint nào phát hiện. Với câu `UPDATE ... SET stock = stock - 1 WHERE id = $1 AND stock > 0`, B bị chặn ở row lock tới khi A commit, rồi đánh giá lại `WHERE` trên giá trị mới (0) và cập nhật 0 dòng.
+
 ```ts
 // ✅ 1. Cập nhật có điều kiện (đơn giản nhất)
 const r = await manager
@@ -173,6 +203,8 @@ const res = await manager.update(Product, { id, version: p.version }, { stock: p
 | Update có điều kiện | Phép toán diễn đạt được trong một câu |
 | Pessimistic | Tranh chấp cao, logic nhiều bước |
 | Optimistic | Tranh chấp thấp, người dùng sửa form |
+
+Với optimistic lock, `update` trên entity có `@VersionColumn` tự tăng version, nên request đến sau (còn giữ version cũ) nhận `affected = 0`; bạn phải tự kiểm và trả `409` hoặc đọc lại rồi thử lại. Pessimistic lock giữ row tới hết transaction: hai transaction khoá nhiều row theo thứ tự ngược nhau sẽ deadlock, nên khoá theo một thứ tự cố định (ví dụ theo `id` tăng dần).
 
 Isolation cao (`Serializable`) và deadlock làm transaction bị huỷ: phải **retry** cả transaction với backoff. Chi tiết isolation level thuộc phần database.
 
@@ -327,6 +359,21 @@ const fast = authors.map((a) => ({ ...a, books: byAuthor.get(a.id) ?? [] }));
 console.log(fast.length, queries); // 100 2
 ```
 
+Trên SQLite trong bộ nhớ, 101 query vẫn nhanh. Với database qua mạng, giả sử mỗi round trip 2 ms, 101 query tốn khoảng 200 ms chỉ để đi về, và mỗi request giữ connection lâu hơn nên pool cạn sớm hơn. N+1 thường lọt qua vì dữ liệu dev ít.
+
+Trong ORM, N+1 hay ẩn sau code trông vô hại:
+
+```ts
+const authors = await this.authors.find();                     // 1 query
+for (const a of authors) {
+  a.books = await this.books.findBy({ authorId: a.id });       // N query
+}
+// Promise.all không sửa được gì: vẫn N query, chỉ chạy chen nhau và chiếm cả pool
+
+await this.authors.find({ relations: { books: true } });       // 1 query JOIN
+await this.authors.find({ relations: { books: true }, relationLoadStrategy: 'query' }); // query riêng theo quan hệ
+```
+
 Sửa theo công cụ:
 
 | Công cụ | Cách |
@@ -340,12 +387,12 @@ Sửa theo công cụ:
 Phát hiện: bật log query ở dev, đếm query trong test tích hợp, xem trace APM.
 
 > [!warning] Join không phải luôn tốt hơn
-> Join nhiều quan hệ một-nhiều cùng lúc làm số dòng nhân lên (tích Descartes). Với TypeORM, phân trang kèm join phải dùng `take`/`skip` (không dùng `limit`/`offset`).
+> Join nhiều quan hệ một-nhiều cùng lúc làm số dòng nhân lên (tích Descartes): một sách có 10 bản in và 3 thể loại trả về 30 dòng, 100 sách là 3.000 dòng phải truyền và gộp. Khi đó nạp tách query rẻ hơn. Với TypeORM, phân trang kèm join phải dùng `take`/`skip` (không dùng `limit`/`offset`).
 
 ## 7. Câu hỏi phỏng vấn
 
 > [!question]- Transaction trong Nest làm thế nào?
-> Dùng API của ORM (`dataSource.transaction`, `$transaction`, `db.transaction`, `session.withTransaction`) và đưa **mọi** lệnh qua đối tượng transaction.
+> Dùng API của ORM (`dataSource.transaction`, `$transaction`, `db.transaction`, `session.withTransaction`) và đưa **mọi** lệnh qua transaction object.
 
 > [!question]- Vì sao transaction vẫn bị bán quá số hàng?
 > Ở isolation mặc định, hai transaction cùng đọc giá trị cũ. Cần update có điều kiện, lock hoặc version.

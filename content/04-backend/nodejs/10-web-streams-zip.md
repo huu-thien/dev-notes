@@ -29,6 +29,8 @@ Phiên bản áp dụng: Node 26.15, archiver 8.0, JSZip 3.10, NestJS 11.
 
 ## 1. Web Streams
 
+[Node stream](09-streams.md) ra đời trước khi web có chuẩn stream. Web Streams là chuẩn WHATWG, nên code viết trên nó chạy được ở Node, browser, Deno, Bun, edge runtime, và `response.body` của `fetch` là một `ReadableStream`.
+
 | Web Streams | Tương ứng ở Node stream |
 |---|---|
 | `ReadableStream` | `Readable` |
@@ -36,7 +38,7 @@ Phiên bản áp dụng: Node 26.15, archiver 8.0, JSZip 3.10, NestJS 11.
 | `TransformStream` | `Transform` |
 | `pipeThrough`, `pipeTo` | `pipeline` |
 
-Chạy được trên Node, browser, Deno, Bun, edge runtime.
+Khác biệt chính: Web Streams dùng Promise (`reader.read()`, `writer.write()`), không dùng sự kiện; một stream bị **lock** khi đã có reader, không đọc song song từ hai nơi được.
 
 ```js
 // web.mjs
@@ -57,21 +59,35 @@ for await (const chunk of source.pipeThrough(upper)) out += chunk;
 console.log(out); // XIN CHÀO
 ```
 
-Backpressure của Web Streams dựa trên **kéo**: hàm `pull(controller)` chỉ được gọi khi `controller.desiredSize > 0`.
+Backpressure của Web Streams dựa trên **kéo**: hàm `pull(controller)` chỉ được gọi khi `controller.desiredSize > 0`, với `desiredSize = highWaterMark - lượng đang trong queue`.
 
 ```js
 // pull.mjs
-let produced = 0;
-const numbers = new ReadableStream(
-  { pull(controller) { controller.enqueue(++produced); } },
-  { highWaterMark: 2 },
-);
-const reader = numbers.getReader();
-console.log((await reader.read()).value); // 1
-await new Promise((r) => setTimeout(r, 20));
-console.log(produced <= 4);               // true  (không sinh vô hạn)
-await reader.cancel();
+let n = 0;
+const rs = new ReadableStream({
+  pull(c) { n++; console.log('  pull', n, 'desiredSize trước =', c.desiredSize); c.enqueue(n); },
+}, { highWaterMark: 2 });
+await new Promise((r) => setTimeout(r, 10));
+const reader = rs.getReader();
+console.log('read ->', (await reader.read()).value);
+await new Promise((r) => setTimeout(r, 10));
+//   pull 1 desiredSize trước = 2
+//   pull 2 desiredSize trước = 1
+// read -> 1
+//   pull 3 desiredSize trước = 1
 ```
+
+Chưa ai đọc mà stream chỉ `pull` hai lần rồi dừng; mỗi lần đọc mở ra một chỗ và kéo thêm một lần. Nhưng `start` hay một vòng lặp `enqueue` không xem `desiredSize` thì queue vẫn phình: nguồn kiểu đẩy phải tự tôn trọng nó.
+
+Body của `fetch` chỉ đọc được **một lần**, vì là stream đã tiêu thụ thì không quay lại:
+
+```js
+const res = new Response('abc');
+await res.text();
+await res.text();   // TypeError: Body is unusable: Body has already been read
+```
+
+Cần đọc hai lần thì `res.clone()` (hay `stream.tee()`) **trước**; nhánh đọc chậm sẽ giữ dữ liệu trong bộ nhớ cho tới khi nó đọc.
 
 Nén bằng API chuẩn web:
 
@@ -110,7 +126,7 @@ import { text } from 'node:stream/consumers';
 console.log(await text(Readable.from(['x', 'y'])));  // xy
 ```
 
-`pipeline` cũng nhận trực tiếp Web Stream ở các phiên bản Node hiện tại.
+Adapter giữ backpressure và chuyển lỗi qua hai phía. `pipeline` cũng nhận trực tiếp Web Stream ở các phiên bản Node hiện tại. Các function của `stream/consumers` (`text`, `json`, `buffer`) gom **toàn bộ** vào RAM, không có trần: đừng dùng cho input không giới hạn.
 
 ## 3. Nén với node:zlib
 
@@ -120,6 +136,8 @@ console.log(await text(Readable.from(['x', 'y'])));  // xy
 | deflate | `createDeflate` | Bên trong ZIP, PNG |
 | brotli | `createBrotliCompress` | HTTP, file tĩnh nén sẵn |
 | zstd | `createZstdCompress` | Nhanh, tỉ lệ tốt, **experimental** trong Node |
+
+Nén không mất dữ liệu kiểu này dựa trên hai ý: thay đoạn lặp bằng tham chiếu "lùi lại N byte, copy M byte" (LZ77), rồi mã hoá ký hiệu hay gặp bằng ít bit hơn (Huffman). Dữ liệu ngẫu nhiên hoặc đã nén không còn đoạn lặp nên không nhỏ thêm. gzip là deflate cộng header và trailer (checksum CRC32, kích thước gốc).
 
 ```js
 // zlib.mjs
@@ -132,11 +150,48 @@ console.log(brotliCompressSync(input).length < 100);              // true
 console.log(zstdDecompressSync(zstdCompressSync(input)).equals(input)); // true
 ```
 
-Bản `*Sync` chặn event loop, bản async chạy trên thread pool.
+Bản `*Sync` chặn event loop, bản async và bản stream chạy trên thread pool (tranh chỗ với `fs`, xem [thread pool](02-event-loop.md#5-thread-pool)).
+
+### Compressor giữ dữ liệu lại
+
+Compressor gom input để tìm đoạn lặp tốt hơn, nên `write` xong chưa chắc có byte ra:
+
+```js
+// flush.mjs
+import { createGzip } from 'node:zlib';
+const g = createGzip();
+let n = 0;
+g.on('data', (c) => { n += c.length; });
+
+g.write(Buffer.from('hello world '.repeat(1000)));
+await new Promise((r) => setTimeout(r, 30));
+console.log('sau write, chưa end:', n);   // 10  (mới có header)
+g.flush();
+await new Promise((r) => setTimeout(r, 30));
+console.log('sau flush:', n);             // 70
+g.end();
+await new Promise((r) => g.on('end', r));
+console.log('tổng:', n);                  // 80
+```
+
+Đây là nguyên nhân quen thuộc của "Server-Sent Events không tới client khi bật compression": phải `flush()` sau mỗi message (đổi lại tỉ lệ nén kém hơn) hoặc không nén route đó.
+
+### Giải nén dữ liệu không tin cậy
+
+Tỉ lệ nén có thể rất cực đoan: 100 MB toàn byte 0 gzip còn khoảng 100 KB. Request nhỏ có thể làm server cạn bộ nhớ (**decompression bomb**). Các function gom một lần có `maxOutputLength`:
+
+```js
+import { gzipSync, gunzipSync } from 'node:zlib';
+const bomb = gzipSync(Buffer.alloc(100 * 1024 * 1024));
+try { gunzipSync(bomb, { maxOutputLength: 10 * 1024 * 1024 }); }
+catch (e) { console.log(e.code); }        // ERR_BUFFER_TOO_LARGE
+```
+
+Tuỳ chọn này chỉ áp dụng cho các function kiểu đó; giải nén theo stream thì tự đếm byte ra bằng một Transform và huỷ khi vượt trần.
 
 ## 4. Chọn mức nén
 
-`level` của gzip/deflate từ `0` đến `9`. Số đo trên một máy (i7-1260P, Node 26.15, 8,6 MB JSON lines, lấy lần nhanh nhất trong 3):
+`level` của gzip/deflate từ `0` đến `9`: level cao tìm đoạn lặp kỹ hơn, tốn CPU hơn; giải nén gần như không đổi theo level. Số đo trên một máy (i7-1260P, Node 26.15, 8,6 MB JSON lines, lấy lần nhanh nhất trong 3):
 
 | Level | Kích thước | Thời gian | Nhận xét |
 |---|---|---|---|
@@ -153,10 +208,14 @@ Cùng dữ liệu: brotli quality 4 cho 0,74 MB trong 99 ms, zstd mặc định 
 | Cân bằng | 6 |
 | Nén một lần, tải nhiều lần, lưu trữ lâu dài | 7 đến 9 (hoặc brotli cao) |
 
+Nén đáng khi thời gian tiết kiệm lúc truyền lớn hơn thời gian CPU: mạng chậm thì lợi, mạng nội bộ nhanh với payload nhỏ thì có khi lỗ.
+
 > [!tip] Đừng nén lại file đã nén
 > JPEG, PNG, MP4, ZIP, DOCX gần như không nhỏ thêm. Dùng `store: true` để tiết kiệm CPU.
 
 ## 5. archiver: ZIP dạng stream
+
+Một file ZIP gồm lần lượt từng **entry** (local header + dữ liệu đã nén), rồi **central directory** ở **cuối** liệt kê tên, kích thước và vị trí mọi entry. Cấu trúc đó cho phép **ghi** theo stream: viết xong entry nào đẩy đi luôn, cuối cùng mới viết mục lục. Ngược lại, **đọc** ZIP đúng cách cần nhảy tới cuối file trước, nên đọc từ một stream mạng khó hơn nhiều.
 
 archiver **8.0** chuyển sang ESM thuần và **đổi API**: không còn `archiver('zip', options)` mà dùng `new ZipArchive(options)` / `new TarArchive(options)`.
 
@@ -182,6 +241,8 @@ archive.directory('subdir/', 'new-subdir');
 await archive.finalize();   // hết file cần thêm
 await done;                 // đích đã ghi xong
 ```
+
+`append` chỉ **xếp queue**; archiver xử lý lần lượt từng entry. `archive` là một stream, nên đích chậm thì nó chậm theo. Một chi tiết hay bị bỏ qua: tạo sẵn hàng nghìn `createReadStream` rồi `append` hết là đã mở hàng nghìn file (hay kết nối) trong khi mới dùng một.
 
 Trong NestJS (không cần tự quản `res`):
 
@@ -224,6 +285,8 @@ export class ZipController {
 
 `StreamableFile` giữ được interceptor của Nest, khác với việc nhận `@Res()` rồi tự `pipe`. Xem [NestJS](../nestjs/01-introduction.md).
 
+Khi trả ZIP trực tiếp ra response, status 200 và header đã gửi trước khi nén xong: lỗi ở file thứ 300 chỉ còn cách **ngắt kết nối**, client nhận file hỏng (thiếu central directory). Cần bảo đảm trọn vẹn thì tạo file ở job nền rồi mới cho tải.
+
 ## 6. JSZip: ZIP trong bộ nhớ
 
 JSZip là thư viện JavaScript thuần, chạy cả browser lẫn Node, **đọc và sửa** được ZIP.
@@ -241,12 +304,14 @@ const loaded = await JSZip.loadAsync(content);
 console.log(await loaded.file('file.txt')!.async('string')); // Hello World.
 ```
 
+Lưu ý `compression` mặc định là `STORE` (không nén), phải ghi `DEFLATE` như trên.
+
 | Kiểu xuất | Ý nghĩa |
 |---|---|
 | `generateAsync({ type: 'nodebuffer' })` | Cả file ZIP thành một Buffer trong RAM |
 | `generateNodeStream({ streamFiles: true })` | Xuất theo stream, nhưng cấu trúc và nguồn vẫn do JSZip giữ |
 
-`zip.file(name, readableStream)` được chấp nhận, nhưng khi `generateAsync` thì **toàn bộ** dữ liệu vẫn vào RAM. Thư mục nhiều file lớn thì đừng dùng JSZip.
+`zip.file(name, readableStream)` được chấp nhận, nhưng khi `generateAsync` thì **toàn bộ** dữ liệu vẫn vào RAM. Thư mục nhiều file lớn thì đừng dùng JSZip. Nén bằng JSZip còn chạy bằng JavaScript trên main thread, khác zlib chạy trên thread pool.
 
 ## 7. So sánh các lựa chọn
 
@@ -327,7 +392,9 @@ export async function zipObjects(keys: string[]) {
 }
 ```
 
-Tải lần lượt giúp không mở hàng trăm kết nối cùng lúc rồi để chúng chờ tới timeout.
+`Upload` cắt stream thành các part và gửi nhiều part song song, nên bộ nhớ xấp xỉ kích thước part nhân số part đang gửi, không phải cả file.
+
+Trong `zipObjects`, tải lần lượt giúp không mở hàng trăm kết nối cùng lúc rồi để chúng chờ tới timeout. Function trả `archive` ngay, vòng lặp chạy nền; `body` chỉ chảy khi nơi gọi đọc `archive`, nên nơi gọi phải `pipeline` nó và khi client ngắt thì cần dừng vòng lặp và destroy `body` đang mở (ví dụ trên chưa làm phần này).
 
 ```ts
 // NestJS: upload từ multipart form-data (multer giữ file trong RAM theo memoryStorage)
@@ -348,11 +415,11 @@ File lớn thì đừng cho đi qua server: cấp **presigned URL** để client
 | ❌ | ✅ |
 |---|---|
 | Không xử lý `error` của stream | `pipeline` hoặc `StreamableFile` |
-| `finalize()` khi chưa gắn đích, rồi `await` nó | Gắn đích trước, buffer đầy thì `finalize` chờ mãi |
+| `await finalize()` khi chưa gắn đích | Gắn đích trước, nếu không buffer đầy và `finalize` chờ mãi |
 | `generateAsync` mà quên `await` | Luôn `await` |
 | Thiếu `Content-Type`, `Content-Disposition` | Đặt đủ, encode tên file Unicode (`filename*=UTF-8''...`) |
 | Không giới hạn số file, tổng dung lượng | Đặt ngưỡng, việc lớn đưa vào job nền |
-| Giải nén ZIP của người dùng không kiểm tra | Chặn **zip slip** (tên chứa `../`) và **zip bomb** (giới hạn dung lượng giải nén, số entry) |
+| Giải nén ZIP của người dùng không kiểm tra | Chặn **zip slip** (tên chứa `../`, xem [path traversal](06-fs-path.md#6-chống-path-traversal)) và **zip bomb** (giới hạn dung lượng giải nén thực tế, số entry, không tin kích thước ghi trong header) |
 
 ## 11. Câu hỏi phỏng vấn
 

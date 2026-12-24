@@ -20,10 +20,12 @@ status: done
 ## 1. Cơ bản
 
 > [!question]- Kể các status code hay dùng
+> Nêu theo nhóm và việc client làm tiếp: `2xx` xong, `3xx` đi chỗ khác hoặc dùng cache, `4xx` sửa request rồi mới gửi lại (riêng `429` chờ), `5xx` có thể retry nếu thao tác idempotent.
+>
 > `200` OK, `201` Created, `202` Accepted, `204` No Content, `301` chuyển vĩnh viễn, `302` tạm thời, `304` Not Modified, `400` sai request, `401` chưa xác thực, `403` không đủ quyền, `404` không thấy, `409` xung đột, `422` nội dung không hợp lệ, `429` vượt hạn mức, `500` lỗi server, `502`/`504` lỗi qua proxy, `503` tạm không phục vụ. Xem [HTTP](./01-http.md#4-status-code).
 
 > [!question]- Method nào idempotent
-> `GET`, `HEAD`, `OPTIONS`, `TRACE`, `QUERY`, `PUT`, `DELETE`. `POST` và `PATCH` không được đảm bảo.
+> `GET`, `HEAD`, `OPTIONS`, `TRACE`, `QUERY`, `PUT`, `DELETE`. `POST` và `PATCH` không được đảm bảo. Idempotent nói về **tác động lên server**, không phải response giống nhau: `DELETE` lần hai trả `404` vẫn là idempotent. Ý nghĩa thực tế: client hoặc proxy được tự gửi lại khi mất response.
 
 > [!question]- Path parameter hay query parameter
 > Path định danh resource (`/users/1`). Query để lọc, sắp xếp, phân trang, tuỳ chọn cách trả về.
@@ -49,21 +51,30 @@ status: done
 > Thường `404` cho người dùng thường, `410` nếu muốn báo đã xoá vĩnh viễn. Collection mặc định ẩn bản ghi đã xoá.
 
 > [!question]- Phân biệt authentication và authorization ở tầng nào trong NestJS
-> Guard xác thực gắn user vào request, guard quyền kiểm role. Quyền trên **từng object** kiểm ở service hoặc trong câu truy vấn.
+> Guard xác thực gắn user vào request, guard quyền kiểm role. Quyền trên **từng object** kiểm ở service hoặc trong query (`WHERE id = ? AND owner_id = ?`), vì guard chạy trước khi object được load.
+
+> [!question]- Client gửi `POST /payments`, timeout, rồi gửi lại. Làm sao không trừ tiền hai lần
+> Client sinh `Idempotency-Key` và giữ nguyên qua các lần retry. Server ghi key với unique constraint trước khi thực hiện, lưu response, lần sau trả lại response đó. Request trùng đến lúc lần đầu chưa xong thì trả `409`. Cùng key khác payload thì từ chối. Kiểm tra "đã tồn tại chưa" rồi mới insert là sai vì hai request đồng thời đều lọt. Xem [lỗi và idempotency](./04-errors-idempotency.md).
+
+> [!question]- Offset hay cursor pagination
+> Offset cho phép nhảy tới trang bất kỳ, nhưng database vẫn phải đọc rồi bỏ các dòng trước đó, và dữ liệu chèn thêm làm lặp hoặc sót dòng. Cursor lọc theo khoá sắp xếp (`WHERE (created_at, id) < (?, ?)`) nên dùng được index và ổn định, đổi lại không nhảy trang. Xem [phân trang](./03-pagination-filtering-versioning.md).
+
+> [!question]- Hai người cùng sửa một resource, làm sao không ghi đè nhau
+> Server trả `ETag` (version), client gửi `If-Match` khi update, server update có điều kiện theo version và trả `412` nếu đã đổi. Xem [ETag](./05-caching-etag.md).
 
 ## 3. Tình huống
 
 > [!question]- Client than API chậm, bạn làm gì
-> Đo trước: p50/p95/p99, trace một request (DNS, TLS, server, query, serialize, payload). Sửa theo số liệu: index và N+1, payload và nén, cache, song song hoá các call độc lập, chuyển việc nặng sang queue.
+> Đo trước: p50/p95/p99, trace một request (DNS, TLS, server, query, serialize, payload). Khoanh vùng theo số liệu: chậm với mọi người hay một nhóm, từ lúc nào, sau thay đổi gì. Rồi sửa đúng chỗ: index và N+1, payload và nén, cache, song song hoá các call độc lập, chuyển việc nặng sang queue. Đo lại để chứng minh.
 
 > [!question]- Sau deploy, app mobile cũ crash
 > Breaking change. Rollback hoặc khôi phục field cũ. Phòng: contract test, so sánh OpenAPI trong CI, chỉ thay đổi theo kiểu cộng thêm, deprecate có lộ trình.
 
 > [!question]- Người dùng thấy đơn hàng của người khác
-> Kiểm tra phân quyền object (BOLA), cache dùng chung thiếu `private`/`Vary`, biến toàn cục giữ state theo request trong singleton service.
+> Coi là sự cố bảo mật: chặn trước, điều tra sau. Ba nguyên nhân hay gặp: thiếu phân quyền object (BOLA), cache dùng chung thiếu `private`/`Vary` (hoặc cache key thiếu user), state theo request nằm trong field của singleton service hay DataLoader sống theo app. Phân biệt bằng log: request đó có tới server không, và ai được ghi nhận là user.
 
 > [!question]- Đối tác báo nhận webhook hai lần
-> Đúng theo thiết kế at-least-once. Hướng dẫn họ chống trùng theo event id, và kiểm tra bên mình có timeout quá ngắn hay worker chạy lại job.
+> Đúng theo thiết kế at-least-once: khi response bị mất, bên mình không biết họ đã nhận nên phải gửi lại. Hướng dẫn họ chống trùng theo event id bằng unique constraint, và kiểm tra log giao hàng xem bên mình có timeout quá ngắn hay worker chạy lại job. Xem [Webhook](./12-webhooks.md).
 
 > [!question]- API đăng nhập bị dò mật khẩu
 > Rate limit theo IP và theo tài khoản, độ trễ tăng dần, phát hiện mật khẩu đã lộ, MFA, thông báo đăng nhập lạ. Thông điệp lỗi không tiết lộ email có tồn tại hay không.
@@ -82,7 +93,7 @@ status: done
 > DELETE /holds/{id}
 > POST   /webhooks/payments           callback từ cổng thanh toán
 > ```
-> Điểm cần nói: hai người cùng chọn một ghế giải quyết bằng unique constraint `(showtime_id, seat_id)` và trả `409`; hold có hạn dùng; thanh toán idempotent; cập nhật sơ đồ ghế bằng SSE; lỗi theo Problem Details; rate limit endpoint giữ ghế.
+> Điểm cần nói: hai người cùng chọn một ghế giải quyết bằng unique constraint `(showtime_id, seat_id)` và trả `409`; hold có hạn dùng; thanh toán idempotent; cập nhật sơ đồ ghế bằng SSE (phát bù theo `Last-Event-ID`); webhook thanh toán kiểm chữ ký và chống trùng; lỗi theo Problem Details; rate limit endpoint giữ ghế.
 
 ## 5. Câu hỏi đào sâu
 
@@ -99,7 +110,9 @@ status: done
 > `Accept-Language` và `Content-Language`, `Vary` tương ứng. Trả thời gian UTC, để client định dạng. Lỗi trả mã ổn định để client tự dịch.
 
 > [!question]- API của bạn gọi 5 service để trả một màn hình, tối ưu thế nào
-> Gọi song song những call độc lập, timeout và fallback từng phần, cache phần ít đổi, cân nhắc BFF hoặc read model dựng sẵn.
+> Gọi song song những call độc lập: latency tiến về call chậm nhất thay vì tổng. Đặt timeout và fallback từng phần, cache phần ít đổi, cân nhắc BFF hoặc read model dựng sẵn. Lưu ý xác suất chậm cộng dồn: nếu mỗi service chậm 1% số lần và độc lập nhau, khoảng 5% trang sẽ dính ít nhất một call chậm.
+
+`Promise.allSettled` cho phép một phần lỗi mà vẫn trả được màn hình:
 
 ```ts
 // run: fan-out.ts

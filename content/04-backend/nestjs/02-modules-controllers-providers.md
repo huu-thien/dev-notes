@@ -57,7 +57,30 @@ flowchart LR
 export class OrdersModule {}
 ```
 
-Module là **singleton**: nhiều nơi import `UsersModule` vẫn dùng chung một instance `UsersService`. Nếu thay vì import module, bạn viết `providers: [UsersService]` trong `OrdersModule`, Nest tạo **instance thứ hai** (state và cache bị tách đôi).
+### Container tìm một dependency ở đâu
+
+Mỗi module giữ bảng provider riêng. Khi `OrdersService` (thuộc `OrdersModule`) cần `UsersService`, Nest không tìm khắp app mà tìm theo thứ tự:
+
+1. Provider của chính `OrdersModule`.
+2. `exports` của các module có trong `imports` (kể cả module được re-export nhiều tầng).
+3. Export của global module, vì Nest tự gắn chúng vào `imports` của mọi module.
+
+Không thấy thì dừng ngay lúc boot với `UnknownDependenciesException`.
+
+| Cấu hình | `OrdersService` cần `UsersService` | Lý do |
+|---|---|---|
+| `UsersModule` export, `OrdersModule` import | Được, instance của `UsersModule` | Bước 2 |
+| `UsersModule` export, `OrdersModule` **không** import | Lỗi boot | Export không tự lan ra toàn app |
+| Import nhưng `UsersModule` không export | Lỗi boot | Provider private |
+| `OrdersModule` tự khai `providers: [UsersService]` | Được, nhưng là instance **khác** | Bước 1 thắng, không cần import gì |
+
+Dòng cuối là dạng lỗi khó thấy nhất vì app vẫn chạy. Nó còn đòi `OrdersModule` phải thấy được mọi dependency của `UsersService` (ví dụ `PasswordHasher` private), nếu không sẽ báo lỗi ở một class bạn không hề sửa.
+
+`exports` là danh sách **token**, không phải cơ chế bảo mật: TypeScript vẫn cho `import { PasswordHasher }` từ file khác. Ranh giới chỉ được kiểm khi DI resolve. `ModuleRef.get(..., { strict: false })` cũng đi xuyên qua ranh giới này ([bài 03](./03-dependency-injection.md#9-moduleref)).
+
+### Module được dùng chung thế nào
+
+Static module (import bằng class) là **singleton**: nhiều nơi import `UsersModule` vẫn dùng chung một instance `UsersService`. Dynamic module thì khác, mặc định được nhận diện theo object reference ([bài 04](./04-dynamic-modules-and-lifecycle.md#4-forroot-register-forfeature)). Nếu thay vì import module, bạn viết `providers: [UsersService]` trong `OrdersModule`, Nest tạo **instance thứ hai** (state và cache bị tách đôi).
 
 **Re-export** module để gom:
 
@@ -122,6 +145,20 @@ export class UsersController {
 ```
 
 Status mặc định: `200`, riêng `@Post()` là `201`. Handler có thể trả giá trị thường, `Promise` hoặc `Observable` (Nest subscribe và lấy giá trị **cuối cùng** trước khi stream hoàn tất). Object và array được serialize thành JSON.
+
+### Decorator biến thành route bằng cách nào
+
+`@Controller('users')` và `@Get(':id')` không đăng ký gì vào server. Chúng chỉ gắn metadata (path, HTTP method) lên class và method. Khi `app.init()` chạy, Nest đọc metadata của từng controller, ghép prefix, version và path, rồi đăng ký vào Express/Fastify **một closure** cho mỗi method. Closure đó đã gắn sẵn guard, interceptor, pipe và filter của route ([bài 05](./05-request-lifecycle.md)).
+
+```text
+GET /api/users/7
+  → router của Express khớp '/api/users/:id'
+  → closure của Nest: guard → interceptor → pipe ('7' → 7)
+  → usersController.findOne(7)
+  → giá trị trả về → adapter ghi status 200 + JSON
+```
+
+Controller cũng do DI container tạo (một instance dùng chung cho mọi request khi ở scope mặc định), nhưng không phải provider: class khác không inject được controller, và state theo request không được đặt vào field của nó.
 
 DTO nên là **class**, không phải `interface`: interface biến mất sau khi compile nên pipe không biết kiểu.
 
@@ -188,6 +225,8 @@ async login(@Body() dto: LoginDto, @Res({ passthrough: true }) res: Response) {
 ```
 
 Đặt route tĩnh trước route có tham số. NestJS 12 có option `routeConflictPolicy` trong `NestApplicationOptions` để phát hiện route trùng hoặc bị che, và `routeResolutionStrategy` để chọn theo độ cụ thể; cả hai mặc định giữ hành vi cũ.
+
+Lý do: router của Express thử các route theo đúng thứ tự đăng ký và dừng ở route khớp đầu tiên, mà Nest đăng ký theo thứ tự method trong class. Với code trên, `GET /users/me` chạy `findOne('me')`; nếu có `ParseIntPipe` thì client nhận `400`, một lỗi không hề gợi ý rằng vấn đề nằm ở routing. Thứ tự giữa **hai controller** khác nhau phụ thuộc thứ tự module được duyệt, nên đừng để hai controller có path chồng nhau.
 
 **Wildcard** (cú pháp từ Nest 11 / Express 5): wildcard phải có tên.
 
@@ -259,7 +298,7 @@ constructor(@Optional() @Inject('OPTIONS') private readonly options?: Options) {
 @Inject(Logger) private readonly logger!: Logger; // property injection
 ```
 
-Ưu tiên **constructor injection**: dependency rõ ràng và test chỉ cần `new`. Property injection chủ yếu để tránh `super(...)` dài trong class kế thừa.
+Ưu tiên **constructor injection**: dependency rõ ràng và test chỉ cần `new`. Property injection chủ yếu để tránh `super(...)` dài trong class con (inheritance).
 
 ## 7. Chia module theo tính năng
 

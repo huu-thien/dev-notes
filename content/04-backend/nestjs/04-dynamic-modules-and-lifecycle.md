@@ -88,6 +88,8 @@ MailModule.forRootAsync({
 })
 ```
 
+`DynamicModule` không phải loại module mới: Nest gộp các field trong object trả về với metadata của `@Module()` trên class `module`. `options` trở thành một provider bình thường dưới token `MAIL_OPTIONS`, nên `MailService` nhận nó qua DI. Với bản async, provider đó là factory: container resolve `inject`, gọi `useFactory`, `await` kết quả, rồi mới tạo `MailService`. Vì factory chạy trong ngữ cảnh của `MailModule`, `inject: [ConfigService]` chỉ được khi `ConfigService` nhìn thấy được từ đó (global, hoặc khai trong `imports` của `forRootAsync`).
+
 ## 3. ConfigurableModuleBuilder
 
 Nest sinh sẵn token, `register` và `registerAsync` (gồm `useFactory`, `useClass`, `useExisting`):
@@ -126,15 +128,28 @@ constructor(@Inject(MODULE_OPTIONS_TOKEN) private readonly options: MailOptions)
 
 Đây là quy ước đặt tên, Nest không ép hành vi.
 
+### Gọi hai lần thì có mấy instance
+
+Mặc định Nest nhận diện dynamic module theo **object reference**. Mỗi lần gọi `register()` tạo một object mới:
+
+```ts
+// hai module JwtModule khác nhau, mỗi module có instance provider riêng, dù options giống hệt
+@Module({ imports: [CacheModule.register({ ttl: 5 })] }) class A {}
+@Module({ imports: [CacheModule.register({ ttl: 5 })] }) class B {}
+// A ghi vào in-memory cache, B không đọc thấy
+```
+
+Muốn dùng chung: gán kết quả vào một biến rồi import biến đó, hoặc import một lần trong một module và re-export. Option `moduleIdGeneratorAlgorithm: 'deep-hash'` khi tạo app gộp các định nghĩa giống nhau, đổi lại boot chậm hơn vì phải serialize và hash. Đây cũng là lý do `forRoot` chỉ nên gọi **một lần**: gọi hai lần với DB là hai connection pool.
+
 ## 5. Lifecycle hook
 
 | Hook (implement interface) | Thời điểm |
 |---|---|
 | `OnModuleInit.onModuleInit()` | Dependency của module đã resolve |
-| `OnApplicationBootstrap.onApplicationBootstrap()` | Mọi module đã init, trước khi nhận kết nối |
+| `OnApplicationBootstrap.onApplicationBootstrap()` | Mọi module đã init, trước khi nhận connection |
 | `OnModuleDestroy.onModuleDestroy()` | Bắt đầu tắt |
-| `BeforeApplicationShutdown.beforeApplicationShutdown(signal)` | Sau destroy, trước khi đóng kết nối |
-| `OnApplicationShutdown.onApplicationShutdown(signal)` | Sau khi đóng kết nối |
+| `BeforeApplicationShutdown.beforeApplicationShutdown(signal)` | Sau destroy, trước khi đóng connection |
+| `OnApplicationShutdown.onApplicationShutdown(signal)` | Sau khi đóng connection |
 
 ```mermaid
 flowchart TD
@@ -143,11 +158,23 @@ flowchart TD
     C --> D["app phục vụ request"]
     D -- "SIGTERM hoặc app.close()" --> E["onModuleDestroy"]
     E --> F["beforeApplicationShutdown"]
-    F --> G["đóng server và kết nối"]
+    F --> G["đóng server và connection"]
     G --> H["onApplicationShutdown"]
 ```
 
 Thứ tự init: module được import **sâu nhất** (và global module) chạy trước, root module chạy sau cùng; khi tắt thì ngược lại. **NestJS 12** còn sắp xếp hook giữa các provider theo **tầng phụ thuộc**, nên thứ tự có thể khác bản 11.
+
+Ví dụ `AppModule → OrdersModule → DatabaseModule`:
+
+| Giai đoạn | Thứ tự | Vì sao cần |
+|---|---|---|
+| `onModuleInit` | `DatabaseModule` → `OrdersModule` → `AppModule` | `OrdersModule` dùng được DB khi init |
+| `onApplicationBootstrap` | Cùng thứ tự, sau khi **mọi** `onModuleInit` xong | Việc cần toàn app sẵn sàng (bắt đầu consume queue) |
+| Ba hook tắt | Ngược lại: `AppModule` → `OrdersModule` → `DatabaseModule` | Người dùng DB dọn trước DB |
+
+Trong `close()`, Nest chạy lần lượt `onModuleDestroy` → `beforeApplicationShutdown` → đóng server → `onApplicationShutdown`. Điểm dễ sai: lúc `onModuleDestroy` chạy, server **vẫn chưa đóng** và request đang xử lý vẫn cần DB. Đóng pool ở `onModuleDestroy` làm các request đó lỗi; đóng ở `onApplicationShutdown` thì an toàn.
+
+Nếu một hook khởi động reject, `app.init()` ném lỗi và cổng không mở. Hook chậm làm boot chậm đúng bằng thời gian chờ.
 
 Hook có thể `async`. Hook **không chạy** cho class request-scoped và module được lazy load.
 
@@ -167,7 +194,7 @@ export class SearchIndex implements OnModuleInit, OnApplicationShutdown {
 }
 ```
 
-❌ Kết nối trong constructor: constructor không `await` được, lỗi thành unhandled rejection. ✅ Dùng `onModuleInit` hoặc async provider.
+❌ Connect trong constructor: constructor không `await` được, lỗi thành unhandled rejection. ✅ Dùng `onModuleInit` hoặc async provider.
 
 ## 6. Graceful shutdown
 
@@ -182,7 +209,9 @@ await app.listen(3000);
 - Với `npm run start` trong Docker, signal có thể không tới process Node. Chạy thẳng `node dist/main.js`.
 - Adapter Express của NestJS 12 chờ các request đang xử lý hoàn tất khi tắt.
 
-Cơ chế bên dưới, minh hoạ bằng `node:http` (chạy được): ngừng nhận kết nối mới, request dở vẫn hoàn thành.
+Khi nhận signal, Nest chạy chuỗi hook tắt, gỡ listener rồi gửi lại chính signal đó cho process để Node kết thúc theo mặc định. Signal thứ hai đến trong lúc đang tắt không chạy chuỗi lần nữa. `app.close()` chỉ chạy hook, không tự kết thúc process: còn `setInterval` hay socket mở thì process vẫn sống.
+
+Cơ chế bên dưới, minh hoạ bằng `node:http` (chạy được): ngừng nhận connection mới, request dở vẫn hoàn thành.
 
 ```ts
 import { createServer } from 'node:http';
@@ -232,7 +261,7 @@ Giới hạn: không lazy load được controller, gateway, resolver, middlewar
 > Module được tạo bởi static method nhận tham số và trả `DynamicModule` (`module`, `providers`, `exports`, `imports`, `global`). Dùng để cấu hình module dùng lại.
 
 > [!question]- forRoot khác forFeature?
-> `forRoot` cấu hình hạ tầng một lần (kết nối DB). `forFeature` đăng ký phần riêng của từng tính năng (repository cho entity) trên cấu hình đó.
+> `forRoot` cấu hình hạ tầng một lần (connection tới DB). `forFeature` đăng ký phần riêng của từng tính năng (repository cho entity) trên cấu hình đó.
 
 > [!question]- onModuleInit khác onApplicationBootstrap?
 > `onModuleInit` chạy khi module đó sẵn sàng; `onApplicationBootstrap` chạy sau khi **mọi** module đã init.

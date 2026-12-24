@@ -1,0 +1,27 @@
+.tank-room { position: fixed; inset: 0; z-index: 60; overflow: hidden; color-scheme: dark; background: #15110f; color: #f4efe4; }
+.tank-view { position: absolute; inset: 0; animation: tank-in 1.2s ease-out both; }
+.tank-view canvas { display: block; cursor: pointer; touch-action: manipulation; }
+@keyframes tank-in { from { opacity: 0; } }
+.tank-failed { position: absolute; inset: 0; display: grid; place-items: center; padding: 2rem; text-align: center; }
+
+.tank-back { position: absolute; top: 1rem; left: 1rem; display: flex; align-items: center; gap: .4rem; padding: .45rem .85rem; border-radius: 99px; background: #0b0f0fa6; font-size: .82rem; font-weight: 500; transition: background .2s; }
+.tank-back:hover { background: #0b0f0f; }
+.tank-bar { position: absolute; left: 50%; bottom: max(1rem, env(safe-area-inset-bottom)); translate: -50%; display: flex; gap: .25rem; padding: .3rem; border-radius: 99px; background: #0b0f0fb3; opacity: .72; transition: opacity .25s; }
+.tank-bar:is(:hover, :focus-within) { opacity: 1; }
+.tank-bar button { display: flex; align-items: center; gap: .45rem; padding: .55rem 1rem; border: 0; border-radius: 99px; background: none; color: inherit; font-size: .88rem; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background .2s; }
+.tank-bar button:hover { background: #ffffff1f; }
+.tank-bar button:active { background: #ffffff33; }
+.tank-bar button[aria-pressed='true'] { color: #8fe6cf; }
+.tank-room :is(a, button):focus-visible { outline: 2px solid #8fe6cf; outline-offset: 2px; }
+
+.fish-tag { position: absolute; top: 0; left: 0; pointer-events: none; }
+.fish-tag p { position: absolute; bottom: 1.7rem; left: 0; translate: -50%; margin: 0; padding: .4rem .8rem .5rem; border-radius: .8rem; background: #f7f1e2; color: #3b4440; font-size: .78rem; line-height: 1.35; text-align: center; white-space: nowrap; animation: tag-in .25s cubic-bezier(.2, 1.4, .4, 1); }
+.fish-tag p::after { content: ''; position: absolute; left: 50%; bottom: -.3rem; width: .7rem; height: .7rem; translate: -50%; rotate: 45deg; background: inherit; }
+.fish-tag b { display: block; color: #14322b; font-size: 1rem; }
+@keyframes tag-in { from { opacity: 0; transform: translateY(6px) scale(.9); } }
+
+.knock { position: absolute; width: 5rem; height: 5rem; margin: -2.5rem; border: 2px solid #dffcf3; border-radius: 50%; pointer-events: none; animation: knock .55s ease-out both; }
+@keyframes knock { from { opacity: .7; scale: .1; } to { opacity: 0; scale: 1; } }
+
+@media (max-width: 30rem) { .tank-bar button { padding: .55rem .75rem; font-size: .82rem; } }
+@media (prefers-reduced-motion: reduce) { .tank-view, .fish-tag p { animation: none; } }

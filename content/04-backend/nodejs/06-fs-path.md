@@ -7,6 +7,7 @@ status: done
 
 > [!summary] Tóm tắt
 > - `node:fs` có ba kiểu API: **promise** (`node:fs/promises`, nên dùng), **callback**, **sync** (chỉ cho script và lúc khởi động).
+> - Bản bất đồng bộ chạy trên **thread pool** của libuv.
 > - File lớn dùng [stream](09-streams.md), đừng `readFile` cả file.
 > - Ghép đường dẫn bằng `path.join` / `path.resolve`, không cộng chuỗi.
 > - Đường dẫn từ người dùng phải kiểm tra **path traversal**.
@@ -54,6 +55,14 @@ Với bản sync, nội dung in **trước** `End`; với bản bất đồng b�
 | Xử lý lỗi | `try/catch` | Tham số `err` | `try/catch` + `await` |
 | Dùng khi | CLI, khởi động | API cũ, đường nóng cần hiệu năng | Mặc định |
 
+### Chuyện gì xảy ra bên dưới
+
+`fs.readFile` không phải một thao tác mà là một chuỗi: `open` (nhận **file descriptor**, số nguyên đại diện file đang mở) → `fstat` (biết kích thước) → `read` một hoặc nhiều lần → `close`. Ở bản bất đồng bộ, mỗi bước là một việc gửi vào [thread pool](02-event-loop.md#5-thread-pool), xong thì callback chạy ở phase poll rồi mới gửi bước tiếp. Hệ quả:
+
+- Một lần `readFile` đi vòng qua pool và loop nhiều lần, nên với file nhỏ đã nằm trong page cache của OS, bản async có thể **chậm hơn** bản sync. Đổi lại, loop không bị giữ khi đĩa chậm (ổ mạng, đĩa bận).
+- Số thao tác file chạy song song thật sự bị giới hạn bởi số thread của pool (mặc định 4), và chúng tranh chỗ với `dns.lookup`, `crypto`, `zlib`.
+- `write` trả về nghĩa là dữ liệu đã vào **page cache** của OS, chưa chắc đã xuống đĩa. Mất điện thì mất; muốn chắc phải `fsync` (`filehandle.sync()` hoặc option `flush: true`).
+
 ## 2. Thao tác hằng ngày
 
 ```js
@@ -89,9 +98,10 @@ try {
 |---|---|
 | `ENOENT` | Không tồn tại |
 | `EEXIST` | Đã tồn tại |
-| `EACCES`, `EPERM` | Không đủ quyền |
+| `EACCES`, `EPERM` | Không đủ quyền (trên Windows còn gặp khi file đang được mở) |
 | `EISDIR`, `ENOTDIR` | Nhầm file với thư mục |
 | `EMFILE` | Mở quá nhiều file cùng lúc |
+| `EXDEV` | `rename` qua hai filesystem khác nhau |
 
 | Flag | Ý nghĩa |
 |---|---|
@@ -100,9 +110,11 @@ try {
 | `a`, `a+` | Nối cuối |
 | thêm `x` | Thất bại nếu đã tồn tại |
 
+`wx` là kiểm tra và tạo trong **một** thao tác của OS, nên hai process cùng chạy chỉ một bên thành công; dùng được làm lock file đơn giản. Cờ `w` thì **cắt file về 0 byte ngay lúc mở**, trước khi ghi nội dung mới.
+
 ## 3. FileHandle
 
-`open` trả về `FileHandle`. **Phải đóng**, nếu không sẽ rò file descriptor.
+`open` trả về `FileHandle` bọc một file descriptor. **Phải đóng**, nếu không sẽ rò descriptor cho tới khi mọi lần mở tiếp theo lỗi `EMFILE`.
 
 ```js
 // handle.mjs
@@ -128,6 +140,22 @@ try {
 
 `await using` (explicit resource management) chạy trực tiếp từ Node 24.
 
+`read` có thể trả **ít byte hơn** yêu cầu, và trả `bytesRead = 0` khi hết file, nên phải lặp. Đọc file 200 KiB với buffer 64 KiB cho đúng nhịp mà stream cũng dùng:
+
+```js
+// chunks.mjs
+import { open, writeFile } from 'node:fs/promises';
+
+await writeFile('f.bin', Buffer.alloc(200 * 1024, 97));
+await using h = await open('f.bin');
+const b = Buffer.alloc(65536);                  // một buffer dùng lại, bộ nhớ không đổi
+let r;
+while ((r = await h.read(b, 0, b.length, null)).bytesRead) process.stdout.write(r.bytesRead + ' ');
+// 65536 65536 65536 8192
+```
+
+Chỉ `b.subarray(0, bytesRead)` là dữ liệu hợp lệ; phần còn lại là của lần đọc trước. Vì buffer được dùng lại, muốn giữ chunk thì phải copy.
+
 ## 4. Thư mục, glob, watch
 
 ```js
@@ -147,6 +175,8 @@ console.log(found.sort()); // [ 'p/src/index.ts', 'p/src/util/str.ts' ]
 
 await rm('p', { recursive: true, force: true });
 ```
+
+`withFileTypes` trả luôn loại của mỗi entry, tránh gọi `stat` thêm cho từng file. `readdir` gom cả kết quả vào mảng; thư mục rất lớn thì dùng `opendir` để duyệt dần.
 
 ```js
 // watch.mjs
@@ -169,9 +199,11 @@ try {
 clearTimeout(guard);
 ```
 
-`fs.watch` dựa vào cơ chế của OS nên số sự kiện khác nhau giữa nền tảng (một lần lưu có thể phát nhiều sự kiện): cần debounce. Ổ mạng và một số volume Docker không phát sự kiện.
+`fs.watch` không dùng thread pool mà dựa vào cơ chế thông báo của OS (inotify trên Linux, `ReadDirectoryChangesW` trên Windows…) nên số sự kiện khác nhau giữa nền tảng (một lần lưu có thể phát nhiều sự kiện): cần debounce. Ổ mạng và một số volume Docker không phát sự kiện. Editor lưu file bằng cách ghi file mới rồi `rename`, nên watch **một file** có thể mất dấu sau lần lưu đầu; watch thư mục bền hơn.
 
 ## 5. Module path
+
+`path` chỉ **xử lý string**, không chạm vào đĩa.
 
 ```js
 // paths.mjs
@@ -195,7 +227,7 @@ console.log(path.win32.join('a', 'b'));                    // a\b
 | Gặp đoạn bắt đầu bằng `/` | Coi như đoạn thường | Bỏ hết phần trước |
 | Không có đoạn tuyệt đối | Giữ tương đối | Dựa trên `process.cwd()` |
 
-Chuyển giữa URL `file://` và đường dẫn bằng `fileURLToPath` / `pathToFileURL` của `node:url` (đừng dùng `url.pathname` trên Windows).
+Chuyển giữa URL `file://` và đường dẫn bằng `fileURLToPath` / `pathToFileURL` của `node:url` (đừng dùng `url.pathname`: nó còn `%20` và có `/` thừa trước ổ đĩa trên Windows).
 
 ## 6. Chống path traversal
 
@@ -203,6 +235,8 @@ Chuyển giữa URL `file://` và đường dẫn bằng `fileURLToPath` / `path
 // ❌ GET /files?name=../../etc/passwd đọc được file ngoài thư mục
 const file = await readFile(`./uploads/${req.query.name}`);
 ```
+
+OS hiểu `..` là "lên một cấp", nên string của người dùng quyết định được file nào bị đọc.
 
 ```js
 // safe.mjs
@@ -229,11 +263,15 @@ for (const bad of ['../secret', '/etc/passwd', 'a/../../x']) {
 // chặn a/../../x
 ```
 
-`full.startsWith(BASE)` là **chưa đủ** (`/app/uploads-evil` cũng khớp). Symlink bên trong thư mục vẫn có thể trỏ ra ngoài: dùng `fs.realpath` rồi kiểm tra lại. Tốt nhất không dùng tên của người dùng làm tên file: sinh UUID, lưu tên gốc trong database.
+Cách làm: **chuẩn hoá trước, kiểm tra sau**. Lọc chuỗi `../` bằng `replace` thì `....//` lọt qua. `full.startsWith(BASE)` là **chưa đủ** (`/app/uploads-evil` cũng khớp). `isAbsolute(rel)` bắt trường hợp Windows trỏ sang ổ đĩa khác.
+
+`path.resolve` không biết gì về symlink: một link bên trong thư mục vẫn có thể trỏ ra ngoài. Nếu người dùng tạo được link (giải nén file của họ chẳng hạn) thì `fs.realpath` rồi kiểm tra lại. Tốt nhất không dùng tên của người dùng làm tên file: sinh UUID, lưu tên gốc trong database.
 
 ## 7. Ghi file an toàn
 
-Process chết giữa lúc `writeFile` để lại file dở dang. Ghi ra file tạm rồi `rename` (nguyên tử trên cùng filesystem):
+`writeFile` mở bằng cờ `w` (cắt về rỗng) rồi ghi dần. Ai đọc đúng lúc đó, hoặc process chết giữa chừng, sẽ thấy file dở dang. Đọc liên tục trong lúc ghi đè một file JSON 5 MB nhiều lần cho thấy phần lớn lần đọc nhận JSON hỏng (một lần thử: 27 trên 29).
+
+Ghi ra file tạm rồi `rename`: trên cùng filesystem, `rename` thay thế **nguyên tử**, người đọc thấy bản cũ hoặc bản mới, không thấy nửa chừng.
 
 ```js
 // atomic.mjs
@@ -249,7 +287,13 @@ await writeAtomic('state.json', JSON.stringify({ n: 1 }));
 console.log(await readFile('state.json', 'utf8')); // {"n":1}
 ```
 
-Nhiều process cùng ghi một file cần cơ chế khoá, và thường là dấu hiệu nên dùng database.
+Ba điều kiện cần nhớ:
+
+- File tạm phải nằm **cùng thư mục** (cùng filesystem); đặt ở `/tmp` dễ gặp `EXDEV`.
+- **Windows**: `rename` đè lên file đang được process khác mở có thể lỗi `EPERM`. Thử đúng kịch bản trên, không lần đọc nào hỏng nhưng thỉnh thoảng `rename` lỗi, nên cần retry ngắn.
+- Để chắc chắn việc đổi tên sống sót qua mất điện trên Linux còn phải `fsync` thư mục chứa. Đa số ứng dụng không cần mức đó.
+
+Nhiều process cùng ghi một file cần cơ chế lock (rename nguyên tử không chống được mất cập nhật: hai bên đọc cùng bản cũ, bên ghi sau đè bên trước), và thường là dấu hiệu nên dùng database.
 
 ## 8. Lỗi thường gặp
 
@@ -269,6 +313,8 @@ await Promise.all(files.map((f) => readFile(f)));
 // ✅ giới hạn đồng thời (xem mapLimit ở bài Event Loop của JavaScript)
 await mapLimit(files, 50, (f) => readFile(f));
 ```
+
+Trần số file mở do OS và runtime đặt: thử mở liên tục bằng `openSync` trên một máy Windows thì lỗi `EMFILE` sau 8189 file; trên Linux xem `ulimit -n`. Socket cũng tính vào trần này.
 
 ## 9. Câu hỏi phỏng vấn
 

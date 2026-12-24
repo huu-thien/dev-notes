@@ -52,6 +52,7 @@ kbd { font: .7rem var(--font-code), monospace; border: 1px solid var(--line); bo
 .dark .backdrop canvas { color: color-mix(in srgb, var(--tc) 50%, #fff); opacity: .55; }
 
 .topbar-tools { display: flex; align-items: center; gap: .5rem; margin-left: auto; }
+@media (max-width: 26rem) { .brand-name { display: none; } } /* điện thoại nhỏ: nhường chỗ cho các nút */
 .dock { display: none; }
 @media (min-width: 64rem) {
   .topbar { display: grid; grid-template-columns: 1fr auto 1fr; }
@@ -344,7 +345,8 @@ details[open] > summary.callout-title::after { content: '－'; }
 .flat .stage-text .prose-cert { max-width: none; }
 .stage-text .prose-cert h3 { font-size: 1rem; }
 .prose-cert blockquote { margin: 1rem 0; padding: .1rem 0 .1rem 1rem; border-left: 3px solid var(--accent); }
-.scene-box { position: relative; isolation: isolate; height: min(70vh, 40rem); border: 1px solid var(--line); border-radius: 1rem; overflow: hidden; background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); touch-action: none; }
+.scene-box { position: relative; isolation: isolate; height: min(70vh, 40rem); border: 1px solid var(--line); border-radius: 1rem; overflow: hidden; background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
+.scene-box, .scene-box * { touch-action: pan-y !important; } /* vuốt dọc vẫn cuộn trang, OrbitControls tự gắn none */
 .scene-tools { position: absolute; right: .6rem; top: .6rem; z-index: 20; display: flex; gap: .35rem; }
 .scene-wait { display: grid; place-items: center; height: 100%; color: var(--muted); }
 .hint { font-size: .75rem; color: var(--muted); margin-top: .4rem; }

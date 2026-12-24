@@ -6,11 +6,11 @@ status: done
 # Go: thư viện chuẩn, HTTP server, JSON, slog và Gin
 
 > [!summary] Tóm tắt
-> - `net/http` đủ làm REST API: từ Go 1.22, `ServeMux` hỗ trợ method và path parameter.
-> - Production phải đặt **timeout**, đóng `Body`, và **graceful shutdown**.
-> - `encoding/json` chỉ thấy field export; kiểm soát bằng struct tag.
-> - `log/slog` là structured logging chuẩn (1.21+).
-> - Gin là framework phổ biến khi muốn routing nhóm, binding, validate sẵn.
+> - `net/http` đủ để làm REST API. Từ Go 1.22, `ServeMux` hỗ trợ method và path parameter (`GET /users/{id}`), nên không cần router bên ngoài cho nhiều trường hợp.
+> - Production phải đặt **timeout** cho server và client, đóng `resp.Body`, và có **graceful shutdown**. Thiếu timeout, một client chậm có thể giữ kết nối và goroutine vô thời hạn.
+> - `encoding/json` chỉ đọc và ghi field export, và kiểm soát hình dạng JSON bằng struct tag. Số trong `any` thành `float64`, nên ID lớn bị mất chính xác.
+> - `log/slog` (Go 1.21) là structured logging chuẩn: mỗi bản ghi là cặp key-value, có handler JSON hoặc text.
+> - Gin là framework phổ biến khi cần nhóm route, binding và validate có sẵn. Đổi lại, nó thêm dependency và một cách viết handler riêng.
 
 ## Mục lục
 
@@ -21,25 +21,29 @@ status: done
 - [5. encoding/json](#5-encodingjson)
 - [6. slog](#6-slog)
 - [7. REST API với Gin](#7-rest-api-với-gin)
-- [8. time, io, os, database/sql](#8-time-io-os-databasesql)
+- [8. time, io, bufio, database/sql](#8-time-io-bufio-databasesql)
 - [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
 - [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
 
 ## 1. Bản đồ stdlib
 
+Thư viện chuẩn của Go đủ rộng để làm được hầu hết việc của một service, nhưng nó được tổ chức theo lớp. Biết lớp nào làm việc gì giúp bạn không kéo dependency ngoài cho việc đã có sẵn.
+
 | Package | Việc |
 |---|---|
-| `fmt`, `strings`, `strconv`, `bytes` | Chuỗi |
-| `slices`, `maps`, `cmp` | Thao tác collection |
-| `io`, `bufio`, `os`, `io/fs`, `path/filepath` | File và stream |
-| `net/http`, `net/url` | HTTP |
-| `encoding/json` (và `json/v2` từ 1.27) | Serialize |
-| `database/sql` | DB (cần driver) |
-| `context`, `sync`, `errors`, `time` | Nền tảng |
-| `log/slog` | Log |
-| `flag`, `embed`, `os/signal`, `os/exec` | Chương trình |
-| `crypto/...` | Mật mã (`crypto/rand` cho token) |
-| `math/rand/v2` | Số ngẫu nhiên thường (không dùng cho bảo mật) |
+| `fmt`, `strings`, `strconv`, `bytes` | chuỗi, định dạng, chuyển đổi số |
+| `slices`, `maps`, `cmp` | thao tác collection, có generic (từ 1.21) |
+| `io`, `bufio`, `os`, `io/fs`, `path/filepath` | file và stream |
+| `net/http`, `net/url` | HTTP client và server |
+| `encoding/json` | serialize JSON; `encoding/json/v2` có từ Go 1.27 |
+| `database/sql` | giao diện chung cho database; cần driver riêng |
+| `context`, `sync`, `errors`, `time` | nền tảng của concurrency và lỗi |
+| `log/slog` | structured logging |
+| `flag`, `embed`, `os/signal`, `os/exec` | chương trình CLI và tương tác với hệ điều hành |
+| `crypto/...` | mật mã; dùng `crypto/rand` cho token và khoá |
+| `math/rand/v2` | số ngẫu nhiên thường; không dùng cho mục đích bảo mật |
+
+Điểm cần nhớ là `database/sql` không đi kèm driver. Nó chỉ định nghĩa interface (`driver.Driver`, `driver.Conn`, ...), và driver như `pgx` đăng ký chính nó qua hàm `init()`, đó là lý do import `_ "github.com/jackc/pgx/v5/stdlib"` như đã thấy ở [bài package](14-packages-project-layout.md).
 
 ## 2. HTTP server
 
@@ -61,7 +65,7 @@ type Todo struct {
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json") // header TRƯỚC WriteHeader
+	w.Header().Set("Content-Type", "application/json") // header phải đặt TRƯỚC WriteHeader
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
@@ -118,7 +122,7 @@ func main() {
 }
 ```
 
-Output:
+Chương trình này đã chạy với Go 1.25.4 và cho đúng đầu ra:
 
 ```
 -> GET /ping
@@ -133,21 +137,25 @@ Output:
 405 Method Not Allowed
 ```
 
-Cú pháp pattern (1.22+): `"[METHOD ][HOST]/path"`, `{id}` khớp một đoạn, `{path...}` khớp phần còn lại, `{$}` khớp đúng dấu `/` cuối. Pattern **cụ thể hơn** thắng. `GET` cũng khớp `HEAD`.
+Ba chi tiết đáng chú ý. Thứ nhất, `writeJSON` đặt header trước `WriteHeader`. Sau khi `WriteHeader` hoặc `Write` được gọi, header đã gửi đi và các thay đổi sau đó bị bỏ qua. Thứ hai, `http.MaxBytesReader` giới hạn body ở 1 MB; nếu không có nó, một client có thể gửi body vô hạn và làm hết bộ nhớ. Thứ ba, `DisallowUnknownFields` làm body `{"oops":1}` bị từ chối, nên client gửi sai tên field nhận được lỗi rõ ràng thay vì một object rỗng được tạo âm thầm.
 
-Mỗi request chạy trên **goroutine riêng**: dữ liệu dùng chung trong handler phải đồng bộ. `r.Context()` bị huỷ khi client ngắt.
+Cú pháp pattern từ Go 1.22 là `"[METHOD ][HOST]/path"`. `{id}` khớp một đoạn của path, `{path...}` khớp phần còn lại, và `{$}` khớp đúng dấu `/` cuối. Khi nhiều pattern khớp, pattern **cụ thể hơn** thắng. Pattern `GET` cũng khớp `HEAD`. Request tới `DELETE /ping` không khớp method nào, nên mux trả `405 Method Not Allowed`.
+
+Mỗi request chạy trên **goroutine riêng**. Điều này có nghĩa là dữ liệu dùng chung giữa các handler phải được đồng bộ, như đã nói ở [bài sync và context](12-sync-context-patterns.md). `r.Context()` bị huỷ khi client ngắt kết nối, nên công việc dài trong handler nên truyền context này xuống để dừng đúng lúc.
 
 ## 3. Timeout và graceful shutdown
+
+`http.ListenAndServe` là hàm tiện lợi nhưng không có timeout nào. Một client gửi header chậm từng byte có thể giữ một goroutine và một kết nối mãi (đây là dạng tấn công Slowloris). Cấu hình tường minh bằng `http.Server` khắc phục điều này:
 
 ```go
 func run() error {
 	srv := &http.Server{
 		Addr:              ":8080",
 		Handler:           routes(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second,  // thời gian tối đa đọc header
+		ReadTimeout:       15 * time.Second, // thời gian tối đa đọc cả request
+		WriteTimeout:      30 * time.Second, // thời gian tối đa ghi response
+		IdleTimeout:       60 * time.Second, // kết nối keep-alive rảnh tối đa
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -158,22 +166,26 @@ func run() error {
 
 	select {
 	case err := <-errCh:
-		return err // không mở được cổng
+		return err // không mở được cổng, hoặc lỗi khác của listener
 	case <-ctx.Done():
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx) // ngừng nhận mới, chờ request đang chạy
+	return srv.Shutdown(shutdownCtx) // ngừng nhận kết nối mới, chờ request đang chạy xong
 }
 ```
 
-`http.ListenAndServe` không có timeout nào: client chậm có thể giữ kết nối mãi (Slowloris).
+`signal.NotifyContext` biến tín hiệu SIGTERM (Kubernetes gửi khi dừng pod) thành một context bị huỷ. `Shutdown` đóng listener để không nhận request mới, rồi chờ các request đang xử lý. Nếu hết 10 giây mà vẫn còn request, `Shutdown` trả lỗi, và chương trình thoát, các kết nối còn lại bị cắt.
+
+Chú ý `errCh` có buffer 1. Nếu không có buffer và `select` đã chọn `ctx.Done()`, goroutine `ListenAndServe` khi trả lỗi sẽ block vĩnh viễn khi gửi vào `errCh`, và đó là goroutine leak. Buffer 1 cho phép gửi xong mà không cần ai nhận.
+
+Thứ tự dừng quan trọng: nên `Shutdown` HTTP server trước, rồi mới đóng database và worker. Nếu đóng database trước, các request đang chạy sẽ lỗi vì không còn connection.
 
 ## 4. HTTP client
 
 ```go
-var client = &http.Client{Timeout: 10 * time.Second} // dùng lại, KHÔNG tạo mỗi request
+var client = &http.Client{Timeout: 10 * time.Second} // tạo một lần và dùng lại, KHÔNG tạo mỗi request
 
 func fetchUser(ctx context.Context, url string) (User, error) {
 	var u User
@@ -186,14 +198,18 @@ func fetchUser(ctx context.Context, url string) (User, error) {
 		return u, fmt.Errorf("do request: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK { // 4xx/5xx KHÔNG phải err
+	if resp.StatusCode != http.StatusOK { // 4xx và 5xx KHÔNG phải err trong Go
 		return u, fmt.Errorf("unexpected status %s", resp.Status)
 	}
 	return u, json.NewDecoder(resp.Body).Decode(&u)
 }
 ```
 
-`http.DefaultClient` không có timeout. Quên đóng `Body` làm rò kết nối.
+`http.Client` giữ connection pool bên trong. Tạo client mới cho mỗi request nghĩa là mỗi request mở kết nối TCP và TLS mới, và pool không có tác dụng. Dùng một client chung cho cả chương trình là cách đúng.
+
+Quy ước khác với nhiều ngôn ngữ: một response 404 hay 500 **không** là lỗi ở tầng `client.Do`. `err` chỉ khác `nil` khi không có response nào (lỗi mạng, timeout, DNS). Bạn phải tự kiểm tra `StatusCode`, như trong ví dụ.
+
+`resp.Body` phải được đóng, kể cả khi không đọc nó. Nếu không đóng, connection không được trả về pool và không dùng lại được, và dần dần bạn hết file descriptor. `http.DefaultClient` không có timeout, nên một server treo sẽ giữ goroutine mãi. Đây là hai lỗi thường gặp nhất khi gọi API ngoài.
 
 ## 5. encoding/json
 
@@ -211,9 +227,9 @@ type Item struct {
 	ID      int       `json:"id"`
 	Name    string    `json:"name,omitempty"`
 	Count   int       `json:"count,string"`
-	Created time.Time `json:"created,omitzero"` // 1.24+
+	Created time.Time `json:"created,omitzero"` // từ Go 1.24
 	Note    *string   `json:"note"`
-	secret  string
+	secret  string    // chữ thường: không được marshal
 }
 
 type Status int
@@ -247,14 +263,17 @@ func main() {
 }
 ```
 
-Điểm cần nhớ:
+Chương trình đã chạy và cho đúng các dòng chú thích. Các điểm cần hiểu:
 
-- So khớp tên khi unmarshal **không phân biệt hoa thường**; field lạ bị bỏ qua (trừ khi `DisallowUnknownFields`).
-- `omitempty` không bỏ được struct rỗng như `time.Time{}`; dùng `omitzero`.
-- Số vào `any` thành `float64`: ID lớn mất chính xác.
-- Field thiếu giữ nguyên giá trị cũ; phân biệt "thiếu" và zero bằng con trỏ.
+- **Struct tag** quyết định tên và hình dạng JSON. `json:"count,string"` ghi số thành chuỗi `"2"`. `omitempty` bỏ field khi giá trị là zero, nhưng với struct như `time.Time{}` thì `omitempty` không bỏ được vì struct không được coi là rỗng. `omitzero` (Go 1.24) bỏ field khi giá trị là zero theo `IsZero`, nên giải quyết trường hợp đó.
+- **Không phân biệt hoa thường khi unmarshal.** Trong ví dụ, `"ID"` khớp với field `ID` dù JSON có thể dùng `id`. Field không có trong struct bị bỏ qua, trừ khi bạn bật `DisallowUnknownFields`.
+- **Số trong `any` thành `float64`.** Số `9007199254740993` không biểu diễn chính xác được trong `float64` (53 bit mantissa), nên bị làm tròn. Với ID lớn, dùng `UseNumber` để giữ dạng chuỗi, hoặc khai báo kiểu cụ thể.
+- **Phân biệt "thiếu" và "zero".** Field thiếu trong JSON giữ nguyên giá trị cũ của struct. Field có `null` hoặc không có khác zero value thường. Muốn biết field có được gửi hay không, dùng pointer (`*string`) hoặc một kiểu riêng.
+- **`MarshalJSON`** cho phép kiểu tuỳ chỉnh hình dạng JSON. Ở đây `Status` ghi thành chuỗi `"new"`, `"done"` thay vì số. Lưu ý map trong ví dụ được in theo thứ tự key đã sắp xếp: `encoding/json` luôn sắp key của map để đầu ra ổn định.
 
-**json/v2**: thử nghiệm ở 1.25 (`GOEXPERIMENT=jsonv2`), thành package chính thức `encoding/json/v2` và `encoding/json/jsontext` ở **1.27**. v2 mặc định từ chối UTF-8 sai và key trùng. `encoding/json` (v1) từ 1.27 chạy trên lõi v2 nhưng giữ hành vi cũ.
+### json/v2 (Go 1.27)
+
+Go 1.27 thêm `encoding/json/v2` và `encoding/json/jsontext` là package chính thức. Thử nghiệm bắt đầu ở Go 1.25 qua `GOEXPERIMENT=jsonv2`. Ở v2, mặc định nghiêm ngặt hơn: từ chối UTF-8 không hợp lệ và object có key trùng lặp, trong khi v1 chấp nhận. `encoding/json` (v1) từ 1.27 được xây trên lõi của v2 nhưng vẫn giữ hành vi cũ cho code hiện có. Đây là các thông tin đã xác minh trong release notes 1.27. Chưa chạy được ví dụ v2 trên máy kiểm tra (đang dùng Go 1.25.4), nên chưa kiểm chứng cú pháp API của v2 trong bài này.
 
 ## 6. slog
 
@@ -271,7 +290,7 @@ func main() {
 		Level: slog.LevelInfo,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.TimeKey && len(groups) == 0 {
-				return slog.Attr{} // bỏ thời gian cho output ổn định
+				return slog.Attr{} // bỏ thời gian để đầu ra ổn định khi so sánh
 			}
 			return a
 		},
@@ -283,16 +302,24 @@ func main() {
 }
 ```
 
-Output:
+Đầu ra đã chạy:
 
 ```
 {"level":"INFO","msg":"request","service":"api","method":"GET","status":200}
 {"level":"ERROR","msg":"db","service":"api","conn":{"host":"db1","retry":3}}
 ```
 
-`slog.SetDefault(log)` đặt logger mặc định. Dùng `InfoContext(ctx, ...)` để handler lấy trace id từ context. `TextHandler` cho dev, `JSONHandler` cho production. Go 1.26 thêm `slog.NewMultiHandler`. Không log mật khẩu, token.
+Tách hai khái niệm: **logger** là nơi bạn gọi (`Info`, `Error`), còn **handler** quyết định định dạng và đích ghi. Cùng một lệnh log có thể ra JSON cho production và text cho máy dev, chỉ bằng cách đổi handler. `Level` lọc bản ghi: `Debug` bị bỏ vì dưới ngưỡng `Info`. `ReplaceAttr` cho phép đổi hoặc xoá từng thuộc tính trước khi ghi.
+
+Các đối số đi theo cặp key-value. Có thể viết `"method", "GET"` (đoán kiểu lúc chạy) hoặc `slog.Int("status", 200)` (kiểu được khai báo rõ). Kiểu khai báo rõ nhanh hơn một chút và tránh được việc đặt sai key/value thành lệch cặp. `slog.Group` gom các thuộc tính thành object lồng.
+
+`InfoContext(ctx, ...)` cho phép handler lấy thông tin từ context, như trace id, và thêm vào bản ghi. Đó là cách nối log với trace mà không phải truyền logger qua mọi hàm. `slog.SetDefault(log)` đặt logger mặc định cho các package khác.
+
+Go 1.26 thêm `slog.NewMultiHandler` để gửi một bản ghi tới nhiều handler, ví dụ vừa ghi file vừa gửi đi nơi khác (đã xác minh trong release notes 1.26). Đừng log mật khẩu, token, hay dữ liệu cá nhân. Handler không tự che những thứ đó.
 
 ## 7. REST API với Gin
+
+Gin là framework HTTP có sẵn routing theo nhóm, binding JSON và validate qua struct tag, và hệ middleware riêng. Nó dùng cùng ý tưởng handler với `net/http` nhưng nhận một `*gin.Context` thay cho hai tham số.
 
 ```bash
 go get github.com/gin-gonic/gin@latest
@@ -325,7 +352,7 @@ func main() {
 		id, err := strconv.Atoi(c.Param("id"))
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
-			return // c.JSON không tự dừng hàm
+			return // c.JSON không tự dừng hàm: thiếu return thì code bên dưới vẫn chạy
 		}
 		c.JSON(http.StatusOK, User{ID: id, Name: "Thien"})
 	})
@@ -350,7 +377,11 @@ curl http://localhost:8080/ping        # {"message":"pong"}
 curl http://localhost:8080/users/1     # {"id":1,"name":"Thien"}
 ```
 
-Ghép với tầng service ([Clean Architecture](14-packages-project-layout.md#6-clean-architecture)):
+Ví dụ này **chưa được chạy trên máy kiểm tra**: module `github.com/gin-gonic/gin` không có trong `go.mod` và bài này không cài thêm dependency. Đoạn kiểm tra cho thấy lỗi `no required module provides package github.com/gin-gonic/gin`, đúng như kỳ vọng khi thiếu dependency. Cú pháp và hành vi mô tả ở đây dựa trên API công khai của Gin; cần chạy `go get` trong một module thật để xác minh đầu ra.
+
+Điểm dễ sai nhất là `c.JSON` không dừng hàm. Quên `return` sau khi trả lỗi thì phần còn lại của handler vẫn chạy, và có thể ghi thêm response thứ hai.
+
+Gin thường được ghép với tầng service của [Clean Architecture](14-packages-project-layout.md#6-clean-architecture): handler chỉ chuyển request và response, còn nghiệp vụ nằm trong service:
 
 ```go
 func GetUserHandler(s *user.Service) gin.HandlerFunc {
@@ -365,16 +396,16 @@ func GetUserHandler(s *user.Service) gin.HandlerFunc {
 }
 ```
 
-Lưu ý: truyền `c.Request.Context()` xuống tầng dưới; `*gin.Context` được tái sử dụng sau request nên goroutine nền phải dùng `c.Copy()`; production đặt `GIN_MODE=release` và chạy qua `http.Server` để có timeout.
+Một số điểm cần nhớ khi dùng Gin trong production. Truyền `c.Request.Context()` xuống tầng dưới để request bị huỷ khi client ngắt. `*gin.Context` được tái sử dụng sau khi request kết thúc, nên goroutine nền không được giữ nó; cần dùng `c.Copy()` trước khi chuyển sang goroutine. Đặt `GIN_MODE=release` để tắt chế độ debug. Và chạy Gin qua một `http.Server` có timeout như mục 3, thay vì `r.Run` mặc định, để có timeout và graceful shutdown.
 
 | Lựa chọn | Đặc điểm |
 |---|---|
-| `net/http` | Không dependency, đủ cho đa số |
-| `chi` | Router nhẹ, tương thích `http.Handler` |
-| Gin, Echo | Binding, validate, nhóm route, hệ middleware riêng |
-| Fiber | Dựa trên `fasthttp`, không tương thích `net/http` trực tiếp |
+| `net/http` | không có dependency; đủ cho đa số service, nhờ routing từ 1.22 |
+| `chi` | router nhẹ, tương thích `http.Handler`, giữ được middleware chuẩn |
+| Gin, Echo | binding, validate, nhóm route và hệ middleware riêng |
+| Fiber | dựa trên `fasthttp`, không tương thích trực tiếp với `net/http` |
 
-## 8. time, io, os, database/sql
+## 8. time, io, bufio, database/sql
 
 ```go
 package main
@@ -408,10 +439,18 @@ func main() {
 }
 ```
 
-`bufio.Scanner` mặc định giới hạn mỗi dòng 64 KB; so sánh thời gian bằng `t.Equal`, không `==`.
+Layout của `time` là một mốc cố định, `Mon Jan 2 15:04:05 MST 2006`, không phải mẫu tuỳ ý. Đó là lý do bạn viết `02/01/2006` để ra ngày/tháng/năm. `AddDate(0, 1, 0)` từ 31/1 sang tháng 2 không tồn tại ngày 31, nên Go chuẩn hoá thành 3/3 (năm 2026 không nhuận). Đây là hành vi cần biết khi tính hạn thanh toán.
+
+`time.Duration` là số nguyên nano giây. `90 * time.Minute` in ra `1h30m0s`, và `Hours()` trả về `float64`. Nhân với hằng số `time.Second` khi cần, không nhân với số trần: `time.Sleep(10)` ngủ 10 nano giây, không phải 10 giây.
+
+`bufio.Scanner` đọc theo dòng và có giới hạn 64 KB mỗi dòng. Dòng dài hơn khiến `Scan` trả về `false` và `sc.Err()` báo `bufio.Scanner: token too long`. Muốn xử lý dòng dài, dùng `sc.Buffer` để tăng giới hạn, hoặc `bufio.Reader`.
+
+`io.LimitReader` giới hạn số byte đọc, một lớp bảo vệ khi đọc dữ liệu không tin cậy. Khi so sánh thời gian, dùng `t.Equal(u)` thay vì `t == u`: hai `time.Time` cùng thời điểm nhưng khác location hoặc monotonic clock có thể không bằng nhau khi dùng `==`.
+
+Đoạn `database/sql` dưới đây cho thấy cách làm việc với pool. Nó không chạy được vì thiếu driver và database thật, nên được trình bày như mẫu:
 
 ```go
-db, err := sql.Open("pgx", dsn) // chưa kết nối; db là POOL, tạo một lần
+db, err := sql.Open("pgx", dsn) // chưa kết nối; db là POOL, chỉ tạo MỘT lần cho cả chương trình
 db.SetMaxOpenConns(20)
 db.SetConnMaxLifetime(30 * time.Minute)
 if err := db.PingContext(ctx); err != nil { ... }
@@ -426,47 +465,56 @@ for rows.Next() {
 		return err
 	}
 }
-return rows.Err() // đừng quên
+return rows.Err() // lỗi xảy ra giữa chừng khi duyệt không hiện qua Next, phải kiểm tra ở đây
 
 tx, err := db.BeginTx(ctx, nil)
 if err != nil {
 	return err
 }
-defer tx.Rollback() // vô hại sau Commit
+defer tx.Rollback() // vô hại sau khi Commit đã thành công
 // ... tx.ExecContext
 return tx.Commit()
 ```
 
+`sql.Open` không mở kết nối. Nó chỉ tạo pool. Lỗi kết nối thật chỉ lộ ra khi `Ping` hoặc truy vấn đầu tiên, nên gọi `PingContext` lúc khởi động để báo lỗi sớm. `SetMaxOpenConns` giới hạn số kết nối tới database, và `SetConnMaxLifetime` buộc pool thay kết nối cũ, để tránh dùng kết nối mà load balancer hay database đã đóng.
+
+Tham số `$1` do driver đưa vào, nên không có SQL injection. Nối chuỗi trực tiếp vào câu SQL thì có. `rows.Err()` phải được kiểm tra vì lỗi trong lúc duyệt không xuất hiện qua giá trị trả về của `Next`.
+
 ## 9. Lỗi thường gặp
 
-| ❌ | ✅ |
-|---|---|
-| `http.Error` rồi không `return` | `return` ngay |
-| Đặt header sau `WriteHeader`/`Write` | Đặt trước |
-| Server/client không timeout | Cấu hình tường minh |
-| `json` field chữ thường | Viết hoa + tag |
-| Bỏ error: `user, _ := s.GetUser(1)` trong handler | Kiểm tra và trả status phù hợp |
-| `time.Sleep(10)` tưởng là 10 giây | `10 * time.Second` (10 trần là 10 ns) |
+| ❌ | ✅ | Vì sao |
+|---|---|---|
+| `http.Error` rồi không `return` | `return` ngay sau khi ghi lỗi | code phía sau vẫn chạy và có thể ghi response thứ hai |
+| Đặt header sau `WriteHeader` hoặc `Write` | đặt header trước | header đã gửi đi, thay đổi sau đó bị bỏ qua |
+| Server hoặc client không có timeout | cấu hình tường minh | một peer chậm có thể giữ goroutine và kết nối vô thời hạn |
+| Field JSON chữ thường | viết hoa và thêm tag | `encoding/json` chỉ đọc được field export |
+| Bỏ error: `user, _ := s.GetUser(1)` trong handler | kiểm tra và trả status phù hợp | lỗi bị nuốt, client nhận dữ liệu rỗng với status 200 |
+| `time.Sleep(10)` tưởng là 10 giây | `10 * time.Second` | số trần là nano giây |
+| Quên đóng `resp.Body` | `defer resp.Body.Close()` ngay sau khi kiểm tra err | connection không về pool, file descriptor cạn dần |
 
 ## 10. Câu hỏi phỏng vấn
 
 > [!question]- Có cần framework không?
-> Không bắt buộc: `net/http` từ 1.22 đã có routing theo method và path param. Framework giúp binding/validate và nhóm middleware.
+> Không bắt buộc. Từ Go 1.22, `net/http` đã có routing theo method và path param. Framework giúp binding và validate sẵn, nhóm route, và hệ middleware. Với service nhỏ hoặc vừa, stdlib thường đủ và không thêm dependency.
 
 > [!question]- Graceful shutdown làm thế nào?
-> Bắt SIGTERM bằng `signal.NotifyContext`, gọi `Server.Shutdown` với deadline, đóng DB và worker sau đó.
+> Bắt SIGTERM bằng `signal.NotifyContext`, rồi gọi `Server.Shutdown` với một deadline. `Shutdown` đóng listener và chờ request đang chạy xong. Sau đó mới đóng database và các worker, vì request đang chạy vẫn cần chúng.
 
 > [!question]- Vì sao phải đọc và đóng `resp.Body`?
-> Để trả kết nối về pool và tránh leak goroutine/file descriptor.
+> Đóng `Body` trả kết nối về pool để dùng lại. Nếu không đóng, kết nối bị giữ, và dần dần hết connection và file descriptor. Đọc hết body trước khi đóng cũng giúp kết nối được tái sử dụng.
 
 > [!question]- Middleware trong `net/http` là gì?
-> Hàm `func(http.Handler) http.Handler`.
+> Một hàm nhận `http.Handler` và trả về `http.Handler`, có dạng `func(http.Handler) http.Handler`. Nó bọc handler gốc, làm việc trước và sau lời gọi `ServeHTTP`, như đo thời gian, ghi log, hay kiểm tra xác thực.
+
+> [!question]- Vì sao `sql.Open` không báo lỗi khi sai địa chỉ database?
+> `sql.Open` chỉ kiểm tra tham số và tạo pool, không mở kết nối. Lỗi kết nối xuất hiện ở `PingContext` hoặc truy vấn đầu tiên. Vì vậy nên Ping lúc khởi động để thất bại sớm và rõ ràng.
 
 ## Tham khảo
 
 - [Standard library](https://pkg.go.dev/std)
 - [Blog: Routing Enhancements for Go 1.22](https://go.dev/blog/routing-enhancements)
 - [Blog: Structured Logging with slog](https://go.dev/blog/slog)
+- [Go 1.27 release notes](https://go.dev/doc/go1.27) (json/v2)
 - [Gin documentation](https://gin-gonic.com/en/docs/)
 - [Accessing a relational database](https://go.dev/doc/database/)
 

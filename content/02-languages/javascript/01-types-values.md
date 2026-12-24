@@ -6,38 +6,42 @@ status: done
 # Kiểu dữ liệu và giá trị trong JavaScript
 
 > [!summary] Tóm tắt
-> - JavaScript có **8 kiểu**: 7 kiểu **primitive** (`undefined`, `null`, `boolean`, `number`, `bigint`, `string`, `symbol`) và `object`.
-> - Primitive **bất biến** và so sánh theo **giá trị**. Object so sánh theo **danh tính** (reference).
-> - Biến không có kiểu, **giá trị** mới có kiểu (dynamic typing).
-> - JavaScript luôn **truyền tham trị**; với object, giá trị được truyền là reference.
+> - Đặc tả ECMAScript định nghĩa **8 kiểu ngôn ngữ**: 7 kiểu **primitive** (`undefined`, `null`, `boolean`, `number`, `bigint`, `string`, `symbol`) và `object`.
+> - Kiểu gắn với **giá trị**, không gắn với biến. Đây là dynamic typing: cùng một biến có thể giữ `number` rồi `string`.
+> - Primitive **bất biến** và so sánh theo giá trị. Object có **danh tính** (identity): hai object chỉ bằng nhau khi cùng một reference.
+> - Mọi tham số đều được truyền theo **giá trị** (pass-by-value). Với object, "giá trị" được truyền là reference, nên thường gọi là *call by sharing*.
 
 ## Mục lục
 
-- [1. Tám kiểu dữ liệu](#1-tám-kiểu-dữ-liệu)
+- [1. Tám kiểu ngôn ngữ](#1-tám-kiểu-ngôn-ngữ)
 - [2. typeof và cách kiểm tra kiểu](#2-typeof-và-cách-kiểm-tra-kiểu)
 - [3. null và undefined](#3-null-và-undefined)
-- [4. Primitive và object trong bộ nhớ](#4-primitive-và-object-trong-bộ-nhớ)
+- [4. Primitive và object: bất biến, danh tính](#4-primitive-và-object-bất-biến-danh-tính)
 - [5. Truyền đối số vào hàm](#5-truyền-đối-số-vào-hàm)
-- [6. Truthy và falsy](#6-truthy-và-falsy)
+- [6. ToBoolean: truthy và falsy](#6-toboolean-truthy-và-falsy)
 - [7. Wrapper object và autoboxing](#7-wrapper-object-và-autoboxing)
 - [8. Symbol](#8-symbol)
 - [9. Lỗi thường gặp](#9-lỗi-thường-gặp)
 - [10. Câu hỏi phỏng vấn](#10-câu-hỏi-phỏng-vấn)
 
-## 1. Tám kiểu dữ liệu
+## 1. Tám kiểu ngôn ngữ
+
+Đặc tả gọi các kiểu này là *Language Types*. Mỗi giá trị JavaScript thuộc đúng một kiểu trong danh sách sau:
 
 | Kiểu | Ví dụ | Ghi chú |
 |---|---|---|
-| `undefined` | `undefined` | Chưa có giá trị |
-| `null` | `null` | Cố ý để trống |
+| `undefined` | `undefined` | Giá trị duy nhất của kiểu này |
+| `null` | `null` | Giá trị duy nhất của kiểu này |
 | `boolean` | `true`, `false` | |
-| `number` | `42`, `3.14`, `NaN`, `Infinity` | Số thực 64-bit IEEE 754, không tách riêng int |
-| `bigint` | `10n` | Số nguyên độ lớn tùy ý |
+| `number` | `42`, `3.14`, `NaN`, `Infinity` | Số dấu phẩy động IEEE 754 64-bit; không có kiểu int riêng |
+| `bigint` | `10n` | Số nguyên có độ lớn tùy ý |
 | `string` | `'a'`, `"b"`, `` `c` `` | Dãy code unit UTF-16 |
-| `symbol` | `Symbol('id')` | Giá trị duy nhất, hay dùng làm key |
-| `object` | `{}`, `[]`, `function(){}`, `new Date()` | Mọi thứ không phải primitive |
+| `symbol` | `Symbol('id')` | Định danh duy nhất |
+| `object` | `{}`, `[]`, `function(){}`, `new Date()` | Mọi giá trị không phải primitive |
 
-Array, function, `Date`, `Map`, `RegExp` đều là **object**, không phải kiểu riêng.
+Array, function, `Date`, `Map`, `RegExp` đều thuộc `object`. Trong đặc tả, function là object có slot `[[Call]]`; `typeof` trả `'function'` chỉ là một quy ước hiển thị, không phải kiểu riêng.
+
+Vì kiểu gắn với giá trị, biến không cần khai báo kiểu:
 
 ```js
 let x = 1;
@@ -46,9 +50,11 @@ x = 'một';
 console.log(typeof x); // string
 ```
 
-Biến `x` đổi kiểu được vì kiểu gắn với giá trị. Đây là **dynamic typing**. Nếu muốn kiểm tra kiểu trước khi chạy, xem phần TypeScript.
+Ở dòng thứ hai, biến `x` vẫn là cùng một binding; chỉ có giá trị bên trong nó đổi, và `typeof` đọc kiểu từ giá trị đó. Kiểm tra kiểu lúc compile là việc của TypeScript, không phải của engine.
 
 ## 2. typeof và cách kiểm tra kiểu
+
+`typeof` là toán tử đọc kiểu của giá trị tại thời điểm chạy:
 
 ```js
 console.log(typeof undefined); // undefined
@@ -64,23 +70,25 @@ console.log(typeof function () {}); // function
 console.log(typeof class {}); // function
 ```
 
-Hai điểm bất thường:
+Có hai kết quả bất thường cần nhớ:
 
-- `typeof null === 'object'` là **lỗi từ phiên bản đầu** của JavaScript, không sửa được vì sẽ làm hỏng web cũ. `null` vẫn là một kiểu primitive riêng.
-- `typeof` trả `'function'` cho object gọi được, dù function không phải một kiểu dữ liệu riêng trong đặc tả.
+- `typeof null === 'object'` là lỗi từ bản JavaScript đầu tiên. Theo tài liệu lịch sử được trích dẫn rộng rãi, engine khi đó gắn tag kiểu "object" cho mọi giá trị có tag 000, và pointer `null` (0x00) rơi vào nhóm đó. Khi đã có web dựa vào hành vi này, việc sửa sẽ phá code cũ, nên `null` vẫn là một kiểu primitive riêng.
+- `typeof` trả `'function'` cho mọi object có thể gọi, kể cả class. Class vẫn là object.
 
-| Muốn biết | Dùng |
-|---|---|
-| Là primitive kiểu gì | `typeof v` |
-| Là `null` | `v === null` |
-| Là `null` hoặc `undefined` | `v == null` |
-| Là mảng | `Array.isArray(v)` |
-| Là object (không phải null) | `v !== null && typeof v === 'object'` |
-| Là instance của class | `v instanceof Foo` |
-| Là Error (kể cả từ realm khác) | `Error.isError(v)` (ES2026) |
-| Là số dùng được | `Number.isFinite(v)` |
+Không có toán tử nào trả lời hết mọi câu hỏi về kiểu. Bảng dưới đây là lựa chọn đúng cho từng nhu cầu:
 
-`instanceof` dò **prototype chain**, nên sai khi object đến từ realm khác (iframe, `node:vm`) vì mỗi realm có `Array`, `Error` riêng. `Array.isArray` không bị lỗi này.
+| Muốn biết | Dùng | Lý do |
+|---|---|---|
+| Primitive kiểu gì | `typeof v` | Đủ cho primitive |
+| Có phải `null` | `v === null` | Không ép kiểu |
+| Là `null` hoặc `undefined` | `v == null` | Ngoại lệ có chủ đích của `==` |
+| Là mảng | `Array.isArray(v)` | Không phụ thuộc prototype chain |
+| Là object và không phải `null` | `v !== null && typeof v === 'object'` | Tránh bẫy `typeof null` |
+| Là instance của class | `v instanceof Foo` | Dò prototype chain (xem bên dưới) |
+| Là Error | `Error.isError(v)` | Xem ghi chú dưới bảng |
+| Là số hữu hạn | `Number.isFinite(v)` | Không ép kiểu như `isFinite` toàn cục |
+
+`instanceof` đi lên prototype chain tìm `Foo.prototype`. Mỗi realm (một global environment, ví dụ một iframe hoặc một context của `node:vm`) có bộ `Array`, `Error` riêng, nên mảng tạo trong iframe không `instanceof Array` của cửa sổ chính. `Array.isArray` kiểm tra slot nội bộ của object nên không bị ảnh hưởng.
 
 ```js
 console.log([] instanceof Array); // true
@@ -91,18 +99,21 @@ console.log(Object.prototype.toString.call(null)); // [object Null]
 console.log(Object.prototype.toString.call(new Date())); // [object Date]
 ```
 
+> [!note] Error.isError
+> TC39 liệt kê `Error.isError` trong danh sách proposal đã hoàn thành dưới mốc ES2026, nhưng trang MDN lại trích spec ES2027 cho cùng hàm này. Chưa thống nhất được phiên bản, nên tài liệu này không khẳng định. Trước khi dùng trong dự án, kiểm tra compatibility table của runtime đích.
+
 ## 3. null và undefined
 
 | | `undefined` | `null` |
 |---|---|---|
-| Ý nghĩa | Chưa được gán / không tồn tại | Cố ý "không có giá trị" |
-| Ai tạo ra | Ngôn ngữ (và cả bạn, nếu muốn) | Lập trình viên hoặc API (`document.querySelector`) |
-| `typeof` | `'undefined'` | `'object'` |
+| Ý nghĩa | Chưa có giá trị, hoặc không tồn tại | Lập trình viên hoặc API cố ý ghi "không có giá trị" |
+| Ai tạo ra | Engine (biến chưa gán, thuộc tính không có, hàm không `return`) | Code hoặc API (`document.querySelector` trả `null` khi không tìm thấy) |
+| `typeof` | `'undefined'` | `'object'` (lỗi lịch sử, xem mục 2) |
 | `Number(v)` | `NaN` | `0` |
-| `JSON.stringify` thuộc tính | Bị bỏ | Giữ `null` |
-| Kích hoạt default parameter | Có | **Không** |
+| `JSON.stringify` với thuộc tính | Bỏ thuộc tính | Giữ `null` |
+| Kích hoạt default parameter | Có | Không |
 
-`undefined` xuất hiện khi: biến khai báo nhưng chưa gán, thuộc tính không có, tham số không truyền, hàm không `return`, `void expr`.
+Quy tắc default parameter khác nhau vì nó kiểm tra đúng một điều: đối số có phải `undefined` không.
 
 ```js
 console.log(null == undefined); // true
@@ -113,24 +124,26 @@ console.log(greet(undefined)); // Chào bạn
 console.log(greet(null)); // Chào null
 ```
 
-Truy cập thuộc tính trên `null` hoặc `undefined` ném `TypeError`:
+Truy cập thuộc tính trên `null` hoặc `undefined` ném `TypeError`. Optional chaining `?.` chỉ dừng ở đúng vị trí đứng trước nó:
 
 ```js
 const obj = null;
 try {
   console.log(obj.prop);
 } catch (e) {
-  console.log(e.constructor.name + ': ' + e.message); // TypeError: Cannot read properties of null (reading 'prop')
+  console.log(e.constructor.name + ': ' + e.message);
+  // TypeError: Cannot read properties of null (reading 'prop')
 }
 console.log(obj?.prop); // undefined
 ```
 
-Thông điệp lỗi phụ thuộc engine (V8 cũ ghi `Cannot read property 'prop' of null`), nên đừng viết code so khớp chuỗi lỗi.
+Thông điệp lỗi do engine quyết định. V8 cũ ghi `Cannot read property 'prop' of null`, nên đừng viết code so khớp chuỗi thông điệp; so sánh `e.constructor` hoặc `e.name` thay thế.
 
-## 4. Primitive và object trong bộ nhớ
+## 4. Primitive và object: bất biến, danh tính
 
-- **Primitive** không sửa được. `s.toUpperCase()` trả chuỗi **mới**.
-- **Object** sửa được. Biến giữ **reference** tới object; gán biến chỉ sao chép reference.
+Primitive không sửa được tại chỗ. Gọi `s.toUpperCase()` không đổi `s`; nó trả về một string mới.
+
+Object sửa được. Biến giữ một reference tới object, và phép gán `=` chỉ sao chép reference. Hai biến trỏ tới cùng object là hai cách đi tới cùng một vùng dữ liệu:
 
 ```js
 let a = 'hi';
@@ -138,7 +151,7 @@ a.toUpperCase();
 console.log(a); // hi
 
 const u1 = { name: 'John' };
-const u2 = u1;          // không tạo object mới
+const u2 = u1; // không tạo object mới, chỉ sao chép reference
 u2.name = 'Jane';
 console.log(u1.name); // Jane
 console.log(u1 === u2); // true
@@ -146,13 +159,19 @@ console.log({} === {}); // false
 console.log([1] === [1]); // false
 ```
 
+Trace cho ba dòng cuối đoạn trên:
+
+1. `const u1 = {...}`: tạo object O1, binding `u1` trỏ tới O1.
+2. `const u2 = u1`: đọc giá trị của `u1` (là reference tới O1), ghi vào `u2`. Không có object mới.
+3. `u2.name = 'Jane'`: đi theo reference tới O1 rồi ghi thuộc tính. `u1.name` đọc từ cùng O1, nên thấy `'Jane'`.
+
 ```mermaid
 flowchart LR
-    u1["biến u1"] --> O["object { name }"]
+    u1["biến u1"] --> O["object { name: 'Jane' }"]
     u2["biến u2"] --> O
 ```
 
-`const` chỉ cấm **gán lại biến**, không làm object bất biến:
+`const` chỉ cấm gán lại binding. Nó không làm object bất biến:
 
 ```js
 const list = [1];
@@ -165,18 +184,18 @@ try {
 }
 ```
 
-Sao chép object (shallow và deep) được trình bày ở [Object](08-objects.md#6-sao-chép-object).
+Muốn khóa object, dùng `Object.freeze` và nhớ rằng nó chỉ khóa một cấp (xem [Object](08-objects.md#5-đóng-băng-object)).
 
-> [!note] Stack hay heap
-> Câu "primitive nằm ở stack, object nằm ở heap" là mô hình đơn giản hóa. Đặc tả ECMAScript không quy định chỗ lưu; V8 thực tế cấp phát chuỗi và nhiều số trên heap. Điều cần nhớ là **ngữ nghĩa**: primitive bất biến, object có danh tính.
+> [!note] Stack và heap
+> Mô hình "primitive nằm trên stack, object nằm trên heap" chỉ là gợi ý. Đặc tả ECMAScript không quy định bộ nhớ lưu ở đâu. V8 có thể cấp phát string và nhiều số trên heap, và có những số được biểu diễn trực tiếp (Smi) không cần cấp phát. Điều cần nhớ là hai ngữ nghĩa: primitive so sánh theo giá trị và không đổi, object so sánh theo danh tính và đổi được.
 
 ## 5. Truyền đối số vào hàm
 
-JavaScript **luôn pass-by-value**. Với object, "value" là reference (còn gọi là *call by sharing*):
+Khi gọi hàm, đặc tả (ArgumentListEvaluation rồi `OrdinaryCallBindThis`/`FunctionDeclarationInstantiation`) tạo binding tham số và gán vào đó **giá trị** của đối số. Với object, giá trị đó là reference. Vì vậy:
 
 ```js
-function mutate(user) { user.age = 30; }        // sửa object chung
-function reassign(user) { user = { age: 99 }; } // chỉ đổi biến cục bộ
+function mutate(user) { user.age = 30; }        // đi theo reference, sửa object chung
+function reassign(user) { user = { age: 99 }; } // gán lại binding cục bộ của user
 
 const me = { age: 20 };
 mutate(me);
@@ -185,15 +204,21 @@ reassign(me);
 console.log(me.age); // 30
 ```
 
-Nếu JavaScript truyền tham chiếu thật sự (như `ref` của C#), `reassign` đã thay được biến `me`.
+Trace `reassign(me)`:
 
-## 6. Truthy và falsy
+1. Binding `user` trong hàm nhận giá trị là reference tới object O (đang là `me`).
+2. `user = { age: 99 }` tạo object O2 và gán reference của O2 vào binding `user`. Binding `me` ngoài hàm vẫn trỏ tới O.
+3. Khi hàm kết thúc, binding `user` biến mất. O không đổi, `me.age` vẫn `30`.
 
-Khi cần boolean (`if`, `&&`, `||`, `!`, `?:`), giá trị được đổi theo `ToBoolean`. Chỉ các giá trị sau là **falsy**:
+Nếu JavaScript truyền theo tham chiếu thật (như tham số `ref` của C#), dòng `reassign(me)` sẽ làm binding `me` trỏ tới O2 và `me.age` thành `99`. Ngôn ngữ không làm như vậy.
 
-`false`, `0`, `-0`, `0n`, `''`, `null`, `undefined`, `NaN` (và `document.all` trong browser, tồn tại vì tương thích ngược).
+## 6. ToBoolean: truthy và falsy
 
-**Mọi giá trị khác là truthy**, kể cả `[]`, `{}`, `'0'`, `'false'`, `function(){}`.
+Khi một biểu thức cần boolean (`if`, `while`, `!`, `&&`, `||`, `?:`), engine gọi `ToBoolean`. Đặc tả liệt kê các giá trị trả về `false`:
+
+`false`, `+0`, `-0`, `0n`, `''`, `null`, `undefined`, `NaN`. Ngoài ra, trong browser, `document.all` cũng là falsy vì lý do tương thích ngược.
+
+Mọi giá trị khác là truthy, kể cả `[]`, `{}`, `'0'`, `'false'`, `function () {}`. Đây là lý do `[]` là truthy dù rỗng: `ToBoolean` chỉ nhìn kiểu và giá trị primitive, không kiểm tra nội dung object.
 
 ```js
 console.log(Boolean([])); // true
@@ -206,25 +231,29 @@ console.log(!!NaN); // false
 
 ## 7. Wrapper object và autoboxing
 
-Primitive không có thuộc tính. Khi viết `'abc'.length`, engine tạm bọc nó thành object `String` (**autoboxing**) rồi bỏ đi.
+Primitive không có thuộc tính riêng. Khi viết `'abc'.length`, đặc tả thực hiện bước `ToObject` tạm thời (GetValue trên primitive): engine tạo một object `String` bọc giá trị, đọc thuộc tính `length` từ object đó, rồi bỏ object tạm. Đây là **autoboxing**.
 
 ```js
 const s = 'abc';
 console.log(s.length); // 3
-s.extra = 1;              // gán lên object tạm (strict mode sẽ ném TypeError)
+s.extra = 1; // gán lên object tạm, rồi bỏ đi
 console.log(s.extra); // undefined
 
 console.log(typeof new String('a')); // object
-console.log(Boolean(new Boolean(false))); // true
+console.log(Boolean(new Boolean(false))); // true, vì object luôn truthy
 console.log(typeof String(123)); // string
 ```
 
-❌ Không dùng `new String()`, `new Number()`, `new Boolean()`.
-✅ Dùng `String(x)`, `Number(x)`, `Boolean(x)` (không `new`) để chuyển kiểu.
+Dòng `s.extra = 1` không lỗi ở sloppy mode nhưng cũng không có tác dụng, vì object tạm đã bị bỏ. Ở strict mode, gán thuộc tính lên primitive ném `TypeError`.
+
+`new Boolean(false)` là object, nên truthy. Đây là lý do không dùng `new String`, `new Number`, `new Boolean`:
+
+- ❌ `new Boolean(false)` tạo object, luôn truthy.
+- ✅ `Boolean(x)`, `Number(x)`, `String(x)` không có `new` là phép chuyển kiểu (xem [Coercion và equality](02-coercion-equality.md)).
 
 ## 8. Symbol
 
-Mỗi `Symbol()` là một giá trị **duy nhất**, dùng làm key không đụng nhau và không bị `Object.keys`, `for...in`, `JSON.stringify` liệt kê.
+Mỗi lần gọi `Symbol()` cho một giá trị mới, khác mọi symbol khác. Vì vậy symbol phù hợp làm key không đụng nhau:
 
 ```js
 const ID = Symbol('id');
@@ -236,15 +265,24 @@ console.log(Symbol('a') === Symbol('a')); // false
 console.log(Symbol.for('app') === Symbol.for('app')); // true
 ```
 
-- `Symbol.for(key)` lấy symbol từ **registry toàn cục**, dùng chung giữa các module và realm.
-- **Well-known symbol** cho phép tùy biến hành vi ngôn ngữ: `Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toPrimitive`, `Symbol.hasInstance`, `Symbol.toStringTag`, `Symbol.dispose`.
+`Object.keys`, `for...in` và `JSON.stringify` bỏ qua symbol key. Đây là hệ quả của đặc tả: các phép duyệt key kiểu chuỗi không nhìn thấy symbol.
 
-Symbol **không phải private**: `Object.getOwnPropertySymbols` vẫn đọc được. Muốn private thật sự dùng `#field` trong class.
+Hai điểm cần phân biệt:
+
+- `Symbol.for(key)` tra một **registry toàn cục** trong runtime. Hai module ở hai nơi khác nhau gọi `Symbol.for('app')` vẫn nhận cùng một symbol. `Symbol()` thì không.
+- **Well-known symbol** là symbol do đặc tả định nghĩa để tùy biến hành vi ngôn ngữ: `Symbol.iterator` (for...of và spread gọi), `Symbol.asyncIterator`, `Symbol.toPrimitive` (ép kiểu, xem [Coercion](02-coercion-equality.md#2-object-thành-primitive)), `Symbol.hasInstance` (instanceof), `Symbol.toStringTag`. `Symbol.dispose` thuộc Explicit Resource Management, xem mục phiên bản bên dưới.
+
+Symbol không phải cơ chế private. `Object.getOwnPropertySymbols` vẫn liệt kê được chúng. Muốn dữ liệu thật sự riêng tư trong class, dùng `#field` (xem [Prototype và class](09-prototypes-classes.md#6-private-static-accessor)).
+
+> [!note] Phiên bản
+> `Object.hasOwn` thuộc ES2022. Explicit Resource Management (`using`, `await using`, `Symbol.dispose`) được TC39 xếp vào ES2027 trong danh sách proposal đã hoàn thành. Chưa đối chiếu được các runtime nào đã có, nên không khẳng định hỗ trợ.
 
 ## 9. Lỗi thường gặp
 
+Kiểm tra "là object" mà quên `null`. `typeof null` trả `'object'` nên hàm này trả `true` cho `null`:
+
 ```js
-// ❌ kiểm tra object mà quên null
+// ❌ quên null
 const isObjectBad = (v) => typeof v === 'object';
 // ✅
 const isObject = (v) => v !== null && typeof v === 'object';
@@ -252,32 +290,35 @@ console.log(isObjectBad(null)); // true
 console.log(isObject(null)); // false
 ```
 
+Dùng `||` cho giá trị mặc định làm mất `0` và `''`, vì `||` thay khi vế trái là bất kỳ falsy nào. `??` chỉ thay khi vế trái là `null` hoặc `undefined`:
+
 ```js
-// ❌ dùng || cho giá trị mặc định: 0 và '' bị coi là "không có"
+// ❌
 console.log(0 || 10); // 10
-// ✅ ?? chỉ thay khi null hoặc undefined
+// ✅
 console.log(0 ?? 10); // 0
 ```
 
 ## 10. Câu hỏi phỏng vấn
 
 > [!question]- JavaScript có bao nhiêu kiểu dữ liệu?
-> Tám: `undefined`, `null`, `boolean`, `number`, `bigint`, `string`, `symbol`, `object`. Function và array là object.
+> Tám kiểu ngôn ngữ: `undefined`, `null`, `boolean`, `number`, `bigint`, `string`, `symbol`, `object`. Function và array đều thuộc `object`.
 
 > [!question]- Vì sao `typeof null` là `'object'`?
-> Lỗi thiết kế từ bản đầu tiên (giá trị được gắn nhãn kiểu giống object). Đề xuất sửa bị từ chối vì phá vỡ code đã có.
+> Lỗi từ bản đầu tiên của JavaScript. Đề xuất sửa bị từ chối vì sẽ làm hỏng code đã dựa vào hành vi này.
 
-> [!question]- JavaScript truyền tham trị hay tham chiếu?
-> Tham trị. Với object, giá trị được sao chép là reference, nên sửa thuộc tính thì bên ngoài thấy, gán lại tham số thì không.
+> [!question]- JavaScript truyền tham số theo giá trị hay tham chiếu?
+> Theo giá trị. Với object, giá trị được sao chép là reference: sửa thuộc tính thì bên ngoài thấy thay đổi, còn gán lại tham số chỉ thay binding cục bộ.
 
 > [!question]- Khi nào dùng `null`, khi nào `undefined`?
-> Để ngôn ngữ tạo `undefined`; dùng `null` khi muốn nói rõ "đã xét và không có". Quan trọng là nhất quán trong dự án, và kiểm tra cả hai bằng `== null`.
+> Để engine tự tạo `undefined`. Dùng `null` khi muốn ghi rõ "đã xét và không có". Điều quan trọng là nhất quán trong dự án. Khi cần kiểm tra cả hai, viết `v == null`.
 
 ## Tham khảo
 
-- [ECMAScript: Language Types](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html)
+- [ECMAScript: ECMAScript Language Types](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html)
 - [MDN: JavaScript data types and data structures](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Data_structures)
 - [MDN: typeof](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/typeof)
+- [TC39: finished proposals](https://github.com/tc39/proposals/blob/main/finished-proposals.md)
 
 ---
 

@@ -7,6 +7,7 @@ status: done
 
 > [!summary] Tóm tắt
 > - Node có hai hệ module: **CommonJS** (`require`) và **ES module** (`import`). Code mới nên viết ESM: `"type": "module"`.
+> - Tìm module gồm hai bước: **resolve** (specifier thành đường dẫn/URL) rồi **load** và chạy, kết quả được cache.
 > - **`require()` nạp được ESM**, miễn là cả cây module **không có top-level await**.
 > - Node chạy thẳng `.ts` bằng **type stripping** (stable): chỉ xoá type, không kiểm tra type, không hỗ trợ `enum`, decorator, parameter property.
 > - Built-in nên import với tiền tố `node:`.
@@ -58,13 +59,29 @@ const { sep } = await import('node:path'); // dynamic import + top-level await
 console.log(sep.length);             // 1
 ```
 
+### Hai mô hình thực thi
+
+CommonJS là **một lời gọi hàm**. Node bọc nội dung file trong `function (exports, require, module, __filename, __dirname) { … }` rồi gọi. Năm "biến toàn cục" đó thực ra là tham số, `require` chạy file con ngay tại dòng gọi và trả về `module.exports` hiện có.
+
 ```js
 // cjs-exports.cjs
 console.log(exports === module.exports); // true
-exports.a = 1;                            // ✅ thêm thuộc tính
-exports = { b: 2 };                       // ❌ chỉ gán lại biến cục bộ
+exports.a = 1;                            // ✅ thêm property
+exports = { b: 2 };                       // ❌ chỉ gán lại tham số cục bộ
 console.log(module.exports);              // { a: 1 }
 ```
+
+ESM chạy theo **ba pha**: (1) tải và parse toàn bộ cây dependency dựa trên các câu `import` tĩnh; (2) **link**: nối mỗi tên import vào đúng ô nhớ bên export, thiếu tên là lỗi trước khi bất kỳ dòng nào chạy; (3) **evaluate**: chạy thân module, con trước cha. Vì thế `import` bị hoist:
+
+```js
+// x.mjs
+console.log('1 thân x');
+import './y.mjs';          // y.mjs: console.log('2 thân y');
+// 2 thân y
+// 1 thân x
+```
+
+Pha link giải thích cả live binding (importer đọc thẳng ô nhớ, không giữ bản sao) lẫn việc import nhầm tên bị báo ngay.
 
 ## 2. Node xác định kiểu module thế nào
 
@@ -76,8 +93,10 @@ console.log(module.exports);              // { a: 1 }
 | `.js`, `.ts` + `"type": "commonjs"` | CommonJS |
 | `.js` không có `"type"` | Node **dò cú pháp**: thấy `import`, `export`, top-level await thì chạy như ESM |
 
+"`package.json` gần nhất" tính đi ngược từ thư mục chứa file, kể cả file trong `node_modules`: mỗi package tự quyết định kiểu của mình, không bị app ảnh hưởng.
+
 > [!tip] Luôn khai báo `"type"`
-> Dò cú pháp tốn thêm công và khó đoán.
+> Dò cú pháp tốn thêm công (parse thử) và khó đoán.
 
 ## 3. Thuật toán tìm module
 
@@ -93,9 +112,58 @@ flowchart TD
     N --> E["Đọc trường exports của package"]
 ```
 
+Với **bare specifier** (`'pkg'`), Node tạo sẵn danh sách thư mục sẽ thử, từ gần đến xa:
+
+```js
+// app/src/paths.cjs
+console.log(module.paths);
+// [ '…/app/src/node_modules', '…/app/node_modules', '…/node_modules', … tới gốc ổ đĩa ]
+```
+
+Thư mục đầu tiên chứa package đó thắng. Đây là lý do hai nơi trong cùng cây có thể nhận **hai phiên bản** khác nhau của một thư viện.
+
+### Trace resolve thật
+
+`module.registerHooks` cho phép chen vào bước resolve (đồng bộ, áp dụng cho cả `import` lẫn `require`). Dùng nó để nhìn Node quyết định gì. Giả sử `app/node_modules/pkg/package.json` có `"exports": { ".": { "import": "./lib/esm.mjs", "require": "./lib/cjs.cjs" } }`, và package `upper` (không có `exports`) nằm ở `node_modules` của thư mục **cha** của `app`:
+
+```js
+// app/src/trace.mjs
+import { registerHooks, createRequire } from 'node:module';
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const r = nextResolve(specifier, context);
+    console.log(specifier, `[${context.conditions}]`, '->', r.url.replace(/.*\/mod\//, ''));
+    return r;
+  },
+});
+const require = createRequire(import.meta.url);
+await import('pkg');
+require('pkg');
+require('upper');
+for (const bad of ['pkg/lib/internal.js', 'upper/index', './nothing']) {
+  try { await import(bad); } catch (e) { console.log(bad, '->', e.code); }
+}
+```
+
+```text
+pkg [node,import,module-sync,node-addons] -> app/node_modules/pkg/lib/esm.mjs
+pkg [require,node,node-addons,module-sync] -> app/node_modules/pkg/lib/cjs.cjs
+upper [require,node,node-addons,module-sync] -> node_modules/upper/index.js
+pkg/lib/internal.js -> ERR_PACKAGE_PATH_NOT_EXPORTED
+upper/index -> ERR_MODULE_NOT_FOUND
+./nothing -> ERR_MODULE_NOT_FOUND
+```
+
+Cùng specifier `pkg` ra hai file vì **condition** khác nhau. `internal.js` có trên đĩa nhưng không được export. `upper/index` lỗi ở ESM vì ESM không đoán đuôi.
+
 - **CommonJS** tự thử đuôi `.js`, `.json`, `.node` và `index.js` trong thư mục. **ESM thì không**.
-- Mỗi module chỉ chạy **một lần** rồi được cache, nên dùng được như singleton. Nhưng cùng một package cài ở hai nơi là **hai** instance.
-- Import JSON trong ESM cần import attribute:
+- Symlink được đổi về **đường dẫn thật** trước khi tìm tiếp (tắt bằng `--preserve-symlinks`); đây là nền tảng để cách cài dùng symlink như pnpm hoạt động.
+
+### Cache
+
+Mỗi module chỉ chạy **một lần** rồi được cache: CommonJS theo đường dẫn file đã resolve (`require.cache`), ESM theo **URL đầy đủ**. Nên module dùng được như singleton, nhưng cùng một package cài ở hai nơi là **hai** instance, và `import './a.js?v=2'` tạo instance mới (ESM cache không xoá được, nạp kiểu này nhiều lần sẽ rò bộ nhớ).
+
+Import JSON trong ESM cần import attribute:
 
 ```js
 // json.mjs
@@ -106,7 +174,37 @@ const { default: data } = await import('./data.json', { with: { type: 'json' } }
 console.log(data.name); // demo
 ```
 
-**Circular dependency**: CommonJS trả về `exports` **đang dang dở**, ESM có thể ném `ReferenceError` khi truy cập binding chưa khởi tạo. Cách sửa: tách phần dùng chung ra module thứ ba.
+### Circular dependency
+
+Node không lặp vô hạn vì module được đưa vào cache **trước khi** chạy xong. Cái giá là bên trong vòng nhìn thấy module còn dang dở:
+
+```js
+// a.cjs
+exports.first = 'a1';
+const b = require('./b.cjs');
+exports.second = 'a2';
+console.log('a thấy b:', b.seen);
+
+// b.cjs
+const a = require('./a.cjs');          // nhận exports DANG DỞ của a
+exports.seen = JSON.stringify(a);
+```
+
+`node a.cjs` in `a thấy b: {"first":"a1"}` (chưa có `second`), kèm warning vì `JSON.stringify` thử đọc `toJSON` trên exports dang dở. ESM thì ném lỗi thay vì trả `undefined`:
+
+```js
+// a.mjs
+import { b } from './b.mjs';
+export const a = 'A';
+
+// b.mjs
+import { a } from './a.mjs';
+export const b = 'B';
+try { console.log(a); } catch (e) { console.log(e.message); }
+// node a.mjs  ->  Cannot access 'a' before initialization
+```
+
+b chạy trước a, lúc đó ô nhớ `a` đã được link nhưng chưa khởi tạo (temporal dead zone). Dùng `a` **bên trong một function được gọi sau** thì vẫn ổn, nhưng cách sửa bền vững là tách phần dùng chung ra module thứ ba.
 
 ## 4. exports và imports trong package.json
 
@@ -130,6 +228,8 @@ console.log(data.name); // demo
 | `exports` | Người **dùng** package | Điều kiện `types`, `import`, `require`, `node`, `default`, thứ tự quan trọng |
 | `imports` | Alias **bên trong** package | Key bắt đầu bằng `#` |
 
+Node duyệt các key điều kiện **theo thứ tự viết trong file** và lấy key đầu tiên khớp, không phải key "cụ thể nhất". Đặt `default` lên đầu thì các nhánh sau không bao giờ được chọn; `types` (dành cho TypeScript) phải đứng trước.
+
 `imports` là alias chạy được ngay trên Node, thay cho `paths` của `tsconfig` (Node không đọc `paths`):
 
 ```ts
@@ -140,7 +240,7 @@ import { slugify } from '#utils/slugify.ts';
 
 ### ESM import CommonJS
 
-Luôn được. `module.exports` thành default export, named export được dò bằng phân tích tĩnh (không phải lúc nào cũng đủ).
+Luôn được. `module.exports` thành default export. Named export được **đoán bằng phân tích tĩnh** source CommonJS (vì pha link cần biết tên trước khi file chạy), nên export gán động (`module.exports = makeObject()`) không có named export; khi đó import default rồi destructure.
 
 ```js
 // legacy.cjs
@@ -169,7 +269,7 @@ const lib = require('./lib.mjs');
 console.log(lib.default(), lib.version); // hi 1
 ```
 
-Giới hạn đáng nhớ: **top-level await** ở bất kỳ module nào trong cây.
+Giới hạn đáng nhớ: **top-level await** ở bất kỳ module nào trong cây. `require` phải trả giá trị ngay trong call stack hiện tại, không thể đợi một Promise.
 
 ```js
 // async-lib.mjs
@@ -213,7 +313,15 @@ console.log(greet({ name: 'An' })); // Chào An
 node greet.ts
 ```
 
-Node **thay type bằng khoảng trắng** rồi chạy, nên số dòng giữ nguyên, không cần source map. Bật mặc định từ 22.18 và 23.6, **stable** từ 24.12 và 25.2. Node **không đọc `tsconfig.json`** và **không type-check**.
+Node **thay type bằng khoảng trắng** rồi chạy, nên số dòng và cột giữ nguyên, stack trace đúng mà không cần source map:
+
+```js
+const { stripTypeScriptTypes } = require('node:module');   // API này còn experimental
+console.log(JSON.stringify(stripTypeScriptTypes('const x: number = 1 as number;')));
+// "const x         = 1          ;"
+```
+
+Bật mặc định từ 22.18 và 23.6, **stable** từ 24.12 và 25.2. Node **không đọc `tsconfig.json`** và **không type-check**: `const n: number = 'abc'` vẫn chạy.
 
 | Không hỗ trợ (cần biến đổi code) | Thay bằng |
 |---|---|
@@ -225,6 +333,8 @@ Node **thay type bằng khoảng trắng** rồi chạy, nên số dòng giữ n
 | `paths` trong tsconfig | Subpath imports `#...` |
 | File `.tsx` | Bundler hoặc `tsx` |
 
+Lý do chung: những cú pháp này **sinh ra code JavaScript**, không thể chỉ xoá đi.
+
 > [!warning] Cờ cũ đã bị gỡ
 > `--experimental-transform-types` (chạy được `enum`, parameter property) **bị xoá ở Node 26**.
 
@@ -234,6 +344,8 @@ Hai quy tắc bắt buộc:
 import type { User } from './types.ts';          // ✅ import chỉ có type phải ghi `type`
 import { find, type Query } from './repo.ts';    // ✅ đuôi .ts bắt buộc
 ```
+
+Thiếu chữ `type`, Node giữ nguyên câu import (nó không đọc file kia để biết `User` chỉ là type) và pha link báo module không có export tên đó.
 
 Node **từ chối strip type cho file trong `node_modules`**: thư viện phải publish JavaScript. (Monorepo có package `"private": true` có cờ thử nghiệm `--experimental-strip-private-modules`.)
 
@@ -254,7 +366,7 @@ Node **từ chối strip type cho file trong `node_modules`**: thư viện phả
 }
 ```
 
-`erasableSyntaxOnly` làm `tsc` báo lỗi ngay khi bạn viết thứ Node không xoá được. Chạy `tsc --noEmit` trong CI.
+`erasableSyntaxOnly` làm `tsc` báo lỗi ngay khi bạn viết thứ Node không xoá được, `verbatimModuleSyntax` bắt thiếu `type` trong import. Chạy `tsc --noEmit` trong CI.
 
 | Cách chạy | Ưu | Nhược |
 |---|---|---|
@@ -272,11 +384,14 @@ Node **từ chối strip type cho file trong `node_modules`**: thư viện phả
 | `ERR_REQUIRE_ASYNC_MODULE` | `require` module có top-level await | `await import()` |
 | `ERR_PACKAGE_PATH_NOT_EXPORTED` | Path không có trong `exports` | Dùng cổng công khai |
 | `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX` | Viết `enum`, parameter property | Bỏ cú pháp đó hoặc build |
+| `Cannot access 'X' before initialization` | Circular dependency trong ESM | Tách module dùng chung |
+
+Không rõ Node lấy file nào: `import.meta.resolve('pkg')` hoặc `require.resolve('pkg')` trả đúng đường dẫn mà không chạy module.
 
 ## 8. Câu hỏi phỏng vấn
 
 > [!question]- ESM khác CommonJS ở điểm cốt lõi nào?
-> ESM được phân tích tĩnh trước khi chạy (cho phép tree shaking, live binding, top-level await), CommonJS phân giải đồng bộ lúc chạy.
+> ESM được phân tích tĩnh và link trước khi chạy (cho phép tree shaking, live binding, top-level await), CommonJS phân giải và chạy đồng bộ ngay tại lời gọi `require`.
 
 > [!question]- Có `require()` được ES module không?
 > Có, nếu module và mọi dependency đều đồng bộ. Ngược lại nhận `ERR_REQUIRE_ASYNC_MODULE`.

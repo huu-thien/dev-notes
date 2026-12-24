@@ -8,7 +8,7 @@ status: done
 > [!summary] Tóm tắt
 > - NestJS là framework backend cho Node.js, viết bằng TypeScript, tổ chức code theo **module → controller → provider** và nối chúng bằng **Dependency Injection (DI)**.
 > - Nest không tự làm HTTP server: nó chạy trên **Express 5** (mặc định) hoặc **Fastify 5** qua một lớp adapter.
-> - Loạt bài này áp dụng cho **NestJS 12** (`@nestjs/core` 12.7.x, tra ngày 2026-12-22). Thay đổi lớn nhất so với 11: package core chuyển sang **ESM**, validate bằng **Standard Schema** (Zod, Valibot…), project ESM mới dùng **Vitest**.
+> - Loạt bài này áp dụng cho **NestJS 12** (`@nestjs/core` 12.7.6, phát hành 2026-12-22). Thay đổi lớn nhất so với 11: package core chuyển sang **ESM**, validate bằng **Standard Schema** (Zod, Valibot…), project ESM mới dùng **Vitest**.
 
 ## Mục lục
 
@@ -41,6 +41,8 @@ Với Express thuần, mỗi team tự nghĩ ra cách chia thư mục, cách tru
 Nest lấy ý tưởng từ Angular (module, decorator, DI) và kết hợp OOP, FP (hàm thuần trong pipe, operator), FRP (RxJS trong interceptor và microservices).
 
 **Khi nào không cần Nest:** script nhỏ, một vài endpoint, Lambda cần cold start thật ngắn. Lúc đó [Node.js thuần](../nodejs/01-nodejs-overview.md), Fastify hay Hono gọn hơn.
+
+Cái giá của cấu trúc này nằm ở hai chỗ. Lúc khởi động, Nest phải quét module, đọc metadata và tạo toàn bộ instance trước khi nhận request đầu tiên, nên app càng nhiều provider thì boot càng lâu. Lúc đọc code, lời gọi "ai tạo object này" không còn nằm trong source mà nằm trong khai báo `providers`/`imports`, nên phải hiểu DI container thì mới debug được lỗi khởi động.
 
 ## 2. Lộ trình học
 
@@ -127,6 +129,8 @@ nest g guard auth
 Nest dùng decorator kiểu **legacy** của TypeScript, không phải decorator chuẩn TC39. `emitDecoratorMetadata` làm compiler ghi kiểu của tham số constructor vào metadata (`design:paramtypes`), nhờ đó DI biết cần tiêm class nào.
 
 Hệ quả: công cụ chỉ **xoá kiểu** (type stripping có sẵn của Node, esbuild) không chạy được app Nest, vì không sinh metadata. Hãy build bằng `tsc` hoặc SWC (`nest start -b swc --type-check`).
+
+Metadata chỉ ghi lại thứ **còn tồn tại ở runtime**: class thì ghi đúng class, `interface` thành `Object`, `number` thành `Number`. Output thật của compiler và cách DI dùng nó nằm ở [bài 03](./03-dependency-injection.md#1-cơ-chế).
 
 ## 4. Ba khối cơ bản
 
@@ -222,6 +226,17 @@ Khởi động diễn ra theo hai giai đoạn:
 1. `NestFactory.create`: duyệt cây module từ `AppModule` (`imports`), đọc metadata, dựng đồ thị dependency và tạo instance (provider async được `await`).
 2. `app.listen()` (gọi `app.init()` nếu chưa gọi): đăng ký route vào Express hoặc Fastify, gọi `onModuleInit`, rồi `onApplicationBootstrap`, sau đó mở cổng.
 
+Tách hai giai đoạn này giải thích vài hành vi hay gặp:
+
+| Tình huống | Xảy ra ở đâu | Kết quả |
+|---|---|---|
+| Thiếu provider, sai `exports` | `NestFactory.create` | Process dừng khi boot, chưa mở cổng |
+| Async factory connect DB bị treo | `NestFactory.create` | App "đứng im", không có route, không có lỗi cho tới khi driver timeout |
+| `onModuleInit` chậm (nạp cache lớn) | `app.listen()` | Cổng chưa mở nên readiness probe fail |
+| `app.useGlobalPipes(...)` | Giữa hai giai đoạn | Áp được vì route chưa đăng ký |
+
+Khi khởi động chậm hoặc treo, bật log mức `debug`/`verbose` để xem module nào được nạp cuối cùng trước khi dừng.
+
 Các biến thể:
 
 | Hàm | Dùng khi |
@@ -257,6 +272,8 @@ await ctx.close();
 | `@nestjs/observe` | SDK observability tuỳ chọn |
 
 Hệ sinh thái cũng có thêm các package chính thức cho độ tin cậy, bản 1.0: `@nestjs/authentication` và `@nestjs/authorization`, `@nestjs/locks` (distributed lock), `@nestjs/outbox` (transactional outbox), `@nestjs/idempotency`, `@nestjs/resilience`, `@nestjs/workflows`.
+
+Trong chính dòng 12.x, hành vi cũng thay đổi giữa các bản minor. Ví dụ theo release note, **12.7.0** đổi một số default (upload giới hạn độ lồng field 5 cấp, `FileTypeValidator` từ chối mọi file nếu không khai `fileType`) và chạy mỗi request trong một async scope riêng. Ghim version bằng lockfile và đọc release note trước khi nâng.
 
 ## 7. Nâng cấp từ 11 lên 12
 

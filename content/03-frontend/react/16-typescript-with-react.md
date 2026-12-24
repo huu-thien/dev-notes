@@ -45,7 +45,7 @@ npm create vite@latest my-app -- --template react-ts
 }
 ```
 
-Vite chỉ **xoá kiểu**, không type-check: chạy `tsc --noEmit` trong CI. Kiến thức TypeScript nền ở [phần ngôn ngữ](../../02-languages/csharp/01-dotnet-platform-cli.md).
+Vite chỉ **xoá kiểu**, không type-check: chạy `tsc --noEmit` trong CI. Kiến thức TypeScript nền nằm ở phần Ngôn ngữ.
 
 ## 2. Props
 

@@ -72,7 +72,8 @@ export default function StageView({ courseId, stage }: { courseId: string; stage
   };
 
   const scene = flat ? null : <div className="stage-scene">
-      <div className="scene-box">
+      {/* Lăn chuột thường là cuộn trang, giữ Ctrl mới tới tay khối 3D để phóng to. */}
+      <div className="scene-box" onWheelCapture={(e) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); }}>
         <Scene3D key={view} nodes={nodes} visible={visible} playing={playing}
           focus={tab === 'lesson' ? lesson.focus ?? [] : tab === 'scenario' ? involved : []} failed={tab === 'scenario' ? current?.failed ?? [] : []}
           flow={flow} selected={selected} onSelect={setSelected} />
@@ -83,7 +84,7 @@ export default function StageView({ courseId, stage }: { courseId: string; stage
           <button className="icon-btn" aria-label="Về góc nhìn ban đầu" onClick={() => setView(view + 1)}><RotateCcw size={15} /></button>
         </div>
       </div>
-      <p className="hint">Kéo để xoay, lăn chuột để phóng to, bấm vào khối để xem giải thích.</p>
+      <p className="hint">Kéo để xoay, giữ Ctrl và lăn chuột để phóng to, bấm vào khối để xem giải thích.</p>
       {picked && (
         <div className="panel info">
           <h4>{picked.label}</h4>

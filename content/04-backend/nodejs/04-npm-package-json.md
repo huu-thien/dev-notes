@@ -6,7 +6,7 @@ status: done
 # npm, package.json và khởi tạo dự án TypeScript
 
 > [!summary] Tóm tắt
-> - `package.json` khai báo dependency và script, **lockfile** ghi đúng phiên bản đã cài. Commit cả hai.
+> - `package.json` khai báo **khoảng** phiên bản chấp nhận và script, **lockfile** ghi đúng cây đã cài. Commit cả hai.
 > - CI dùng **`npm ci`**, không dùng `npm install`.
 > - `^1.2.3` nhận minor và patch mới, `~1.2.3` chỉ nhận patch.
 > - **npm 12** (07/2026) chặn install script của dependency theo mặc định. Node 26 đi kèm npm 11, muốn npm 12 phải nâng riêng.
@@ -68,6 +68,10 @@ npm init -y
 | `peerDependencies` | Plugin yêu cầu app cung cấp | Có (npm 7+ tự cài) |
 | `optionalDependencies` | Cài lỗi vẫn được | Có |
 
+Vì sao có **peerDependencies**: một plugin của Fastify phải dùng **đúng instance** Fastify mà app đang dùng. Nếu plugin khai nó trong `dependencies`, npm có thể cài thêm một bản thứ hai lồng bên trong plugin, và khi đó hai bên có hai class, hai registry khác nhau.
+
+Phân loại sai chỉ lộ ở production: package cần lúc chạy nhưng nằm trong `devDependencies` thì máy dev chạy tốt, image cài `--omit=dev` chết với `ERR_MODULE_NOT_FOUND`.
+
 ## 2. Semver
 
 `MAJOR.MINOR.PATCH`: major phá vỡ tương thích, minor thêm tính năng, patch sửa lỗi. Đây là **lời hứa của tác giả**, không phải bảo đảm.
@@ -78,11 +82,37 @@ npm init -y
 | `~1.2.3` | `>=1.2.3 <1.3.0` |
 | `^1.2.3` | `>=1.2.3 <2.0.0` |
 | `^0.2.3` | `>=0.2.3 <0.3.0` (bản 0.x coi minor là phá vỡ) |
+| `^0.0.3` | Chỉ 0.0.3 |
 | `*`, `latest` | Bất kỳ, tránh dùng |
+
+Trong các bản khớp range, npm thường chọn bản **cao nhất** (ưu tiên tag `latest` nếu nó khớp). Kiểm tra bằng chính thư viện `semver` mà npm dùng:
+
+```text
+maxSatisfying(['1.2.3','1.2.9','1.9.0','2.0.0'], '^1.2.3')  -> 1.9.0
+maxSatisfying(['1.2.3','1.2.9','1.9.0','2.0.0'], '~1.2.3')  -> 1.2.9
+satisfies('1.3.0-beta.1', '^1.2.3')                         -> false
+satisfies('1.2.4-beta.1', '^1.2.4-beta.0')                  -> true
+```
+
+Bản **prerelease** không lọt vào range thường; chỉ được nhận khi range cũng ghi prerelease của cùng `MAJOR.MINOR.PATCH`.
 
 ## 3. Lockfile và lệnh hằng ngày
 
-`package-lock.json` ghi phiên bản, URL và **hash toàn vẹn** của toàn bộ cây dependency.
+`package.json` nói "`^5.12.10`". Hôm nay và tháng sau, câu đó cho ra hai cây khác nhau, chưa kể hàng trăm dependency gián tiếp. `package-lock.json` chốt lại: mỗi package trong cây có `version`, `resolved` (URL tarball) và `integrity` (**hash SHA-512**). Tải về mà hash lệch thì cài thất bại, nên registry hay proxy không tráo được nội dung.
+
+npm xếp cây **phẳng** (hoisting): package được đưa lên `node_modules` gốc khi có thể, bản xung đột phiên bản nằm lồng bên trong package cần nó.
+
+```text
+app cần A và B; A cần C@^1, B cần C@^2
+
+node_modules/
+├─ A/
+├─ C/                 <- C@1 được hoist
+└─ B/
+   └─ node_modules/C/ <- C@2 lồng riêng
+```
+
+Node tìm `node_modules` từ gần đến xa (xem [thuật toán tìm module](03-modules-typescript.md#3-thuật-toán-tìm-module)) nên A thấy C@1, B thấy C@2. Mặt trái: app có thể `import 'C'` dù không khai báo, và sẽ vỡ khi A đổi dependency (**phantom dependency**).
 
 | Lệnh | Tác dụng |
 |---|---|
@@ -95,6 +125,10 @@ npm init -y
 | `npm view <pkg> version` | Bản mới nhất trên registry |
 | `npm publish --dry-run` | Xem file nào sẽ bị publish |
 
+`npm install` không tự nâng mọi thứ: khi lockfile còn thoả `package.json`, nó giữ phiên bản đã khoá. Nó chỉ **được phép sửa** lockfile, còn `npm ci` thì không. Trong Docker, copy `package.json` và lockfile rồi `npm ci` **trước** khi copy source, để layer cài đặt được cache cho tới khi dependency đổi.
+
+Merge conflict trong lockfile: giải quyết conflict ở `package.json` trước, rồi chạy `npm install` để npm dựng lại lockfile; đừng sửa tay.
+
 | | npm | pnpm | Yarn |
 |---|---|---|---|
 | Đi kèm Node | Có | Không | Không |
@@ -105,7 +139,7 @@ Chọn một công cụ cho cả dự án, không trộn lockfile. **Corepack** 
 
 ## 4. npm 12 và supply chain
 
-Package độc hại chạy với **toàn quyền** của bạn, và script `postinstall` là đường tấn công phổ biến. npm 12 đổi mặc định:
+Package độc hại chạy với **toàn quyền** của bạn, và script `postinstall` là đường tấn công phổ biến: nó chạy ngay khi cài, trên máy dev và trên CI (nơi có token), trước khi bạn import dòng nào. npm 12 đổi mặc định:
 
 | Thay đổi ở npm 12 | Chi tiết |
 |---|---|
@@ -122,6 +156,8 @@ npm install-scripts approve sharp   # duyệt, ghi allowScripts
 npm rebuild                          # chạy script vừa duyệt
 ```
 
+Triệu chứng khi quên duyệt: cài không lỗi, nhưng addon native (ví dụ `sharp`, `bcrypt`) lỗi lúc chạy vì binary chưa được build hoặc tải. Chặn script cũng **không** bảo vệ khỏi code độc chạy lúc bạn `import` package.
+
 Nên bật thêm:
 
 ```ini
@@ -131,20 +167,24 @@ save-exact=true
 engine-strict=true
 ```
 
-`min-release-age` (tính theo **ngày**, có từ npm 11.10) bỏ qua bản vừa publish, tránh cài phải bản độc hại trước khi nó bị gỡ.
+`min-release-age` (tính theo **ngày**, có từ npm 11.10) bỏ qua bản vừa publish, tránh cài phải bản độc hại trước khi nó bị gỡ. Đổi lại, bản vá bảo mật khẩn cũng đến muộn, khi đó phải nới riêng.
 
 > [!warning] Không commit token
 > Trong `.npmrc` của repo chỉ ghi tham chiếu biến môi trường: `//registry.npmjs.org/:_authToken=${NPM_TOKEN}`.
 
 ## 5. Script, npx, node --run
 
-- Script chạy với `node_modules/.bin` trong `PATH`, nên gọi `tsc`, `eslint` trực tiếp.
+- Script chạy trong shell (`sh` trên Linux, mặc định `cmd.exe` trên Windows) với `node_modules/.bin` trong `PATH`, nên gọi `tsc`, `eslint` trực tiếp. Cú pháp kiểu `FOO=1 node x` vì vậy không chạy trên Windows.
 - `pretest` / `posttest` tự chạy quanh `npm test`.
 - Truyền tham số: `npm run test -- --watch`.
 - `npx <pkg>` chạy binary local, chưa có thì tải về. Kiểm tra kỹ tên package (typosquatting).
-- **`node --run <script>`** khởi động nhanh hơn `npm run` nhưng **không** chạy script `pre` / `post`. `node --run` không tham số sẽ liệt kê script (Node 26.9+).
+- **`node --run <script>`** khởi động nhanh hơn `npm run` (không phải nạp npm) nhưng **không** chạy script `pre` / `post`. `node --run` không tham số sẽ liệt kê script (Node 26.9+).
+
+Trong container, đặt `CMD ["node", "dist/index.js"]` thay vì `npm start`, để `SIGTERM` tới thẳng process Node (xem [graceful shutdown](15-error-handling-shutdown.md)).
 
 ## 6. Workspaces
+
+Nhiều package trong một repo, một lockfile, một lần cài:
 
 ```json
 { "private": true, "workspaces": ["apps/*", "packages/*"] }
@@ -154,6 +194,8 @@ engine-strict=true
 npm install zod -w apps/api      # cài cho một workspace
 npm run test --workspaces        # chạy ở tất cả
 ```
+
+npm tạo **symlink** `node_modules/<tên package>` trỏ vào thư mục workspace, nên app import package nội bộ theo tên và thấy thay đổi ngay. Symlink được đổi về đường dẫn thật, nằm ngoài `node_modules`, nên type stripping vẫn áp dụng cho file `.ts` trong đó. Image Docker chỉ copy một app phải nhớ copy cả package nội bộ nó trỏ tới.
 
 ## 7. Dựng dự án TypeScript
 
@@ -237,6 +279,8 @@ npx husky init          # tạo .husky/pre-commit và script prepare
 { "lint-staged": { "*.{ts,js}": ["eslint --fix", "prettier --write"] } }
 ```
 
+Hook chạy trên máy dev và bỏ qua được bằng `git commit --no-verify`, nên CI vẫn phải chạy lại lint, typecheck, test.
+
 | Trước đây | Nay |
 |---|---|
 | `nodemon` | `node --watch` (nodemon vẫn dùng được khi cần cấu hình watch phức tạp) |
@@ -254,9 +298,10 @@ npx husky init          # tạo .husky/pre-commit và script prepare
 |---|---|
 | `npm install` trong CI/Docker | `npm ci` (thêm `--omit=dev` cho image chạy) |
 | Không commit lockfile | Commit |
-| Xoá lockfile khi gặp lỗi | Đọc lỗi, `npm explain`, dùng `overrides` |
+| Xoá lockfile khi gặp lỗi (nâng cả cây một lúc) | Đọc lỗi, `npm explain`, dùng `overrides` |
 | `--force`, `--legacy-peer-deps` cho qua | Sửa xung đột peer dependency |
 | Cài `-g` công cụ của dự án | devDependency + script |
+| Copy `node_modules` từ máy dev vào image | Cài trong image (addon native theo OS và kiến trúc) |
 
 ## 9. Câu hỏi phỏng vấn
 

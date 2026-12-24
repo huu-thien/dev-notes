@@ -29,8 +29,8 @@ Chi tiết: [Tổng quan](01-nodejs-overview.md).
 > [!question]- Node.js là gì?
 > Runtime chạy JavaScript ngoài trình duyệt, gồm V8, libuv và thư viện chuẩn.
 
-> [!question]- Node đơn luồng, sao phục vụ được nhiều request?
-> Phần lớn thời gian request là chờ I/O. OS thông báo khi socket sẵn sàng, không cần thread cho mỗi kết nối. JavaScript chỉ chạy khi có việc.
+> [!question]- Node single-threaded, sao phục vụ được nhiều request?
+> Phần lớn thời gian của request là chờ I/O. OS thông báo khi socket sẵn sàng, không cần thread cho mỗi connection. JavaScript chỉ chạy khi có việc. Giới hạn xuất hiện khi mỗi request cần nhiều CPU.
 
 > [!question]- Điểm yếu của Node?
 > Việc tốn CPU chặn event loop, một lỗi không bắt làm sập cả process, chất lượng package npm không đồng đều.
@@ -43,16 +43,16 @@ Chi tiết: [Event loop](02-event-loop.md), [Events và callback](07-events-call
 > Cơ chế của libuv lấy callback đã sẵn sàng để chạy: timers, pending, idle/prepare, poll, check, close.
 
 > [!question]- Microtask và macrotask?
-> Sau mỗi callback, Node vét `nextTick` rồi Promise, sau đó mới sang callback khác.
+> Sau mỗi callback, Node chạy hết `nextTick` queue rồi Promise microtask, sau đó mới sang callback khác. Microtask tự sinh microtask liên tục sẽ làm I/O bị starvation.
 
 > [!question]- `setImmediate` và `setTimeout(0)`?
-> Trong callback I/O thì `setImmediate` trước. Ở top-level không xác định.
+> Trong callback I/O thì `setImmediate` trước vì phase check nằm ngay sau poll. Ở top-level không xác định.
 
 > [!question]- Thread pool dùng cho gì?
-> `fs`, `dns.lookup`, một phần `crypto`, `zlib`. Mặc định 4, chỉnh bằng `UV_THREADPOOL_SIZE`.
+> `fs`, `dns.lookup`, một phần `crypto`, `zlib`. Mặc định 4, chỉnh bằng `UV_THREADPOOL_SIZE`. Socket mạng không dùng pool. Khi bốn `scrypt` đang chạy thì lệnh đọc file đến sau phải chờ.
 
 > [!question]- `Promise.all`, `allSettled`, `race`, `any`?
-> Xem [bảng ở bài Event Loop JavaScript](../../02-languages/javascript/20-event-loop.md#kết-hợp-nhiều-promise).
+> Xem [bảng ở bài Callbacks và Promise](../../02-languages/javascript/19-callbacks-promises.md#6-kết-hợp-nhiều-promise).
 
 ## 3. Module và package
 
@@ -75,7 +75,7 @@ Chi tiết: [Module](03-modules-typescript.md), [npm](04-npm-package-json.md).
 Chi tiết: [Buffer](08-buffer.md), [Streams](09-streams.md), [ZIP](10-web-streams-zip.md).
 
 > [!question]- `emit` đồng bộ hay không?
-> Đồng bộ. Sự kiện `error` không có listener sẽ ném lỗi.
+> Đồng bộ. Event `error` không có listener sẽ ném lỗi.
 
 > [!question]- Buffer là gì?
 > Dãy byte cố định, lớp con của `Uint8Array`, dữ liệu nằm ngoài V8 heap.
@@ -111,6 +111,12 @@ Chi tiết: [HTTP](11-http-fetch.md), [Express và Fastify](12-express-fastify.m
 > [!question]- Test API Express bằng gì?
 > `node:test`, Vitest, Jest hoặc Mocha + Chai, cùng Supertest.
 
+> [!question]- Agent với `maxSockets: 10`, API đích trả trong 200 ms. Tối đa bao nhiêu request mỗi giây?
+> Khoảng 10 / 0,2 = 50 (HTTP/1.1, mỗi socket một request một lúc). Phần vượt chờ trong queue của agent, latency phía gọi tăng dù API đích không chậm.
+
+> [!question]- Thỉnh thoảng 502 sau load balancer?
+> `keepAliveTimeout` của Node ngắn hơn idle timeout của balancer, balancer gửi request lên socket vừa bị đóng. Đặt của Node dài hơn.
+
 ## 6. Đa nhiệm
 
 Chi tiết: [child_process](13-child-process.md), [worker và cluster](14-worker-threads-cluster.md).
@@ -121,6 +127,12 @@ Chi tiết: [child_process](13-child-process.md), [worker và cluster](14-worker
 > [!question]- worker_threads hay cluster?
 > Tính toán nặng dùng worker, phục vụ nhiều request trên nhiều core dùng cluster hoặc nhiều replica.
 
+> [!question]- Vì sao process con treo khi output lớn?
+> stdout/stderr đi qua pipe có buffer hữu hạn. Không ai đọc thì con bị chặn ở lệnh ghi, parent lại chờ con thoát.
+
+> [!question]- Gửi object lớn sang worker có chặn main thread không?
+> Có, serialize chạy đồng bộ trên thread gửi. Dùng transfer `ArrayBuffer` hoặc chỉ gửi id, đường dẫn.
+
 ## 7. Production
 
 Chi tiết: [Lỗi và shutdown](15-error-handling-shutdown.md), [Bộ nhớ](16-memory-profiling.md), [Bảo mật](17-security.md), [Testing](18-testing.md), [LTS](19-new-features-lts.md).
@@ -129,18 +141,21 @@ Chi tiết: [Lỗi và shutdown](15-error-handling-shutdown.md), [Bộ nhớ](16
 > Loại đầu xử lý rồi đi tiếp, loại sau là bug: log và khởi động lại.
 
 > [!question]- Graceful shutdown?
-> Nghe `SIGTERM`, báo not ready, `server.close`, chờ việc dở, đóng DB, có deadline.
+> Nghe `SIGTERM`, báo not ready, `server.close`, gửi `Connection: close` cho response còn dở, chờ việc dở, đóng DB, có deadline ngắn hơn grace period.
 
 > [!question]- Tìm memory leak?
-> Theo dõi `heapUsed` / `rss`, chụp và so hai heap snapshot dưới tải.
+> Theo dõi `heapUsed` / `rss`, chụp và so hai heap snapshot trước và sau tải, lần theo retainers tới biến hoặc listener đang giữ.
 
 > [!question]- Bảo vệ app Node ra sao?
-> Validate input, query tham số, giới hạn body và timeout, quản lý dependency, giữ bản Node được vá.
+> Validate input, parameterized query, giới hạn body và timeout, quản lý dependency, giữ bản Node được vá.
+
+> [!question]- `--permission` có chặn được package độc không?
+> Không nên dựa vào đó. Nó thu hẹp file, network, process mà code tin cậy chạm được; code độc cần isolation ở mức container hoặc VM.
 
 ## 8. Tình huống
 
 > [!question]- API đột nhiên chậm, CPU một core 100%, bạn làm gì?
-> Đo event loop delay, lấy `--cpu-prof` hoặc profile qua inspector, tìm hàm nóng (vòng lặp, JSON lớn, regex), chuyển sang worker hoặc job queue, thêm giới hạn kích thước input.
+> Đo event loop delay, lấy `--cpu-prof` hoặc profile qua inspector, tìm hot function (vòng lặp, JSON lớn, regex), chuyển sang worker hoặc job queue, thêm giới hạn kích thước input.
 
 > [!question]- Upload file 2 GB thì thiết kế thế nào?
 > Không đưa qua RAM. Presigned URL lên object storage, hoặc stream `req` bằng `busboy` qua `pipeline`, giới hạn kích thước, kiểm tra loại file, xử lý sau bằng queue.
@@ -152,7 +167,7 @@ Chi tiết: [Lỗi và shutdown](15-error-handling-shutdown.md), [Bộ nhớ](16
 > Không làm trong request. Đẩy vào queue, trả 202, worker xử lý theo lô với giới hạn tốc độ.
 
 > [!question]- Hai request cùng trừ tiền một tài khoản?
-> Dù một thread vẫn có race giữa các `await`. Giải quyết ở database: update có điều kiện, transaction, khoá.
+> Dù một thread vẫn có race giữa các `await`: cả hai đọc số dư 100, cả hai ghi 100 − 80. Giải quyết ở database: `UPDATE ... SET balance = balance - 80 WHERE id = ? AND balance >= 80` rồi kiểm số row bị sửa, hoặc transaction với lock.
 
 > [!question]- Cron trong app chạy 3 replica bị chạy 3 lần?
 > Dùng scheduler ngoài, hoặc distributed lock, hoặc queue có job duy nhất. Thao tác nên idempotent.
@@ -167,7 +182,7 @@ Chi tiết: [Lỗi và shutdown](15-error-handling-shutdown.md), [Bộ nhớ](16
 > Promise.resolve().then(() => console.log('D'));
 > console.log('E');
 > ```
-> Chạy dạng CommonJS: **A, E, C, D, B**.
+> Chạy dạng CommonJS: **A, E, C, D, B**. Code đồng bộ trước, rồi `nextTick`, rồi Promise, rồi phase check.
 
 > [!question]- Bài 2
 > ```js
@@ -189,7 +204,7 @@ Chi tiết: [Lỗi và shutdown](15-error-handling-shutdown.md), [Bộ nhớ](16
 >   process.nextTick(() => console.log('n'));
 > });
 > ```
-> **n, i, t.**
+> **n, i, t.** `nextTick` chạy ngay sau callback hiện tại; từ poll đi tiếp tới check (`setImmediate`) rồi mới vòng lại timers.
 
 ## Tham khảo
 

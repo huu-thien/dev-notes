@@ -24,30 +24,30 @@ status: done
 > Framework Node.js trên TypeScript cho ứng dụng server-side có cấu trúc, kết hợp OOP, FP, FRP. Lợi ích: module hoá, DI, type checking, tích hợp nhiều hệ thống (REST, GraphQL, microservices), chạy trên Express hoặc Fastify. [Bài 01](./01-introduction.md)
 
 > [!question]- Module, controller, provider khác nhau thế nào?
-> Module đóng gói và khai báo phụ thuộc; controller xử lý request; provider (service, repository…) chứa nghiệp vụ và được DI tiêm. [Bài 02](./02-modules-controllers-providers.md)
+> Module đóng gói và khai báo dependency; controller xử lý request; provider (service, repository…) chứa nghiệp vụ và được DI tiêm. [Bài 02](./02-modules-controllers-providers.md)
 
 > [!question]- Service dùng làm gì?
 > Chứa logic nghiệp vụ, thao tác dữ liệu, được controller (hoặc consumer, gateway) gọi.
 
 > [!question]- NestJS 12 thay đổi gì đáng chú ý?
-> Core sang ESM, Standard Schema cho validate/serialize/config, Vitest cho project ESM, hook chạy theo tầng phụ thuộc, NATS v3, bỏ `subscriptions-transport-ws` và `HealthIndicator` cũ. [Bài 01](./01-introduction.md#6-có-gì-mới-trong-nestjs-12)
+> Core sang ESM, Standard Schema cho validate/serialize/config, Vitest cho project ESM, hook chạy theo tầng dependency, NATS v3, bỏ `subscriptions-transport-ws` và `HealthIndicator` cũ. [Bài 01](./01-introduction.md#6-có-gì-mới-trong-nestjs-12)
 
 ## 2. DI và module
 
 > [!question]- DI container của Nest hoạt động ra sao?
-> Quét module, đăng ký provider theo token, đọc `design:paramtypes`/`@Inject`, resolve dependency trước rồi `new`, cache singleton. [Bài 03](./03-dependency-injection.md)
+> Quét module, đăng ký provider theo token, đọc `design:paramtypes`/`@Inject` để biết cần gì, resolve dependency trước rồi mới `new`, giữ instance singleton để dùng lại. Metadata kiểu do bước biên dịch sinh ra, nên interface (bị xoá) cần token riêng. [Bài 03](./03-dependency-injection.md)
 
 > [!question]- Kể các loại custom provider.
 > `useClass`, `useValue`, `useFactory` (có `inject`, có thể async), `useExisting`.
 
 > [!question]- Ba scope và hệ quả?
-> Singleton, request, transient. Request scope lan ngược lên controller và tăng chi phí mỗi request.
+> Singleton (một instance cho app), request (mới cho mỗi request), transient (mỗi nơi inject một instance). Request scope lan ngược lên provider và controller dùng nó, tăng chi phí mỗi request và các class đó không còn chạy lifecycle hook.
 
 > [!question]- "Nest can't resolve dependencies" debug thế nào?
-> Đọc tên provider và vị trí tham số; kiểm tra `providers`, `exports`, `imports`, `@Injectable`, `import type`, token cho interface, vòng phụ thuộc.
+> Đọc tên provider và vị trí tham số; kiểm tra `providers`, `exports`, `imports`, `@Injectable`, `import type`, token cho interface, circular dependency.
 
 > [!question]- @Global() có nên dùng nhiều?
-> Không. Chỉ cho hạ tầng dùng khắp nơi, vì làm mờ quan hệ phụ thuộc.
+> Không. Chỉ cho hạ tầng dùng khắp nơi, vì làm mờ quan hệ dependency.
 
 > [!question]- Dynamic module, forRoot và forFeature?
 > Module sinh từ tham số. `forRoot` cấu hình một lần; `forFeature` đăng ký phần theo tính năng. [Bài 04](./04-dynamic-modules-and-lifecycle.md)
@@ -58,7 +58,7 @@ status: done
 ## 3. Request lifecycle
 
 > [!question]- Thứ tự thực thi?
-> Middleware → guard → interceptor → pipe → handler → interceptor → filter (khi lỗi). [Bài 05](./05-request-lifecycle.md)
+> Middleware → guard → interceptor (trước) → pipe → handler → interceptor (sau) → filter (khi lỗi). Vì vậy guard thấy body chưa validate, và cache hit ở interceptor bỏ qua pipe lẫn handler. [Bài 05](./05-request-lifecycle.md)
 
 > [!question]- Middleware là gì, đăng ký thế nào?
 > Hàm hoặc class chạy trước route handler (logging, xác thực thô, request id). Đăng ký bằng `configure(consumer)` hoặc `app.use`.
@@ -99,30 +99,30 @@ status: done
 > Một query danh sách kèm N query quan hệ; sửa bằng join hoặc nạp theo lô.
 
 > [!question]- Cache ở đâu, invalidate thế nào?
-> Cache-aside trên Redis, TTL tính bằng ms, xoá key sau commit, chống stampede. [Bài 11](./11-caching.md)
+> Cache-aside trên Redis, TTL tính bằng ms, xoá key sau commit. Vẫn còn race giữa lần đọc chậm và lần xoá nên TTL là giới hạn trên của dữ liệu cũ; `wrap` gộp các lần miss trong một instance để chống stampede. [Bài 11](./11-caching.md)
 
 ## 5. Xử lý nền và giao tiếp
 
 > [!question]- Khi nào dùng BullMQ thay vì EventEmitter?
-> Khi cần bền, retry, chạy ở process khác. [Bài 12](./12-queues-scheduling-events.md)
+> Khi việc phải sống qua restart, cần retry, hoặc chạy ở process khác. BullMQ ghi job vào Redis; EventEmitter chỉ là lời gọi hàm trong bộ nhớ. [Bài 12](./12-queues-scheduling-events.md)
 
 > [!question]- Job chạy hai lần thì sao?
-> Thiết kế idempotent: khoá duy nhất, idempotency key.
+> Bình thường với at-least-once: worker giữ lock trên job, không gia hạn được (chết hoặc event loop bị chặn) thì job bị coi là stalled và chạy lại. Thiết kế idempotent: khoá duy nhất cùng transaction với tác dụng nghiệp vụ, idempotency key cho dịch vụ ngoài.
 
 > [!question]- Cron trên nhiều instance?
-> Distributed lock hoặc job scheduler của queue.
+> `@Cron` chạy trên mọi instance. Dùng distributed lock (`@nestjs/locks`), job scheduler của queue, hoặc scheduler ngoài app.
 
 > [!question]- Upload file lớn?
-> Stream hoặc presigned URL, giới hạn kích thước, kiểm tra magic number. [Bài 13](./13-file-upload-and-streaming.md)
+> Stream bằng `pipeline()` để có backpressure, hoặc presigned URL lên object storage; giới hạn kích thước ngay lúc nhận, kiểm tra magic number, không dùng tên file của client. [Bài 13](./13-file-upload-and-streaming.md)
 
 > [!question]- Bảo vệ route bằng JWT?
-> Guard global verify token, `@Public()` cho route mở. [Bài 14](./14-auth-and-security.md)
+> Guard global verify chữ ký, thuật toán và `exp`, gán `req.user`; `@Public()` cho route mở. Payload chỉ được ký chứ không encrypt, và token còn hiệu lực tới khi hết hạn. [Bài 14](./14-auth-and-security.md)
 
 > [!question]- GraphQL là gì, tích hợp vào Nest thế nào?
 > Ngôn ngữ truy vấn và runtime cho API, client chọn đúng dữ liệu cần. Cài `@nestjs/graphql` cùng driver, cấu hình module, viết resolver theo code-first hoặc schema-first. [Bài 15](./15-websockets-microservices-cqrs.md#5-graphql)
 
 > [!question]- Microservices là gì, Nest hỗ trợ ra sao?
-> Kiến trúc tách thành dịch vụ nhỏ deploy độc lập. Nest cung cấp transport TCP, Redis, NATS, MQTT, RabbitMQ, Kafka, gRPC với `@MessagePattern` và `@EventPattern`. [Bài 15](./15-websockets-microservices-cqrs.md#3-microservices)
+> Kiến trúc tách thành dịch vụ nhỏ deploy độc lập. Nest cung cấp transport TCP, Redis, NATS, MQTT, RabbitMQ, Kafka, gRPC với `@MessagePattern` và `@EventPattern`. Đảm bảo giao hàng do transport quyết định: RabbitMQ mặc định `noAck: true` nên consumer crash là mất message. [Bài 15](./15-websockets-microservices-cqrs.md#3-microservices)
 
 > [!question]- Làm tài liệu API?
 > `@nestjs/swagger` và CLI plugin. [Bài 16](./16-openapi.md)
@@ -130,13 +130,13 @@ status: done
 ## 6. Testing và production
 
 > [!question]- Viết test trong Nest thế nào?
-> `Test.createTestingModule`, override provider, Vitest/Jest cho unit, Supertest cho e2e, database thật cho integration. [Bài 17](./17-testing.md)
+> `Test.createTestingModule` dựng DI container thật, override provider; Vitest/Jest cho unit, Supertest cho e2e (nhớ lặp lại cấu hình của `main.ts`), database thật cho integration. [Bài 17](./17-testing.md)
 
 > [!question]- Deploy cần chú ý gì?
-> Build trước, image nhiều stage, chạy `node` trực tiếp, health check, graceful shutdown, migration riêng. [Bài 18](./18-performance-and-deployment.md)
+> Build trước, image nhiều stage, chạy `node` trực tiếp để nhận `SIGTERM`, `enableShutdownHooks()`, liveness không phụ thuộc DB, migration chạy riêng. [Bài 18](./18-performance-and-deployment.md)
 
 > [!question]- API chậm, bạn làm gì đầu tiên?
-> Đo: trace và log query để biết thời gian nằm ở đâu.
+> Đo: trace và log query để biết thời gian nằm ở đâu. CPU thấp mà chậm là đang chờ I/O hoặc connection pool; event loop delay cao là đang bị code đồng bộ chặn.
 
 ## 7. Đọc code đoán kết quả
 
@@ -173,7 +173,7 @@ app.useGlobalPipes(new ValidationPipe());
 ```
 
 > [!question]- Đáp án
-> Không, vì hybrid app không kế thừa cấu hình global nếu thiếu `inheritAppConfig: true`.
+> Không, vì hybrid app không inherit cấu hình global nếu thiếu `inheritAppConfig: true`.
 
 **Câu 4**
 
@@ -197,6 +197,30 @@ console.log(await cache.get('k'));
 
 > [!question]- Đáp án
 > `undefined`: TTL là 60 **mili giây**.
+
+**Câu 6**
+
+```ts
+await queue.add('charge', { orderId: 7 }, { jobId: 'charge-7', attempts: 1 });
+// job chạy lỗi, nằm ở failed; một phút sau gọi lại đúng dòng trên
+```
+
+> [!question]- Đáp án
+> Không có gì chạy: job `failed` còn giữ lại vẫn chiếm `jobId`, lần `add` sau bị bỏ qua. Dùng `job.retry()` hoặc xoá job cũ.
+
+**Câu 7**
+
+```ts
+@Get()
+@UseInterceptors(CacheInterceptor)
+myOrders(@Req() req) {
+  return this.orders.findByUser(req.user.id);   // route GET /orders/mine
+}
+// user A gọi, sau đó user B gọi
+```
+
+> [!question]- Đáp án
+> B nhận đơn của A (trong thời gian TTL): key mặc định là URL, không chứa user. Guard vẫn chạy nhưng chỉ chứng minh B đã đăng nhập.
 
 ## Tham khảo
 

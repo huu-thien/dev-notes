@@ -6,9 +6,9 @@ status: done
 # Go: câu hỏi phỏng vấn và bài đoán output
 
 > [!summary] Tóm tắt
-> - Trọng tâm phỏng vấn Go: **slice, map, interface, error, goroutine/channel, context, GC/scheduler**.
-> - Trả lời tốt = nêu cơ chế, chỉ ra bẫy, đưa cách sửa.
-> - Tự đoán output trước khi mở đáp án.
+> - Trọng tâm phỏng vấn Go: **slice, map, interface, error, goroutine và channel, context, GC và scheduler**. Các câu này thường đi theo chuỗi: hỏi hiện tượng, hỏi nguyên nhân, rồi hỏi cách sửa.
+> - Trả lời tốt là nêu cơ chế bên trong, chỉ ra bẫy thường gặp, và đưa cách sửa hoặc cách kiểm chứng. Câu trả lời chỉ có định nghĩa thường không đủ.
+> - Tự đoán output trước khi mở đáp án. Các đáp án trong bài đã được chạy trên Go 1.25.4, trừ khi ghi chú khác.
 
 ## Mục lục
 
@@ -33,9 +33,11 @@ fmt.Println(a, b, len(b), cap(b))
 ```
 
 > [!question]- Đáp án
-> `[1 2 3 100 5] [2 3 100] 3 4`. `b` còn capacity nên `append` ghi đè `a[3]`.
+> `[1 2 3 100 5] [2 3 100] 3 4`. `b` là slice nhìn vào `a` từ chỉ số 1, có `len` 2 và `cap` 4 (tính từ chỉ số 1 đến hết mảng gốc). Vì `cap` còn đủ chỗ, `append` không cấp mảng mới mà ghi thẳng vào `a[3]`, nên `a` cũng thay đổi.
+>
+> Bẫy thường gặp: `append` chỉ cấp mảng mới khi vượt `cap`. Lúc đó `b` và `a` tách ra, và sửa một bên không ảnh hưởng bên kia. Hành vi phụ thuộc vào capacity, nên code dựa vào nó dễ sai khi dữ liệu đầu vào đổi.
 
-### Bài 2: defer
+### Bài 2: defer và named result
 
 ```go
 func f() (r int) {
@@ -47,7 +49,9 @@ func f() (r int) {
 ```
 
 > [!question]- f() trả gì?
-> `12`. `return 10` gán `r = 10`; closure đọc `x` lúc chạy (2) và cộng vào `r`.
+> `12`. `return 10` gán `r = 10` trước khi các `defer` chạy. Closure đọc `x` lúc nó chạy, và `x` đã là 2, nên `r` thành `12`.
+>
+> Điểm mấu chốt là closure capture biến `x` và `r` chứ không capture giá trị. Nếu `f` không có named result (`func f() int`), `return 10` không có chỗ để gán, và defer không thể sửa giá trị trả về.
 
 ### Bài 3: nil interface
 
@@ -58,9 +62,11 @@ fmt.Println(p == nil, w == nil)
 ```
 
 > [!question]- Đáp án
-> `true false`. `w` có kiểu động `*bytes.Buffer`.
+> `true false`. Interface gồm cặp (kiểu động, pointer dữ liệu). Khi gán `p` (kiểu `*bytes.Buffer`, giá trị nil) vào `w`, kiểu động của `w` là `*bytes.Buffer` có giá trị khác nil, nên `w == nil` là `false`.
+>
+> Đây là bẫy hay gặp khi một hàm trả về `error` mà thực tế trả về pointer nil đã được gói trong interface. Cách tránh: trả về `nil` trực tiếp khi không có lỗi, không trả về biến pointer kiểu cụ thể.
 
-### Bài 4: string
+### Bài 4: string và rune
 
 ```go
 for i := range "né" {
@@ -70,9 +76,11 @@ fmt.Println(" ", len("né"))
 ```
 
 > [!question]- Đáp án (chuỗi ở dạng NFC)
-> `01  3`. `é` chiếm 2 byte, bắt đầu ở vị trí 1. `Println(" ", 3)` in thêm một dấu cách giữa hai tham số.
+> `01  3`. `range` trên string duyệt theo rune và cho chỉ số **byte** của mỗi rune. `n` là một rune ở byte 0, `é` là một rune ở byte 1 và chiếm 2 byte. `len` đếm byte, nên `len("né")` là 3. `Println(" ", 3)` in hai dấu cách vì `Println` luôn chèn một khoảng trắng giữa các đối số, và đối số đầu là chuỗi có một dấu cách.
+>
+> Nếu file lưu `é` ở dạng tổ hợp (chữ `e` cộng dấu combining), `len` sẽ là 4 và `range` sẽ cho ba vị trí. Vì vậy khi xử lý tiếng Việt, cần chuẩn hoá Unicode trước khi so sánh hoặc đếm ký tự.
 
-### Bài 5: channel
+### Bài 5: channel đã đóng
 
 ```go
 ch := make(chan int, 3)
@@ -85,7 +93,7 @@ for range 3 {
 ```
 
 > [!question]- Đáp án
-> `1 true;0 false;0 false;` — `Print` chỉ chèn dấu cách giữa hai toán hạng khi **cả hai** không phải string, ở đây giữa `v` và `ok`.
+> `1 true;0 false;0 false;`. Nhận từ channel đã đóng trước tiên trả các giá trị còn trong buffer, rồi trả zero value với `ok == false`. `Print` chỉ chèn dấu cách giữa hai toán hạng khi **cả hai** đều không phải string. Ở đây có khoảng trắng giữa `v` và `ok` vì cả hai đều không phải string, còn `ok` và `";"` không có khoảng trắng vì `";"` là string.
 
 ### Bài 6: map chứa struct
 
@@ -98,93 +106,95 @@ fmt.Println(m["a"].N, p.N)
 ```
 
 > [!question]- Đáp án
-> `1 2`. Lấy từ map là copy. `m["a"].N = 2` thì không biên dịch.
+> `1 2`. `m["a"]` trả về một bản copy của struct. Sửa `p` không ảnh hưởng đến giá trị trong map. Muốn sửa, phải gán lại: `m["a"] = p`. Lệnh `m["a"].N = 2` không biên dịch, vì phần tử của map không phải biến có địa chỉ và không gán được field trực tiếp. Nếu cần sửa tại chỗ, dùng map với giá trị là pointer (`map[string]*P`).
 
 ## 2. Ngôn ngữ cơ bản
 
-> [!question]- Vì sao Go không có class và kế thừa?
-> Go chọn composition (embedding) + interface ngầm định: ít ghép chặt, không có cây kế thừa sâu.
+> [!question]- Vì sao Go không có class và inheritance?
+> Go dùng composition bằng embedding và interface ngầm định. Một kiểu thoả interface khi có đủ method, không cần khai báo `implements`. Cách này giảm ghép chặt, tránh cây inheritance sâu, và cho phép interface được khai báo ở phía dùng. Đổi lại, không có override kiểu OOP, nên đôi khi phải viết thêm một method forwarding.
 
-> [!question]- `:=` và `var`?
-> `:=` chỉ trong hàm, suy kiểu, cần ít nhất một biến mới, dễ gây shadowing. `var` dùng được ở cấp package và khi muốn zero value.
+> [!question]- `:=` và `var` khác nhau như thế nào?
+> `:=` chỉ dùng trong hàm, suy ra kiểu từ vế phải, và cần ít nhất một biến mới ở vế trái. Dễ gây shadowing: khai báo lại biến cùng tên trong block con tạo một biến mới, và gán nhầm vào biến mới đó không báo lỗi. `var` dùng được ở cấp package và khi muốn zero value rõ ràng.
 
-> [!question]- defer, panic, recover chạy theo thứ tự nào?
-> Panic chạy các defer LIFO từ hàm hiện tại lên; `recover` trong một defer dừng việc lan truyền; hàm đó return bình thường.
+> [!question]- defer, panic và recover chạy theo thứ tự nào?
+> Khi panic, các `defer` của hàm hiện tại chạy theo thứ tự LIFO, rồi panic lan lên hàm gọi, và các `defer` của hàm đó chạy tiếp. `recover` chỉ có tác dụng khi được gọi trực tiếp trong một `defer`; nó dừng việc lan truyền và trả về giá trị panic. Hàm chứa `defer` đó sau đó return bình thường với giá trị trả về hiện tại.
 
 > [!question]- `init()` chạy khi nào?
-> Sau khi biến cấp package được khởi tạo, trước `main`; package phụ thuộc chạy trước.
+> Sau khi các biến cấp package của package đó đã được khởi tạo, và trước `main`. Các package phụ thuộc được khởi tạo trước. Nhiều `init()` trong cùng package chạy theo thứ tự xuất hiện trong file, và các file theo thứ tự tên file mà toolchain đưa vào. Nên giữ `init()` tối thiểu, vì không trả được lỗi.
 
 ## 3. Kiểu dữ liệu và interface
 
-> [!question]- Array và slice?
-> Array: kích thước thuộc kiểu, copy khi gán. Slice: header (ptr, len, cap) nhìn vào array.
+> [!question]- Array và slice khác nhau thế nào?
+> Array có kích thước là một phần của kiểu, `[3]int` và `[4]int` là hai kiểu khác nhau, và gán array là copy toàn bộ. Slice là một header gồm pointer tới mảng, `len` và `cap`. Gán slice chỉ copy header, nên hai slice có thể cùng nhìn vào một mảng.
 
 > [!question]- nil map và nil slice khác nhau ở đâu?
-> Cả hai đọc được. `append` vào nil slice được; ghi vào nil map panic.
+> Cả hai đều đọc được và có `len` bằng 0. `append` vào nil slice hợp lệ, vì runtime cấp mảng mới. Ghi vào nil map panic, vì không có bảng băm để ghi. Dùng `make(map[K]V)` trước khi ghi.
 
 > [!question]- Value receiver hay pointer receiver?
-> Pointer khi sửa dữ liệu, struct lớn hoặc chứa mutex; giữ nhất quán trong một kiểu. Method set của `T` không gồm method pointer receiver.
+> Dùng pointer receiver khi method cần sửa dữ liệu, khi struct lớn (tránh copy), hoặc khi struct chứa thứ không được copy như mutex. Giữ nhất quán trong một kiểu. Method set của `T` không gồm các method có pointer receiver, nên `T` không thoả interface mà đòi method đó, còn `*T` thì có.
 
 > [!question]- Interface được cài đặt thế nào lúc chạy?
-> Cặp (itab hoặc type, data). Gọi method đi qua itab.
+> Một giá trị interface là cặp (pointer tới bảng method, pointer tới dữ liệu). Bảng method (itab) chứa kiểu động và pointer tới từng method. Gọi method đi qua itab, nên có chi phí dispatch nhỏ so với gọi trực tiếp.
 
 > [!question]- Khi nào dùng generics thay interface?
-> Khi cần giữ kiểu cụ thể giữa đầu vào và đầu ra, hoặc viết container/thuật toán. Chỉ gọi method thì interface đủ.
+> Khi cần giữ kiểu cụ thể giữa đầu vào và đầu ra, như `Reverse` trả về đúng kiểu `IDs`, hoặc khi viết container và thuật toán áp dụng cho nhiều kiểu. Nếu chỉ cần gọi method, interface đủ và đơn giản hơn.
 
 > [!question]- Wrap error để làm gì?
-> Thêm ngữ cảnh mà vẫn cho `errors.Is`/`As` nhìn thấy lỗi gốc.
+> Thêm ngữ cảnh vào lỗi bằng `fmt.Errorf("...: %w", err)` mà vẫn giữ lỗi gốc. Khi đó `errors.Is` và `errors.As` tìm được lỗi gốc qua chuỗi wrap, và người gọi có thể phân loại lỗi mà không cần so sánh chuỗi thông báo.
 
 ## 4. Concurrency
 
-> [!question]- Unbuffered và buffered channel?
-> Unbuffered đồng bộ gửi–nhận. Buffered tách rời tới khi đầy.
+> [!question]- Unbuffered và buffered channel khác nhau thế nào?
+> Unbuffered đồng bộ: gửi xong nghĩa là bên nhận đã lấy giá trị. Buffered tách rời cho tới khi buffer đầy: gửi xong chỉ nghĩa là giá trị đã vào queue.
 
 > [!question]- Liệt kê các cách một goroutine bị leak.
-> Gửi/nhận không ai đáp; chờ nil channel; `range` channel không bao giờ close; không nghe `ctx.Done()`; chờ lock không ai mở; I/O không timeout.
+> Gửi hoặc nhận mà không có ai đáp lại; chờ trên channel nil; `range` trên channel không bao giờ được đóng; không lắng nghe `ctx.Done()`; chờ lock không ai mở; I/O không có timeout. Phát hiện bằng profile goroutine và kiểm tra số goroutine trước và sau khi chạy.
 
 > [!question]- Dừng nhiều goroutine cùng lúc thế nào?
-> `context` huỷ, hoặc `close` một channel `done` (broadcast).
+> Huỷ một `context` (cách chuẩn, có cây và có lý do), hoặc đóng một channel `done` (broadcast). Dù cách nào, mỗi goroutine phải tự kiểm tra tín hiệu và return.
 
 > [!question]- Mutex hay channel?
-> Mutex bảo vệ trạng thái; channel chuyển quyền sở hữu và phối hợp luồng.
+> Mutex để bảo vệ trạng thái dùng chung, như cache hoặc counter. Channel để chuyển quyền sở hữu dữ liệu, phát tín hiệu và phối hợp các giai đoạn của pipeline. Chọn theo bài toán, không theo sở thích.
 
-> [!question]- `select` nhiều case cùng sẵn sàng?
-> Chọn ngẫu nhiên đồng đều. Không có ưu tiên theo thứ tự viết.
+> [!question]- `select` nhiều case cùng sẵn sàng thì sao?
+> Runtime chọn ngẫu nhiên đồng đều giữa các case sẵn sàng. Không có ưu tiên theo thứ tự viết. Nếu cần ưu tiên, kiểm tra case ưu tiên trước bằng một `select` có `default`, rồi mới `select` đầy đủ.
 
 > [!question]- Ghi map đồng thời xảy ra gì?
-> Runtime có thể dừng chương trình với `concurrent map writes`, không recover được.
+> Runtime phát hiện và dừng chương trình với thông báo `concurrent map writes`. Đây là lỗi fatal, không recover được bằng `defer`, khác với panic thông thường. Bảo vệ map bằng mutex, hoặc dùng `sync.Map` khi phù hợp.
 
 ## 5. Runtime
 
 > [!question]- GMP là gì?
-> Xem [bài scheduler](13-scheduler-memory-gc.md#1-mô-hình-gmp).
+> Xem [bài scheduler](13-scheduler-memory-gc.md#1-mô-hình-gmp). Tóm lại: G là goroutine, M là thread, P là quyền chạy code Go và giữ run queue. Số P bằng `GOMAXPROCS`.
 
-> [!question]- Work stealing?
-> P rảnh lấy bớt goroutine từ run queue của P khác để cân tải.
+> [!question]- Work stealing là gì?
+> Một P rảnh lấy một phần goroutine từ run queue của P khác để cân tải, thay vì để một thread bận trong khi các thread khác rỗi. Nhờ đó không cần một queue toàn cục bị khoá liên tục.
 
-> [!question]- GC Go hoạt động ra sao?
-> Concurrent tri-color mark-sweep với write barrier, STW ngắn; không thế hệ, không compact; chỉnh bằng `GOGC`, `GOMEMLIMIT`.
+> [!question]- GC của Go hoạt động ra sao?
+> Concurrent tri-color mark-and-sweep với write barrier. Chương trình dừng toàn bộ (STW) rất ngắn ở đầu và cuối chu kỳ. Không theo thế hệ, không compact. Điều chỉnh bằng `GOGC` và `GOMEMLIMIT`.
 
 > [!question]- Cách giảm áp lực GC?
-> Cấp sẵn capacity, tái sử dụng buffer, ít con trỏ, stream thay vì đọc hết, đo bằng pprof.
+> Cấp sẵn capacity cho slice và map, tái sử dụng buffer, giảm pointer trong các cấu trúc lớn, stream thay vì đọc hết vào bộ nhớ, và giữ tham chiếu ngắn. Luôn đo bằng heap profile trước khi sửa.
 
 ## 6. Thiết kế và thực chiến
 
 > [!question]- Cấu trúc một service Go?
-> `cmd/` lắp ráp, `internal/` chia theo domain, interface ở phía dùng, context xuyên suốt, log ở ranh giới.
+> `cmd/` chứa điểm vào và lắp ráp dependency. `internal/` chia theo domain. Interface khai báo ở phía dùng. Context truyền xuyên suốt từ handler xuống tầng dữ liệu. Log ở ranh giới, như handler và worker, không rải khắp nơi.
 
 > [!question]- Checklist HTTP server production?
-> Timeout, giới hạn body, graceful shutdown, recover middleware, structured log, metrics, health check, không lộ pprof.
+> Timeout cho server và client, giới hạn kích thước body, graceful shutdown, middleware recover, structured log, metrics, health check, và không để lộ pprof ra ngoài. Xem chi tiết ở [bài thư viện chuẩn](16-standard-library.md).
 
 > [!question]- Service chậm dần theo thời gian, điều tra thế nào?
-> Xem số goroutine và heap theo thời gian, lấy profile `goroutine` và `heap` hai thời điểm để so, kiểm tra connection pool và `Body` chưa đóng.
+> Theo dõi số goroutine và heap theo thời gian. Lấy goroutine profile và heap profile ở hai thời điểm, rồi so sánh để thấy cái gì tăng. Kiểm tra connection pool có cạn không, và có `resp.Body` hoặc `rows` nào chưa đóng không.
 
-> [!question]- p99 latency cao bất thường?
-> Trace để xem GC/mark assist, lock contention (mutex profile), CPU throttling trong container, phụ thuộc bên ngoài thiếu timeout.
+> [!question]- p99 latency cao bất thường, nguyên nhân có thể là gì?
+> Xem trace để thấy GC pause và mark assist, mutex profile để tìm lock contention, và CPU throttling trong container (kiểm tra GOMAXPROCS và cgroup limit). Ngoài ra, một phụ thuộc bên ngoài thiếu timeout có thể kéo dài toàn bộ request.
 
 ## 7. Bài viết code
 
 ### In xen kẽ hai goroutine
+
+Viết hai goroutine, một in số lẻ và một in số chẵn, sao cho kết quả luôn là `123456`.
 
 ```go
 package main
@@ -215,7 +225,11 @@ func main() {
 }
 ```
 
+Hai channel không buffer đóng vai trò "lượt": goroutine chỉ in khi nhận được lượt, rồi trao lượt cho bên kia. Thứ tự in được đảm bảo bởi việc đồng bộ, không phải bởi thời gian. Đoạn `odd <- struct{}{}` trong `main` trao lượt đầu tiên cho goroutine in số lẻ. Đây là mẫu cơ bản của ping-pong giữa hai goroutine.
+
 ### Cache an toàn có TTL
+
+Viết cache có key là kiểu comparable, value là kiểu bất kỳ, và entry tự hết hạn sau một khoảng thời gian.
 
 ```go
 package main
@@ -269,23 +283,25 @@ func main() {
 }
 ```
 
-Bản này không tự xoá entry hết hạn: câu hỏi tiếp theo thường là thêm goroutine dọn dẹp bằng `time.Ticker` và cách dừng nó (`Close` hoặc context).
+Cache này có ba điểm cần nói khi phỏng vấn. Thứ nhất, `Get` dùng `RLock` vì chỉ đọc, nên nhiều reader chạy song song. Thứ hai, entry hết hạn không bị xoá khỏi map: `Get` chỉ trả về `false`, và bộ nhớ không được giải phóng. Thứ ba, khi cần dọn dẹp, thêm một goroutine dùng `time.Ticker` để xoá định kỳ, và phải có cách dừng nó qua `Close` hoặc context, nếu không goroutine này leak mỗi khi tạo cache.
 
 ## 8. Ôn nhanh cho người biết JS và C#
 
 | Bạn quen | Trong Go |
 |---|---|
-| `async/await` | Gọi thẳng; `go` khi cần đồng thời |
-| `Promise.all` | `errgroup` / `WaitGroup` |
-| `try/catch` | `if err != nil` |
+| `async/await` | gọi thẳng hàm đồng bộ; dùng `go` khi cần đồng thời |
+| `Promise.all` | `errgroup` (x/sync), hoặc `WaitGroup` |
+| `try/catch` | trả `error` và kiểm tra `if err != nil` |
 | `finally`, `using` | `defer` |
 | `CancellationToken`, `AbortSignal` | `context.Context` |
-| LINQ, `map/filter` | vòng `for`, `slices`, iterator |
+| LINQ, `map/filter` | vòng `for`, package `slices`, iterator |
 | `null`, `?.` | `nil`, kiểm tra tường minh |
-| `class` + kế thừa | `struct` + embedding + interface |
-| `private` / `public` | chữ thường / chữ hoa (theo package) |
-| `enum` | `type` + `const` + `iota` |
-| Lộ trình ưu tiên | ⭐ interface, goroutine, channel (5/5); pointer (4/5) |
+| `class` và inheritance | `struct`, embedding và interface |
+| `private` và `public` | chữ thường và chữ hoa, theo package |
+| `enum` | `type` kiểu nền cộng với `const` và `iota` |
+| Lộ trình ưu tiên | interface, goroutine, channel là trọng tâm; pointer quan trọng không kém |
+
+Khác biệt tư duy lớn nhất khi chuyển từ JS hoặc C#: Go không có exception để xử lý lỗi theo lối tập trung. Lỗi là giá trị và được kiểm tra ngay tại chỗ. Điều này tạo nhiều dòng `if err != nil`, nhưng luồng lỗi luôn nhìn thấy được trong code.
 
 ## Tham khảo
 

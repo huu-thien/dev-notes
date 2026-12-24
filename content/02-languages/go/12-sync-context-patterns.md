@@ -6,11 +6,11 @@ status: done
 # Go: sync, context, worker pool và race detector
 
 > [!summary] Tóm tắt
-> - **Data race**: hai goroutine truy cập cùng biến, ít nhất một bên ghi, không đồng bộ. Phải sửa, không có race "vô hại".
-> - `sync.Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Pool` và `sync/atomic` là công cụ đồng bộ cơ bản.
-> - `context.Context` truyền **tín hiệu huỷ, deadline** và giá trị theo request; luôn là tham số đầu tiên tên `ctx`.
-> - Giới hạn số goroutine bằng **worker pool** hoặc semaphore.
-> - `go test -race` phát hiện race xảy ra khi chạy.
+> - **Data race**: hai goroutine truy cập cùng một biến, ít nhất một bên ghi, và không có quan hệ happens-before giữa chúng. Đây là lỗi của chương trình, không có race "vô hại": compiler và CPU được phép giả định không có race, nên kết quả có thể sai theo cách không thể đoán.
+> - Ba cách sửa: **mutex** (`sync.Mutex`, `RWMutex`), **atomic** (`sync/atomic`) cho một biến đơn lẻ, hoặc **chỉ một goroutine sở hữu dữ liệu** và giao tiếp qua channel.
+> - `context.Context` truyền **tín hiệu huỷ, deadline** và value theo request. Huỷ là cooperative: context chỉ đóng channel `Done()`, còn goroutine phải tự nhận ra và return.
+> - Giới hạn số goroutine đồng thời bằng **worker pool** hoặc semaphore. Không mở goroutine không giới hạn theo số phần tử đầu vào.
+> - `go test -race` phát hiện race thực sự xảy ra trong lần chạy đó, và cần cgo. Trên máy đã kiểm tra bài này không có gcc nên chưa chạy được race detector.
 
 ## Mục lục
 
@@ -28,7 +28,8 @@ status: done
 ## 1. Data race
 
 ```go
-// ❌ count++ là đọc - cộng - ghi: các goroutine đè lên nhau, kết quả thường < 1000
+// ❌ count++ không phải một thao tác: nó là đọc, cộng, ghi.
+// Các goroutine đè lên nhau, kết quả thường nhỏ hơn 1000.
 count := 0
 var wg sync.WaitGroup
 for range 1000 {
@@ -37,9 +38,11 @@ for range 1000 {
 wg.Wait()
 ```
 
-Go Memory Model: chương trình không có data race hành xử như thể các goroutine xen kẽ tuần tự. Có race thì không đảm bảo gì: compiler được phép cache, sắp xếp lại; race trên interface, slice, string (nhiều word) có thể làm hỏng bộ nhớ.
+`count++` được compiler dịch thành ba bước: đọc giá trị vào thanh ghi, cộng 1, ghi lại vào bộ nhớ. Nếu hai goroutine cùng đọc `5` trước khi ai ghi, cả hai đều ghi `6`, và một lần tăng bị mất. Lỗi này không xảy ra mỗi lần, nên chương trình có thể chạy đúng nhiều lần rồi mới sai, và sai theo kiểu khó tái hiện.
 
-Ba cách sửa: **mutex**, **atomic**, hoặc **chỉ một goroutine sở hữu dữ liệu** và giao tiếp qua channel ("Do not communicate by sharing memory; share memory by communicating").
+Go Memory Model định nghĩa điều chương trình được phép giả định. Nếu chương trình không có data race, nó hành xử như thể các goroutine chạy xen kẽ theo một thứ tự tuần tự nào đó. Khi có race, không có gì được đảm bảo: compiler được phép giữ biến trong thanh ghi và không ghi ra bộ nhớ, sắp xếp lại các thao tác, và race trên các kiểu nhiều word như interface, slice hay string có thể làm hỏng cả pointer lẫn độ dài, dẫn tới đọc sai bộ nhớ.
+
+Ba cách sửa tương ứng với ba cách tổ chức dữ liệu. Mutex khi nhiều goroutine cần đọc và ghi cùng một cấu trúc phức tạp. Atomic khi chỉ có một biến số hoặc một pointer cần cập nhật độc lập. Channel khi dữ liệu có thể được chuyển từ goroutine này sang goroutine khác, và mỗi thời điểm chỉ một goroutine giữ nó. Câu nổi tiếng của Go là "Do not communicate by sharing memory; share memory by communicating", tức là ưu tiên chuyển quyền sở hữu qua channel, nhưng thực tế mutex vẫn là công cụ đúng cho nhiều bài toán.
 
 ## 2. Mutex và RWMutex
 
@@ -81,12 +84,17 @@ func main() {
 }
 ```
 
-- Mutex **không reentrant**: `Lock` hai lần trong một goroutine là deadlock (khác `lock` của C#).
-- Không copy struct chứa mutex; dùng pointer receiver.
-- `RWMutex` cho nhiều reader hoặc một writer. Chỉ lợi khi đọc áp đảo và vùng găng đủ dài; nếu không, `Mutex` nhanh hơn. Không nâng cấp `RLock` thành `Lock` được, và không `RLock` lồng nhau (writer đang chờ sẽ chặn reader mới).
-- Giữ lock ngắn; không gọi I/O hay gửi channel khi đang giữ lock.
-- Nhiều lock thì luôn khoá theo **cùng một thứ tự** để tránh deadlock.
-- Mutex Go có chế độ **starvation**: goroutine chờ quá 1 ms được trao lock trực tiếp.
+Mutex bảo vệ **dữ liệu**, không phải **đoạn code**. Mọi chỗ truy cập `m` đều phải giữ cùng một mutex. Ví dụ trên có `Inc` và `Get` đều khoá `mu`; nếu một hàm khác đọc `c.m` mà không khoá, race vẫn còn dù hai hàm trên đúng. Gắn mutex ngay cạnh dữ liệu nó bảo vệ, như trong struct, giúp người đọc thấy quan hệ đó.
+
+Các quy tắc cần nhớ khi dùng mutex:
+
+- Mutex **không reentrant**. Goroutine đã giữ `Lock` mà gọi `Lock` lần nữa sẽ block mãi, tức là deadlock. Điều này khác với `lock` trong C#, nơi cùng một luồng được khoá lại nhiều lần.
+- Không copy struct chứa mutex. Mutex là một giá trị có trạng thái; copy nó tạo ra một mutex khác đang ở trạng thái đã khoá hoặc chưa khoá một cách sai. Dùng receiver là pointer. `go vet` có kiểm tra lỗi này.
+- `RWMutex` cho phép nhiều reader giữ `RLock` cùng lúc, nhưng writer `Lock` thì độc quyền. Nó chỉ có lợi khi đọc áp đảo và vùng được khoá đủ dài để chi phí quản lý reader đáng kể. Nếu không, `Mutex` thường nhanh hơn. Hai lưu ý nữa: không thể nâng `RLock` thành `Lock` (phải `RUnlock` trước), và không `RLock` lồng nhau: nếu có một writer đang chờ, nó chặn reader mới, và reader đã giữ lock sẽ chờ writer, tạo deadlock.
+- Giữ lock trong thời gian ngắn. Không gọi I/O, không gửi channel, không gọi callback do người khác cung cấp khi đang giữ lock, vì những thao tác đó có thể block lâu và kéo theo mọi goroutine khác đang chờ lock.
+- Nếu một hàm cần hai lock, luôn lấy chúng theo cùng một thứ tự trên toàn bộ chương trình. Hai goroutine lấy hai lock theo thứ tự ngược nhau là cách kinh điển để deadlock.
+
+Mutex của Go có hai chế độ. Ở chế độ bình thường, goroutine vừa được đánh thức có thể cạnh tranh lock với goroutine mới đến, và goroutine mới thường thắng vì đã nằm sẵn trên CPU. Nếu một goroutine chờ quá 1 ms, mutex chuyển sang chế độ **starvation**: lock được trao trực tiếp cho người đang chờ đầu tiên, để không có goroutine nào bị đói mãi.
 
 ## 3. atomic
 
@@ -114,13 +122,17 @@ func main() {
 	wg.Wait()
 	ready.Store(true)
 
-	cfg.Store(&Config{2}) // thay nguyên bản: copy-on-write
+	cfg.Store(&Config{2}) // thay cả pointer: đọc cũ vẫn an toàn vì Config không bị sửa tại chỗ
 	fmt.Println(hits.Load(), ready.Load(), cfg.Load().Version) // 500 true 2
 	fmt.Println(hits.CompareAndSwap(500, 0), hits.Load())      // true 0
 }
 ```
 
-Atomic hợp với counter, cờ, hoán đổi con trỏ. Bất biến liên quan **nhiều biến** thì dùng mutex.
+Atomic thực hiện một thao tác đọc-sửa-ghi thành một bước không thể bị chen ngang. Trên x86 và ARM, điều này dựa vào các lệnh CPU như `LOCK XADD` hoặc `LDXR/STXR`. `CompareAndSwap(old, new)` ghi `new` chỉ khi giá trị hiện tại vẫn là `old`, và trả về việc đã ghi hay chưa. Đây là nền tảng của mọi cấu trúc lock-free: đọc, tính giá trị mới, thử ghi bằng CAS, nếu thất bại thì lặp lại.
+
+Hai kiểu trong ví dụ trên tiêu biểu cho các cách dùng atomic. `atomic.Int64` và `atomic.Bool` là counter và cờ. `atomic.Pointer[Config]` cho phép hoán đổi toàn bộ cấu hình một cách nguyên tử. Cách này đi theo mẫu **copy-on-write**: không sửa struct đang được chia sẻ, mà tạo bản mới rồi thay pointer. Goroutine đang đọc bản cũ vẫn dùng được, và không cần khoá khi đọc.
+
+Atomic chỉ bảo vệ **một** biến. Nếu bất biến liên quan đến nhiều biến, ví dụ `count` và `total` phải luôn cập nhật cùng nhau, atomic riêng lẻ không đủ, vì giữa hai lệnh atomic goroutine khác có thể nhìn thấy trạng thái trung gian. Trường hợp đó dùng mutex.
 
 ## 4. WaitGroup, Once, Cond, Pool, Map
 
@@ -138,7 +150,7 @@ var bufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 func render(name string) string {
 	buf := bufPool.Get().(*bytes.Buffer)
 	defer bufPool.Put(buf)
-	buf.Reset() // object lấy ra có thể còn dữ liệu cũ
+	buf.Reset() // buffer lấy ra có thể còn dữ liệu của lần dùng trước
 	buf.WriteString("hi " + name)
 	return buf.String()
 }
@@ -149,7 +161,7 @@ func main() {
 		return "cfg"
 	})
 	fmt.Println(loadConfig()) // cfg
-	fmt.Println(loadConfig()) // cfg
+	fmt.Println(loadConfig()) // cfg, không load lại
 
 	var once sync.Once
 	n := 0
@@ -167,15 +179,23 @@ func main() {
 }
 ```
 
-| Công cụ | Khi nào |
+`sync.Once` đảm bảo hàm chỉ chạy một lần, dù nhiều goroutine gọi đồng thời. Các goroutine đến sau sẽ block đến khi lần chạy đầu tiên kết thúc, rồi thoát ngay. `OnceFunc` và `OnceValue` (Go 1.21) bọc việc này quanh một hàm và trả về hàm đã bọc, rất tiện để khởi tạo lười một giá trị đắt. Khác biệt về panic: với `Once.Do`, nếu hàm panic thì coi như đã chạy xong, các lần sau không chạy lại và không báo lỗi. Với `OnceFunc` và `OnceValue`, panic được ném lại mỗi lần gọi sau.
+
+`sync.Pool` cho phép tái sử dụng object tạm để giảm áp lực lên garbage collector. Pool có thể xoá object bất cứ lúc nào, đặc biệt là trong mỗi chu kỳ GC, nên không được dùng nó để giữ tài nguyên có vòng đời (connection, file). Vì object lấy ra có thể còn dữ liệu cũ, luôn reset trước khi dùng, như `buf.Reset()` trong ví dụ.
+
+`sync.Map` phù hợp khi key được ghi một lần rồi đọc rất nhiều lần, hoặc khi mỗi goroutine làm việc với một tập key riêng. Với mẫu đọc-ghi xen kẽ thông thường, `map` có mutex thường nhanh hơn và dễ suy luận hơn. Đây là điểm nhiều người hiểu nhầm: `sync.Map` không phải là map an toàn luôn luôn nhanh hơn.
+
+| Công cụ | Khi nào dùng |
 |---|---|
-| `WaitGroup` | Chờ một nhóm goroutine |
-| `Once`, `OnceFunc`, `OnceValue(s)` | Khởi tạo lười đúng một lần (panic được lặp lại cho lần gọi sau với `OnceFunc`/`OnceValue`; với `Once.Do` thì coi như đã chạy) |
-| `Cond` | Chờ điều kiện; hiếm khi cần, channel thường rõ hơn |
-| `Pool` | Tái sử dụng object tạm để giảm GC; object có thể bị bỏ bất kỳ lúc nào, không dùng làm connection pool |
-| `Map` | Key ghi một lần đọc nhiều, hoặc tập key rời nhau giữa goroutine |
+| `WaitGroup` | chờ một nhóm goroutine kết thúc |
+| `Once`, `OnceFunc`, `OnceValue`, `OnceValues` | khởi tạo lười đúng một lần |
+| `Cond` | chờ một điều kiện trên trạng thái được mutex bảo vệ; hiếm khi cần, channel thường rõ hơn |
+| `Pool` | tái sử dụng object tạm để giảm cấp phát; object có thể bị xoá bất kỳ lúc nào, không dùng làm connection pool |
+| `Map` | key ghi một lần đọc nhiều, hoặc tập key rời nhau giữa các goroutine |
 
 ## 5. context
+
+Một request HTTP thường gọi nhiều thứ: database, service khác, cache. Nếu client ngắt kết nối, mọi thao tác đó vô nghĩa và nên dừng. `context` là cách truyền tín hiệu này xuống toàn bộ cây lời gọi mà không phải thêm tham số vào từng hàm theo cách riêng.
 
 ```mermaid
 flowchart TD
@@ -186,7 +206,7 @@ flowchart TD
     R -. "client ngắt kết nối → huỷ cả nhánh" .-> T
 ```
 
-Huỷ context cha thì mọi context con bị huỷ. Huỷ con không ảnh hưởng cha. Tương tự `CancellationToken` (C#) và `AbortSignal` (JS), kèm deadline và value.
+Context tạo thành một cây. Huỷ một context thì đóng channel `Done()` của nó và của mọi context con, nên toàn bộ nhánh được thông báo. Huỷ một context con không ảnh hưởng đến cha. Cơ chế này tương tự `CancellationToken` trong C# và `AbortSignal` trong JavaScript, nhưng có thêm deadline và value.
 
 ```go
 package main
@@ -207,11 +227,11 @@ func slowQuery(ctx context.Context, d time.Duration) (string, error) {
 	}
 }
 
-type ctxKey struct{} // kiểu riêng tránh đụng key giữa các package
+type ctxKey struct{} // kiểu riêng: không thể trùng key với package khác
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel() // LUÔN gọi để giải phóng timer
+	defer cancel() // LUÔN gọi, kể cả khi đã có timeout, để giải phóng timer
 
 	v, err := slowQuery(ctx, time.Millisecond)
 	fmt.Println(v, err) // rows <nil>
@@ -222,7 +242,7 @@ func main() {
 
 	c2, cancel2 := context.WithCancelCause(context.Background())
 	cancel2(errors.New("shutting down"))
-	fmt.Println(c2.Err())           // context canceled
+	fmt.Println(c2.Err())          // context canceled
 	fmt.Println(context.Cause(c2)) // shutting down
 
 	vctx := context.WithValue(context.Background(), ctxKey{}, "req-1")
@@ -231,21 +251,27 @@ func main() {
 }
 ```
 
+Hàm `slowQuery` minh hoạ đúng quy ước: nó không tự biết context bị huỷ, mà phải đưa `ctx.Done()` vào `select` cùng với công việc của mình. Nếu công việc là một lời gọi thư viện, thư viện đó phải nhận `ctx` (ví dụ `db.QueryContext`). Đó là lý do huỷ được gọi là **hợp tác**: `cancel()` không làm gì với goroutine, nó chỉ đóng channel, và việc dừng là trách nhiệm của code bên trong.
+
+Khi deadline hết, `ctx.Err()` trả về `context.DeadlineExceeded`, nên bạn kiểm tra bằng `errors.Is`. `WithCancelCause` (Go 1.20) thêm lý do huỷ, lấy bằng `context.Cause`. Điều này hữu ích khi cần phân biệt "bị huỷ vì client ngắt" với "bị huỷ vì server đang tắt" mà không cần thêm tham số.
+
+`WithValue` gắn dữ liệu theo request như trace id hay thông tin người dùng đã xác thực. Không dùng nó để truyền tham số nghiệp vụ: đó làm hàm phụ thuộc vào thứ không nhìn thấy trong chữ ký. Key nên là kiểu riêng như `ctxKey{}` để tránh đụng key với package khác (dùng `string` làm key sẽ dễ trùng).
+
 | Hàm | Ý nghĩa |
 |---|---|
-| `Background()` / `TODO()` | Gốc / "chưa biết dùng gì" |
-| `WithCancel` | Huỷ thủ công |
-| `WithTimeout`, `WithDeadline` | Tự huỷ theo thời gian |
-| `WithCancelCause` | Kèm nguyên nhân |
-| `WithValue` | Dữ liệu theo request (trace id, user), **không** dùng truyền tham số nghiệp vụ |
-| `WithoutCancel` (1.21) | Giữ value nhưng tách khỏi việc huỷ |
-| `AfterFunc` (1.21) | Chạy hàm khi context bị huỷ |
+| `Background()` / `TODO()` | gốc của cây; `TODO` là chỗ tạm khi chưa biết truyền gì |
+| `WithCancel` | huỷ thủ công |
+| `WithTimeout`, `WithDeadline` | tự huỷ theo thời gian |
+| `WithCancelCause` (1.20) | huỷ kèm nguyên nhân |
+| `WithValue` | dữ liệu theo request |
+| `WithoutCancel` (1.21) | giữ value nhưng tách khỏi việc huỷ, dùng cho công việc cần chạy nốt sau khi request kết thúc |
+| `AfterFunc` (1.21) | chạy một hàm khi context bị huỷ |
 
-Quy ước: `ctx` là tham số đầu, không lưu vào struct, không truyền `nil`. Huỷ là **hợp tác**: code phải tự kiểm tra `ctx.Done()`/`ctx.Err()` hoặc gọi API nhận `ctx` (`QueryContext`, `NewRequestWithContext`).
+Quy ước: `ctx` là tham số đầu tiên, không lưu vào struct, không truyền `nil` (dùng `context.TODO()` nếu chưa rõ), và luôn gọi `cancel` để giải phóng tài nguyên ngay khi xong việc. Gọi `cancel` sớm không phải là lỗi; không gọi là rò rỉ timer và node trong cây context.
 
 ## 6. Worker pool
 
-Cố định N goroutine cùng đọc một channel việc.
+Worker pool cố định số goroutine xử lý. Producer đưa việc vào channel `jobs`, các worker lấy việc ra, và kết quả đi vào channel `results`. Số worker không phụ thuộc số việc, nên bộ nhớ và số kết nối tới hệ thống đích có giới hạn rõ ràng.
 
 ```go
 package main
@@ -267,10 +293,10 @@ func worker(ctx context.Context, jobs <-chan int, results chan<- Result) {
 		case <-ctx.Done():
 			return
 		case j, ok := <-jobs:
-			if !ok {
+			if !ok { // jobs đã đóng và rỗng: không còn việc
 				return
 			}
-			select {
+			select { // gửi kết quả cũng phải lắng nghe ctx, nếu không có thể kẹt mãi
 			case results <- Result{j, j * j}:
 			case <-ctx.Done():
 				return
@@ -299,7 +325,7 @@ func process(ctx context.Context, inputs []int, n int) []Result {
 		}
 	}()
 
-	go func() { // đóng results khi mọi worker xong
+	go func() { // đóng results khi mọi worker đã thoát
 		wg.Wait()
 		close(results)
 	}()
@@ -308,6 +334,7 @@ func process(ctx context.Context, inputs []int, n int) []Result {
 	for r := range results {
 		out = append(out, r)
 	}
+	// Worker chạy song song nên thứ tự kết quả không cố định; sắp xếp để kết quả ổn định.
 	slices.SortFunc(out, func(a, b Result) int { return a.Input - b.Input })
 	return out
 }
@@ -317,6 +344,10 @@ func main() {
 }
 ```
 
+Ai đóng channel nào được quy định rõ. `jobs` được đóng bởi producer, vì producer biết khi nào hết việc. `results` được đóng bởi một goroutine riêng sau `wg.Wait()`, vì có nhiều worker cùng gửi vào nó, và không worker nào biết mình có phải người cuối cùng không. Nếu worker tự đóng `results`, worker khác gửi tiếp sẽ panic. Thứ tự đóng này là điều kiện để vòng `for r := range results` kết thúc.
+
+Hai `select` lồng với `ctx.Done()` là phần dễ bỏ sót. Nếu consumer đã dừng đọc `results` vì huỷ, worker đang `results <- ...` sẽ block mãi, và `wg.Wait()` không bao giờ trả về. Thêm nhánh `ctx.Done()` cho mọi thao tác gửi hoặc nhận là cách làm cho pool thoát được khi có huỷ.
+
 ```mermaid
 flowchart LR
     P["producer"] -->|jobs| W1["worker 1"]
@@ -325,13 +356,14 @@ flowchart LR
     W2 -->|results| C
 ```
 
-Chọn N: việc CPU-bound khoảng `runtime.GOMAXPROCS(0)`; việc I/O theo giới hạn của hệ thống đích (connection pool, rate limit).
+Chọn N: với việc CPU-bound, khoảng `runtime.GOMAXPROCS(0)` là hợp lý, vì thêm worker không làm nhanh hơn khi đã đủ CPU song song. Với việc I/O, số worker nên theo giới hạn của hệ thống đích, như kích thước connection pool hoặc rate limit của API bên ngoài, vì worker chờ I/O không tốn CPU nhưng vẫn chiếm slot kết nối.
 
 ## 7. Fan-out, errgroup, pipeline
 
-`golang.org/x/sync/errgroup` (không nằm trong stdlib) gom lỗi đầu tiên, huỷ context và giới hạn đồng thời:
+Fan-out là khi nhiều goroutine cùng làm việc trên những phần tử độc lập. Vấn đề thực tế là gom lỗi và dừng sớm: khi một việc thất bại, các việc còn lại thường không cần chạy tiếp. `golang.org/x/sync/errgroup` (không nằm trong stdlib) làm đúng việc này: nó lấy lỗi đầu tiên, huỷ context chung, và có thể giới hạn số goroutine đồng thời.
 
 ```go
+// Đoạn minh hoạ, không biên dịch độc lập: cần fetch, Page, urls và ctx từ ngữ cảnh gọi.
 g, ctx := errgroup.WithContext(ctx)
 g.SetLimit(10)
 pages := make([]Page, len(urls))
@@ -341,7 +373,7 @@ for i, url := range urls {
 		if err != nil {
 			return fmt.Errorf("fetch %s: %w", url, err)
 		}
-		pages[i] = p
+		pages[i] = p // mỗi goroutine ghi một ô riêng nên không cần khoá
 		return nil
 	})
 }
@@ -350,7 +382,9 @@ if err := g.Wait(); err != nil {
 }
 ```
 
-Bản chỉ dùng stdlib:
+`SetLimit(10)` là giới hạn đồng thời: `g.Go` block khi đã có 10 goroutine đang chạy, nên không bao giờ có hơn 10 request cùng lúc. Lỗi đầu tiên huỷ `ctx`, và các `fetch` còn lại nhận được huỷ qua context nếu chúng dùng nó đúng cách.
+
+Bản dùng stdlib, chỉ với `context` và `sync`, cho cùng ý tưởng:
 
 ```go
 package main
@@ -369,7 +403,7 @@ func all(ctx context.Context, items []int, f func(context.Context, int) error) e
 	for _, it := range items {
 		wg.Go(func() {
 			if err := f(ctx, it); err != nil {
-				cancel(err) // chỉ nguyên nhân đầu tiên được giữ
+				cancel(err) // chỉ lỗi đầu tiên được giữ làm cause
 			}
 		})
 	}
@@ -389,15 +423,21 @@ func main() {
 }
 ```
 
-`golang.org/x/sync/singleflight` gộp các lời gọi trùng key đang chạy, chống cache stampede.
+`WithCancelCause` chỉ ghi nhận lần huỷ **đầu tiên**, nên `context.Cause(ctx)` trả về đúng lỗi gây ra việc dừng. `defer cancel(nil)` đảm bảo context được giải phóng khi hàm trả về, kể cả khi không có lỗi. Nếu không có lỗi, `Cause` trả về `nil` vì không có lần huỷ nào với lý do khác.
+
+`golang.org/x/sync/singleflight` giải quyết một vấn đề khác: nhiều request cùng hỏi một key khi cache vừa hết hạn sẽ cùng gọi xuống database, gây **cache stampede**. `singleflight` gộp các lời gọi trùng key đang chạy thành một, và mọi người chờ đều nhận cùng kết quả.
 
 ## 8. Race detector
+
+Race detector là công cụ dynamic analysis, được tích hợp vào toolchain. Nó theo dõi mọi lần đọc và ghi vào bộ nhớ trong lúc chương trình chạy, và ghi lại thời điểm logic (vector clock) của từng goroutine để biết hai thao tác có happens-before với nhau hay không. Nếu hai truy cập không có quan hệ đó và ít nhất một là ghi, nó báo race.
 
 ```bash
 go test -race ./...
 go run -race .
 go build -race -o app .
 ```
+
+Đầu ra khi phát hiện race có dạng:
 
 ```
 WARNING: DATA RACE
@@ -407,35 +447,42 @@ Previous read at 0x... by goroutine 7:
   ...
 ```
 
-- Chỉ phát hiện race **thực sự xảy ra** trong lần chạy đó: cần test có tải đồng thời. Không báo dương tính giả.
-- Tốn thêm khoảng 5–10× bộ nhớ và 2–20× thời gian: dùng trong CI và staging, hiếm khi ở production.
-- Cần cgo; trên Windows phải có C compiler (mingw-w64) trong PATH.
+Ba đặc điểm cần nắm:
+
+- Chỉ phát hiện race **thực sự xảy ra** trong lần chạy đó. Nếu test không tạo ra tải đồng thời hay không đi qua đoạn code có race, nó không báo. Vì vậy test có race detector nên chạy với nhiều goroutine và nhiều lần lặp.
+- Đây là công cụ về cơ bản không báo dương tính giả: nếu nó báo race, thì trong lần chạy đó có hai truy cập không đồng bộ thật sự.
+- Chi phí lớn. Theo tài liệu race detector, nó tốn thêm khoảng 5 đến 10 lần bộ nhớ và 2 đến 20 lần thời gian chạy. Vì vậy hợp lý nhất là bật trong CI và staging, và hiếm khi bật ở production.
+
+Race detector cần cgo, nên trên Windows phải có C compiler (ví dụ mingw-w64) trong PATH. Khi thử trên máy có Go 1.25.4 nhưng không có gcc, lệnh `go run -race` in ra `go: -race requires cgo; enable cgo by setting CGO_ENABLED=1` và không chạy chương trình. Bài này vì vậy chưa kiểm chứng đầu ra cảnh báo trên máy đó; đoạn trích đầu ra ở trên là dạng tham khảo từ tài liệu, không phải kết quả đã chạy.
 
 ## 9. Lỗi thường gặp
 
-| ❌ | ✅ |
-|---|---|
-| `wg.Add(1)` bên trong goroutine | `Add` trước `go`, hoặc `wg.Go` |
-| Truyền `sync.WaitGroup` theo giá trị | Truyền `*sync.WaitGroup` |
-| Quên `cancel()` | `defer cancel()` |
-| Tạo goroutine không giới hạn theo số request/phần tử | Worker pool, semaphore, `SetLimit` |
-| Ghi biến `err` chung từ nhiều goroutine | Mỗi goroutine biến riêng, hoặc channel |
-| `append` chung một slice | Ghi theo chỉ số, hoặc mutex |
-| Sửa race bằng `time.Sleep` | Đồng bộ thật |
+| ❌ | ✅ | Vì sao |
+|---|---|---|
+| `wg.Add(1)` bên trong goroutine | gọi `Add` trước câu lệnh `go`, hoặc dùng `wg.Go` | `Wait` có thể return trước khi goroutine kịp đăng ký |
+| Truyền `sync.WaitGroup` theo giá trị | truyền `*sync.WaitGroup` | copy tạo bộ đếm riêng, `Done` không ảnh hưởng bản gốc |
+| Quên `cancel()` | `defer cancel()` ngay sau khi tạo | rò rỉ timer và node trong cây context |
+| Tạo goroutine không giới hạn theo số request hoặc số phần tử | worker pool, semaphore, `SetLimit` | bộ nhớ và số kết nối tăng theo đầu vào |
+| Ghi biến `err` chung từ nhiều goroutine | mỗi goroutine có biến riêng, hoặc gửi lỗi qua channel | đó là data race |
+| `append` vào cùng một slice từ nhiều goroutine | ghi theo chỉ số đã cấp sẵn, hoặc dùng mutex | `append` có thể cấp backing array mới và làm mất ghi của goroutine khác |
+| Sửa race bằng `time.Sleep` | đồng bộ thật bằng WaitGroup, channel, mutex | sleep chỉ đổi thời điểm xảy ra race, không loại bỏ nó |
 
 ## 10. Câu hỏi phỏng vấn
 
-> [!question]- Data race khác race condition?
-> Data race là truy cập bộ nhớ không đồng bộ (race detector bắt được). Race condition là lỗi logic do thứ tự, ví dụ check-then-act với hai lần khoá riêng: không có data race nhưng vẫn sai.
+> [!question]- Data race khác race condition như thế nào?
+> Data race là truy cập bộ nhớ không đồng bộ, tức hai truy cập không có happens-before và ít nhất một là ghi. Race detector bắt được loại này. Race condition là lỗi logic do thứ tự thực thi: ví dụ kiểm tra "chưa có" rồi mới ghi, với hai lần khoá riêng biệt. Mỗi lần truy cập có khoá nên không có data race, nhưng chương trình vẫn sai vì khoảng giữa hai lần khoá. Race detector không bắt được race condition.
 
-> [!question]- `context` huỷ goroutine thế nào?
-> Không huỷ. Nó đóng channel `Done()`; goroutine phải tự lắng nghe và return.
+> [!question]- `context` huỷ goroutine như thế nào?
+> Không huỷ trực tiếp. `cancel` chỉ đóng channel `Done()` và cập nhật `Err()`. Goroutine phải tự lắng nghe `Done()` trong `select` hoặc kiểm tra `ctx.Err()` định kỳ, rồi return. Nếu nó không làm vậy, nó vẫn chạy tiếp.
 
 > [!question]- Vì sao phải gọi `cancel` dù đã có timeout?
-> Để giải phóng timer và gỡ context con khỏi cha ngay khi xong việc, không đợi hết hạn.
+> Context với timeout giữ một timer và một node trong cây context của cha. Gọi `cancel` ngay khi xong việc giải phóng hai thứ này, không phải đợi đến khi timeout hết. Trong một service có hàng nghìn request mỗi giây, việc này khác biệt rõ rệt.
 
 > [!question]- Thiết kế crawler giới hạn 10 request đồng thời?
-> Worker pool 10 goroutine hoặc semaphore 10, context có timeout, gom lỗi, mutex cho tập URL đã thăm.
+> Worker pool 10 goroutine, hoặc `errgroup` với `SetLimit(10)`. Dùng context có timeout để mọi request dừng khi cần. Lỗi được gom bằng `errgroup` hoặc `WithCancelCause`. Tập URL đã thăm được bảo vệ bằng mutex, vì nhiều worker cùng kiểm tra và thêm vào nó.
+
+> [!question]- Vì sao `RWMutex` không phải lúc nào cũng nhanh hơn `Mutex`?
+> `RWMutex` có chi phí quản lý số reader và xử lý writer đang chờ. Nếu vùng khoá ngắn hoặc có nhiều ghi, chi phí đó lớn hơn lợi ích cho phép đọc song song. Chỉ dùng khi đọc áp đảo và vùng đọc đủ dài; đo bằng benchmark để chắc chắn.
 
 ## Tham khảo
 
@@ -443,5 +490,6 @@ Previous read at 0x... by goroutine 7:
 - [Package context](https://pkg.go.dev/context)
 - [Blog: Go Concurrency Patterns: Context](https://go.dev/blog/context)
 - [Data Race Detector](https://go.dev/doc/articles/race_detector)
+- [The Go Memory Model](https://go.dev/ref/mem)
 
 **Bài trước:** [Goroutine và channel](11-goroutines-channels.md) · **Bài tiếp:** [Scheduler, bộ nhớ và GC](13-scheduler-memory-gc.md)

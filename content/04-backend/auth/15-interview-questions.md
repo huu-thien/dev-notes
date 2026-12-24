@@ -30,7 +30,7 @@ status: done
 > Quá nhanh, dò offline dễ. Dùng Argon2id/scrypt với salt. [Chi tiết](02-password-hashing.md).
 
 > [!question]- Hash, encrypt, encode khác nhau thế nào?
-> Encode đổi biểu diễn, ai cũng đảo được. Encrypt đảo được khi có khoá. Hash một chiều.
+> Encode đổi biểu diễn, ai cũng đảo được. Encrypt đảo được khi có key. Hash một chiều.
 
 ## 2. Session, JWT, token
 
@@ -44,13 +44,13 @@ status: done
 > Ngắn hạn cho API, dài hạn chỉ để lấy access token mới, lưu hash ở server, rotation. [Chi tiết](05-access-and-refresh-tokens.md).
 
 > [!question]- Làm sao logout ngay với JWT?
-> Thu hồi refresh token, access token chờ hết hạn; cần ngay thì kiểm session ID hoặc denylist, nghĩa là chấp nhận có trạng thái.
+> Thu hồi refresh token, access token chờ hết hạn. Lý do: API verify JWT bằng chữ ký mà không hỏi ai, nên không biết token đã bị thu hồi. Cần hiệu lực ngay thì mỗi request phải kiểm session ID hoặc denylist, nghĩa là chấp nhận có trạng thái.
 
 > [!question]- Nhiều request cùng hết hạn token?
 > Single-flight: một promise refresh dùng chung, xoá trong `finally`, retry một lần.
 
 > [!question]- Lưu token ở đâu trên web?
-> Cookie `HttpOnly` và BFF. [Chi tiết](06-token-storage-csrf-xss.md).
+> Cookie `HttpOnly` và BFF: JavaScript không đọc được cookie, token nằm ở server. Đổi lại phải chống CSRF. [Chi tiết](06-token-storage-csrf-xss.md).
 
 ## 3. Tấn công và phòng thủ
 
@@ -75,7 +75,7 @@ status: done
 ## 4. OAuth, SSO, MFA
 
 > [!question]- OAuth có phải đăng nhập không?
-> Không, là uỷ quyền. Đăng nhập là OIDC với ID token.
+> Không, là uỷ quyền: access token cho biết được gọi API nào, không nói cho client ai vừa đăng nhập. Đăng nhập là OIDC với ID token có `aud` là chính client.
 
 > [!question]- Kể authorization code + PKCE.
 > Client tạo verifier, gửi challenge khi authorize, nhận code, đổi code kèm verifier. [Sơ đồ](07-oauth2-and-openid-connect.md#4-authorization-code--pkce).
@@ -84,13 +84,25 @@ status: done
 > Chưa: đến 12/2026 vẫn là Internet-Draft (-18). Nên theo RFC 9700 ngay từ bây giờ.
 
 > [!question]- SSO là gì?
-> Một phiên ở IdP, nhiều app tin IdP qua OIDC hoặc SAML. [Chi tiết](08-sso.md).
+> Một session ở IdP, nhiều app tin IdP qua OIDC hoặc SAML. Mỗi app vẫn giữ session riêng, nên đăng xuất và khoá tài khoản không tự lan sang. [Chi tiết](08-sso.md).
+
+> [!question]- Response SAML phải kiểm những gì?
+> Chữ ký bằng chứng chỉ đã cấu hình, `Issuer`, `Audience`, `Recipient`, thời hạn, `InResponseTo`, và assertion `ID` chưa từng dùng. Chỉ đọc dữ liệu từ phần tử vừa được verify để tránh signature wrapping.
 
 > [!question]- TOTP tính thế nào?
-> HMAC của secret và số khoảng 30 giây, cắt lấy 6 số.
+> `HMAC-SHA1(secret, floor(time/30))`, lấy 4 bit cuối làm offset, đọc 4 byte từ đó, bỏ bit dấu, lấy dư cho 10⁶. Server chấp nhận lệch ±1 step và lưu step đã dùng.
+
+> [!question]- Đã có rate limit 5 lần mỗi phút, mã 6 số còn đoán được không?
+> Còn. Mỗi lúc có 3 mã hợp lệ, thử liên tục một ngày (7 200 lần) có khoảng 2% cơ hội trúng. Cần thêm trần số lần sai liên tiếp theo tài khoản. [Chi tiết](09-mfa.md).
+
+> [!question]- Vì sao trang phishing lấy được OTP mà không lấy được passkey?
+> OTP là chuỗi nạn nhân gõ được vào bất cứ đâu rồi bị chuyển tiếp. Passkey bị trình duyệt giới hạn theo `rpID`, và `origin` nằm trong dữ liệu được ký. [Chi tiết](10-passkeys-webauthn.md).
 
 > [!question]- Passkey khác mật khẩu?
-> Khoá bất đối xứng gắn với domain: server không giữ bí mật, chống phishing.
+> Key pair bất đối xứng gắn với domain: server không giữ bí mật, chống phishing.
+
+> [!question]- RBAC, ABAC, ReBAC chọn thế nào?
+> Theo dữ liệu cần để quyết định: chỉ chức danh thì RBAC; điều kiện trên thuộc tính (tenant, trạng thái, hạn mức) thì ABAC; quyền lan theo quan hệ (folder, team, chia sẻ riêng) thì ReBAC. Thường kết hợp. [Chi tiết](12-authorization.md).
 
 ## 5. Thiết kế hệ thống
 
@@ -99,6 +111,12 @@ status: done
 
 > [!question]- Microservice xác thực với nhau thế nào?
 > Workload identity hoặc client credentials, mTLS qua mesh. Ngữ cảnh người dùng truyền bằng token có audience đúng (token exchange). Gateway kiểm thô, service vẫn kiểm quyền.
+
+> [!question]- Đổi mật khẩu database không downtime?
+> Dùng hai user: cấp mật khẩu mới cho user đang rảnh, chuyển app sang, chờ connection cũ đóng, rồi mới vô hiệu user cũ. [Chi tiết](14-secrets-management.md).
+
+> [!question]- Khách hàng yêu cầu SSO, cần làm gì ngoài đăng nhập?
+> Cấu hình IdP theo tenant, xác minh domain, định danh theo `issuer + sub`, deprovision qua SCIM, chính sách bắt buộc SSO và tài khoản break-glass.
 
 > [!question]- Phát hiện tài khoản bị tấn công?
 > Log đăng nhập thất bại, reuse refresh token, đăng nhập bất thường; [cảnh báo](../logging/08-alerting-and-health-checks.md) theo ngưỡng.

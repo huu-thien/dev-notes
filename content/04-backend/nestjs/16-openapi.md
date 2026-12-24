@@ -7,7 +7,7 @@ status: done
 
 > [!summary] Tóm tắt
 > - `@nestjs/swagger` (12.x) sinh tài liệu **OpenAPI** từ controller, DTO và schema.
-> - Bật **CLI plugin** để khỏi viết `@ApiProperty()` cho từng field.
+> - Kiểu TypeScript bị xoá khi chạy, nên cần **CLI plugin**, decorator hoặc schema để mô tả field.
 > - Zod 4.2+ được đọc trực tiếp từ `@Body({ schema })`.
 
 ## Mục lục
@@ -27,7 +27,7 @@ npm i @nestjs/swagger
 
 ```ts
 const app = await NestFactory.create(AppModule);
-app.enableVersioning();           // gọi TRƯỚC khi tạo document
+app.enableVersioning();           // cấu hình route TRƯỚC khi tạo document
 
 const config = new DocumentBuilder()
   .setTitle('Shop API')
@@ -45,7 +45,11 @@ await app.listen(3000);
 
 UI ở `/docs`, JSON ở `/docs/json`.
 
+`createDocument` không chạy handler nào. Nó duyệt module đã được dựng, đọc **metadata** mà decorator gắn lên controller (path, method, `@Param`, `@Query`, `@Body`) và lên class DTO, rồi ghép thành một JSON theo đặc tả OpenAPI. Thông tin nào không để lại metadata lúc runtime thì không có trong tài liệu.
+
 ## 2. Mô tả DTO và endpoint
+
+`design:type` mà TypeScript phát ra chỉ cho biết `Array` hoặc `Object`, không biết phần tử là gì, còn dấu `?` và union biến mất hoàn toàn. Vì vậy phải khai thêm:
 
 ```ts
 export class CreateUserDto {
@@ -55,7 +59,7 @@ export class CreateUserDto {
   @ApiPropertyOptional({ minimum: 13 })
   age?: number;
 
-  @ApiProperty({ enum: Role, enumName: 'Role' })
+  @ApiProperty({ enum: Role, enumName: 'Role' })   // enumName: tái dùng một schema Role
   role!: Role;
 
   @ApiProperty({ type: () => [TagDto] })   // mảng phải khai kiểu vì generic bị xoá
@@ -79,14 +83,16 @@ export class UsersController {
 }
 ```
 
-`PartialType`, `PickType`, `OmitType`, `IntersectionType` phải import từ `@nestjs/swagger` để giữ metadata.
+`@ApiBearerAuth()` và `addBearerAuth()` chỉ **mô tả** rằng endpoint cần token (và hiện nút Authorize trên UI); việc chặn request vẫn là của guard.
 
-Response phân trang generic cần helper:
+`PartialType`, `PickType`, `OmitType`, `IntersectionType` phải import từ `@nestjs/swagger`: bản của `@nestjs/mapped-types` sao chép rule validate nhưng không sao chép metadata của Swagger, nên schema rỗng.
+
+Response phân trang generic (`Page<User>`) không tồn tại lúc runtime, cần helper:
 
 ```ts
 export const ApiPaginated = <T extends Type>(model: T) =>
   applyDecorators(
-    ApiExtraModels(model),
+    ApiExtraModels(model),          // đăng ký model vì không chỗ nào khác tham chiếu tới
     ApiOkResponse({
       schema: {
         properties: {
@@ -111,11 +117,13 @@ export const ApiPaginated = <T extends Type>(model: T) =>
 }
 ```
 
-Plugin đọc kiểu TypeScript, dấu `?`, rule `class-validator` và comment để sinh metadata lúc build. Mặc định áp cho file `*.dto.ts`, `*.entity.ts`.
+Plugin là một **AST transformer** chạy lúc build: nó đọc kiểu TypeScript khi kiểu còn tồn tại, rồi chèn metadata tương đương `@ApiProperty` vào code JavaScript sinh ra. Nhờ vậy nó biết dấu `?`, giá trị mặc định, rule `class-validator` và comment. Mặc định chỉ xử lý DTO trong file `*.dto.ts`, `*.entity.ts`; đặt tên khác thì DTO hiện rỗng (hoặc đổi `dtoFileNameSuffix`).
 
 - Đổi option thì xoá `dist` và build lại.
 - Dùng SWC builder cần bật `--type-check`; monorepo phải sinh file metadata và `SwaggerModule.loadPluginMetadata()`.
-- Plugin không chạy qua test runner nếu không cấu hình AST transformer.
+- Plugin không chạy qua test runner (nó thuộc Nest CLI) nếu không cấu hình AST transformer, nên test so sánh spec có thể ra schema khác bản build.
+
+Plugin chỉ sinh tài liệu. `ValidationPipe` mới là thứ từ chối dữ liệu sai; hai thứ có thể lệch nhau nếu bạn khai `@ApiProperty` tay mà không khai rule validate.
 
 ## 4. Standard Schema
 
@@ -126,16 +134,16 @@ const createCat = z.object({ name: z.string().describe('Tên mèo'), age: z.numb
 create(@Body({ schema: createCat }) dto: z.infer<typeof createCat>) {}
 ```
 
-Một schema dùng cho cả validate và tài liệu. Thư viện không tự xuất được JSON Schema thì khai `standardSchemaConverter` trong `SwaggerDocumentOptions`.
+Schema là object tồn tại lúc runtime nên dùng được cho cả validate (qua `StandardSchemaValidationPipe`, xem [bài 06](./06-validation-and-serialization.md)) lẫn tài liệu, không lệch nhau. Thư viện không tự xuất được JSON Schema thì khai `standardSchemaConverter` trong `SwaggerDocumentOptions`.
 
 ## 5. Dùng tài liệu
 
-- Sinh client có kiểu cho frontend từ file JSON (`openapi-typescript`, `openapi-generator`).
-- Contract test và phát hiện thay đổi phá vỡ trong CI.
+- Sinh client có kiểu cho frontend từ file JSON (`openapi-typescript`, `openapi-generator`). Đặt `operationId` ổn định (`operationIdFactory`) để tên hàm sinh ra không đổi khi refactor.
+- So spec của nhánh hiện tại với bản đã phát hành trong CI để bắt thay đổi phá vỡ (xoá field, field mới bắt buộc).
 - Import vào Postman/Insomnia.
 
 > [!warning] Production
-> Tài liệu lộ toàn bộ bề mặt API. API nội bộ thì tắt theo môi trường hoặc đặt sau xác thực. Tắt UI không làm endpoint an toàn hơn: bảo vệ vẫn phải nằm ở guard.
+> Tài liệu lộ toàn bộ bề mặt API. **Guard global không áp cho route của `setup()`**, gồm UI, JSON và YAML. Chỉ gọi `setup()` ngoài production, hoặc đặt middleware xác thực trước cả ba path (đăng ký middleware trước `setup()`). Tắt UI (`ui: false`) vẫn để lại JSON.
 
 Lỗi thường gặp: ❌ DTO hiện `{}` (thiếu plugin và `@ApiProperty`), dùng `interface` làm DTO, import mapped type từ `@nestjs/mapped-types` khi đang dùng Swagger.
 
@@ -143,6 +151,9 @@ Lỗi thường gặp: ❌ DTO hiện `{}` (thiếu plugin và `@ApiProperty`), 
 
 > [!question]- Làm tài liệu API trong Nest thế nào?
 > `@nestjs/swagger`: `DocumentBuilder` + `SwaggerModule.setup`, DTO mô tả bằng CLI plugin, decorator hoặc Standard Schema.
+
+> [!question]- Vì sao Swagger không tự đọc được kiểu TypeScript?
+> Kiểu bị xoá khi biên dịch; lúc runtime chỉ còn metadata rất thô. Plugin đọc kiểu lúc build và ghi lại thành metadata.
 
 > [!question]- Code-first khác design-first?
 > Code-first sinh spec từ code (Nest mặc định theo hướng này), ít lệch. Design-first viết spec trước để thống nhất hợp đồng giữa các team.

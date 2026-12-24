@@ -1,5 +1,5 @@
 'use client';
-import { ChevronRight, Menu, X } from 'lucide-react';
+import { ChevronRight, CloudRain, Fish, Menu, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -107,6 +107,8 @@ export default function Shell({ children }: { children: ReactNode }) {
         </nav>
         <div className="topbar-tools">
           <Search onGo={go} />
+          <Link href="/radio/" className="icon-btn" aria-label="Đài radio đêm mưa" title="Đài radio đêm mưa"><CloudRain size={18} /></Link>
+          <Link href="/aquarium/" className="icon-btn" aria-label="Bể cá nhỏ" title="Bể cá nhỏ"><Fish size={18} /></Link>
           <ThemeToggle />
         </div>
         <div className="progress" />

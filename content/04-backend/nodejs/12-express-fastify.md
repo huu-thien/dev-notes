@@ -8,10 +8,11 @@ status: done
 > [!summary] Tóm tắt
 > - **Middleware** là hàm `(req, res, next)` chạy theo thứ tự đăng ký. Không gọi `next()` và không trả response thì request **treo**.
 > - **Express 5** tự chuyển promise bị reject tới error handler, đổi cú pháp path và bỏ nhiều API cũ.
-> - **Fastify 5** có validate và serialize bằng JSON Schema, plugin có **đóng gói** (encapsulation), logger pino sẵn.
+> - Express thực chất là một **mảng layer** duyệt tuần tự, `next()` là lệnh "sang layer khớp kế tiếp".
+> - **Fastify 5** có validate và serialize bằng JSON Schema, plugin có **encapsulation**, logger pino sẵn.
 > - Kiến trúc nên tách `routes → controller → service → repository`.
 
-Phiên bản áp dụng: Express 5.3.0, Fastify 5.12.10 (tra trên npm ngày 22/12/2026). Các ví dụ ở bài này cần cài package và **chưa được chạy thử** trong repo.
+Phiên bản áp dụng: Express 5.3.0, Fastify 5.12.10 (tra trên npm ngày 24/12/2026). Các ví dụ cần cài package **chưa được chạy thử** trong repo; riêng `mini-middleware.mjs` chỉ dùng `node:http` và đã chạy.
 
 ## Mục lục
 
@@ -50,9 +51,11 @@ app.listen(3000, (error) => {
 });
 ```
 
+`app` thực chất là một function `(req, res)` được đưa cho `http.createServer`, nên mọi điều về timeout, keep-alive và shutdown ở [bài HTTP](11-http-fetch.md) áp dụng nguyên vẹn. `app.listen` trả về chính `http.Server` đó.
+
 ## 2. Middleware
 
-Middleware đứng giữa request và response, giống bác bảo vệ soát vé: **kiểm tra**, **cho qua**, **chặn lại**, hoặc **thêm / sửa** thông tin.
+Middleware đứng giữa request và response: **kiểm tra**, **cho qua**, **chặn lại**, hoặc **thêm / sửa** thông tin.
 
 ```mermaid
 flowchart LR
@@ -92,7 +95,49 @@ app.delete('/users/:id', authenticate, requireRole('admin'), removeUser);
 
 Ứng dụng điển hình: authentication, authorization, validation, logging, rate limit, gắn dữ liệu dùng chung cho view (`res.locals`).
 
-**Thứ tự quan trọng**: middleware chỉ tác động lên route đăng ký **sau** nó.
+**Thứ tự quan trọng**: middleware chỉ tác động lên route đăng ký **sau** nó. Lý do nằm ở cách dispatch: `app.use` và `app.get` chỉ đẩy một **layer** (path + function) vào mảng. Mỗi request đi từ đầu mảng, `next()` tìm layer khớp kế tiếp. Bản rút gọn (bỏ phần khớp path), chỉ dùng `node:http`:
+
+```js
+// mini-middleware.mjs
+import { createServer } from 'node:http';
+
+function createApp() {
+  const stack = [];
+  const app = (req, res) => {
+    let i = 0;
+    const next = (err) => {
+      const fn = stack[i++];
+      if (!fn) { res.statusCode = err ? 500 : 404; return res.end(); }
+      const handlesError = fn.length === 4;            // phân loại theo số parameter
+      if (Boolean(err) !== handlesError) return next(err);
+      try {
+        const out = err ? fn(err, req, res, next) : fn(req, res, next);
+        out?.then?.(undefined, next);                  // cách Express 5 bắt promise bị reject
+      } catch (e) { next(e); }
+    };
+    next();
+  };
+  app.use = (fn) => stack.push(fn);
+  return app;
+}
+
+const app = createApp();
+const trace = [];
+app.use(async (req, res, next) => { trace.push('A vào'); next(); trace.push('A ra'); });
+app.use(async () => { trace.push('B'); await null; throw new Error('hỏng'); });
+app.use((req, res) => { trace.push('không chạy'); });
+app.use((err, req, res, next) => { trace.push(`error: ${err.message}`); res.statusCode = 500; res.end(); });
+
+const server = createServer(app).listen(0, async () => {
+  const res = await fetch(`http://localhost:${server.address().port}/`);
+  console.log(res.status, trace);  // 500 [ 'A vào', 'B', 'A ra', 'error: hỏng' ]
+  server.close();
+});
+```
+
+Trace cho thấy ba điều. `next()` là lời gọi function thường, không phải tín hiệu bất đồng bộ. Code sau `next()` ("A ra") chạy **trước khi** phần async của layer sau xong, vì `next` không trả promise: muốn đo thời gian request thì nghe `res.on('finish')`, đừng viết `await next()` như Koa. Error handler được nhận diện bằng số parameter, nên khai thiếu `next` là nó thành middleware thường và bị bỏ qua khi có lỗi.
+
+Express thật còn khớp path và có `next('route')` (bỏ các handler còn lại của route hiện tại), `next('router')` (thoát khỏi router).
 
 ## 3. Routing và Router
 
@@ -146,7 +191,7 @@ app.post('/users', (req, res) => {
 });
 ```
 
-`body-parser` là thư viện nằm bên dưới `express.json()` / `express.urlencoded()`, không cần cài riêng.
+`body-parser` là thư viện nằm bên dưới `express.json()` / `express.urlencoded()`, không cần cài riêng. Parser chỉ đọc stream `req` khi `Content-Type` khớp, gom toàn bộ body vào RAM rồi gán `req.body`. Vượt `limit` thì chuyển lỗi 413 cho error handler. Stream chỉ đọc được một lần, nên route cần byte gốc (kiểm chữ ký webhook) phải dùng `express.raw` **trước** `express.json`.
 
 | Response | Tác dụng |
 |---|---|
@@ -182,7 +227,9 @@ app.use((err, req, res, next) => {
 });
 ```
 
-Lỗi trong callback kiểu cũ (`setTimeout`, event) Express không thấy: phải gọi `next(err)`. Ở Express 4, hàm `async` cần tự bọc `try/catch`.
+Express 5 chỉ thấy lỗi đi qua hai đường: `throw` đồng bộ, hoặc **promise mà handler trả về** bị reject. Lỗi trong callback (`setTimeout`, event) nằm ngoài cả hai: phải gọi `next(err)`, nếu không nó thành `uncaughtException`. Promise không được `await` hay `return` cũng lọt ra ngoài, thành `unhandledRejection`. Ở Express 4, hàm `async` cần tự bọc `try/catch`.
+
+Phải kiểm tra `res.headersSent` vì response đã đi một phần thì không đổi status được nữa; giao cho `next(err)` để handler mặc định của Express đóng connection, client biết dữ liệu bị cắt.
 
 ## 6. CORS, Helmet, xác thực, upload
 
@@ -204,9 +251,12 @@ const upload = multer({ dest: 'uploads/', limits: { fileSize: 5 * 1024 * 1024, f
 app.post('/avatar', upload.single('file'), (req, res) => res.json({ name: req.file.originalname }));
 ```
 
+Với request "không đơn giản" (ví dụ `Content-Type: application/json` hoặc header `Authorization`), trình duyệt gửi `OPTIONS` **preflight** trước. Preflight không mang credential, nên middleware `cors` phải đứng trước authentication, nếu không nó bị 401.
+
 - **Upload file** đi bằng `multipart/form-data`. Lưu file ở object storage, database chỉ giữ đường dẫn (MongoDB có GridFS nếu buộc phải lưu trong DB).
 - **Passport** là middleware xác thực với nhiều "strategy" (local, OAuth, JWT). Xem [Authentication](../auth/01-authentication.md).
-- Rate limit: `express-rate-limit`, hoặc đặt ở gateway.
+- Rate limit: `express-rate-limit`, hoặc đặt ở gateway. Store mặc định nằm trong RAM của từng process, chạy nhiều replica thì cần store chung.
+- Đứng sau reverse proxy thì khai `app.set('trust proxy', 1)` đúng số hop, nếu không `req.ip` là IP của proxy. Đặt `true` bừa thì client giả được IP qua `X-Forwarded-For`.
 
 ## 7. Template, static file, form, SSR
 
@@ -329,10 +379,22 @@ await app.listen({ port: 3000, host: '0.0.0.0' });
 
 Điểm khác biệt:
 
-- **Schema**: request sai tự trả 400. Schema response giúp serialize nhanh hơn và không lộ field thừa. Trong Fastify 5 phải khai báo schema đầy đủ (có `type`, `properties`).
+- **Schema**: request sai tự trả 400; schema response vừa serialize vừa lọc field. Trong Fastify 5 phải khai báo schema đầy đủ (có `type`, `properties`).
 - **Plugin và encapsulation**: hook, decorator đăng ký trong một plugin chỉ có hiệu lực trong phạm vi đó và con của nó. Muốn chia sẻ ra ngoài thì bọc bằng `fastify-plugin`.
 - **Hooks**: `onRequest → preParsing → preValidation → preHandler → handler → preSerialization → onSend → onResponse`.
 - **Test** không cần mở cổng: `await app.inject({ method: 'GET', url: '/' })`.
+
+Schema được biên dịch thành function lúc khởi động: request validate bằng Ajv, response serialize bằng `fast-json-stringify` (biết trước hình dạng nên không phải dò từng property, và chỉ ghi field có khai báo). Mặc định của Ajv trong Fastify hay gây bất ngờ:
+
+| Option mặc định | Hành vi |
+|---|---|
+| `coerceTypes: 'array'` | `{ "name": 123 }` được đổi thành `"123"` thay vì trả 400; query `?page=2` thành số nếu schema là `integer` |
+| `removeAdditional: true` | Với `additionalProperties: false`, field thừa bị **xoá** chứ request không bị từ chối |
+| `useDefaults: true` | Điền giá trị `default` |
+
+Cần từ chối chặt thì chỉnh `ajv.customOptions`.
+
+**Encapsulation**: `register` tạo một instance con inherit từ instance cha. Decorator, hook, error handler thêm vào con không nhìn thấy từ cha hay từ plugin anh em. Nhờ vậy hook auth của `/admin` không áp nhầm lên route public. Plugin được nạp theo thứ tự đăng ký khi `await`, `ready()` hoặc `listen()`, không chạy ngay tại dòng `register`.
 
 ```ts
 app.register(async function adminRoutes(admin) {
@@ -348,6 +410,8 @@ app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => 
 ```
 
 Mặc định đáng nhớ: `bodyLimit` 1 MiB, `keepAliveTimeout` 72 s, `requestTimeout` 0 (không giới hạn, nên đặt nếu không có proxy phía trước).
+
+Shutdown: `await app.close()` chạy `preClose`, đóng connection rảnh (`forceCloseConnections: 'idle'`), trả 503 cho request mới tới trên connection cũ (`return503OnClosing`), chờ request dở rồi chạy `onClose` (chỗ đóng DB). Socket đã upgrade (WebSocket) không được theo dõi, hãy đóng trong `preClose`. Express không có tầng này, phải tự làm như [bài shutdown](15-error-handling-shutdown.md#5-graceful-shutdown).
 
 ## 11. Chọn framework
 
@@ -369,6 +433,7 @@ Xem [NestJS](../nestjs/01-introduction.md). Testing: `node:test` hoặc Vitest, 
 | `res.json()` xong chạy tiếp rồi gửi lần nữa | `return res.json(...)` |
 | Error handler 3 tham số | Phải đủ 4 |
 | `express.json()` đăng ký sau route | Đăng ký trước |
+| `await next()` như Koa | `next` không trả promise của layer sau; nghe `res.on('finish')` |
 | `Model.create(req.body)` (mass assignment) | Chỉ lấy field cho phép, validate bằng schema |
 | Logic nghiệp vụ trong controller | Đưa vào service |
 
@@ -384,7 +449,7 @@ Xem [NestJS](../nestjs/01-introduction.md). Testing: `node:test` hoặc Vitest, 
 > Promise reject từ handler hoặc middleware được chuyển tới `next(err)`.
 
 > [!question]- Vì sao Fastify thường nhanh hơn Express?
-> Router dạng radix tree và serialize theo schema đã biên dịch. Lợi thế rõ ở route nhẹ, mờ đi khi nút thắt là database.
+> Router dạng radix tree (tra theo path thay vì duyệt tuần tự các layer) và serialize theo schema đã biên dịch. Lợi thế rõ ở route nhẹ, mờ đi khi nút thắt là database.
 
 ## Tham khảo
 

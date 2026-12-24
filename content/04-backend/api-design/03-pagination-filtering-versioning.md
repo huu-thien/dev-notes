@@ -6,7 +6,7 @@ status: done
 # Pagination, filtering, sorting và versioning
 
 > [!summary] Tóm tắt
-> - Mọi endpoint trả danh sách phải **phân trang**, có `limit` tối đa.
+> - Mọi endpoint trả danh sách phải **pagination**, có `limit` tối đa.
 > - **Offset** dễ làm, nhảy trang được, nhưng chậm ở trang sâu và lệch khi dữ liệu thay đổi.
 > - **Cursor/keyset** ổn định và nhanh ở mọi độ sâu, không nhảy tới trang N được. Cần sort key **duy nhất**.
 > - Filter và sort phải theo **whitelist**.
@@ -28,14 +28,50 @@ GET /posts?page=3&limit=20
 GET /posts?limit=20&cursor=eyJjIjoxMDAsImlkIjo0Mn0
 ```
 
+Không pagination thì một bảng 1 triệu dòng thành một response hàng trăm MB: database đọc hết, app giữ hết trong memory để serialize, client parse hết. Có hai cách cắt trang, khác nhau ở **mốc** để bắt đầu trang sau: offset dùng **vị trí** (bỏ 40 dòng đầu), keyset dùng **giá trị** (lấy các dòng đứng sau dòng cuối đã thấy).
+
 | | Offset (`LIMIT/OFFSET`) | Cursor / keyset |
 |---|---|---|
 | Câu SQL | `ORDER BY id LIMIT 20 OFFSET 40` | `WHERE (created_at, id) < (?, ?) ORDER BY ... LIMIT 20` |
 | Trang sâu | Chậm dần: database vẫn phải duyệt qua các dòng bị bỏ | Gần như không đổi nếu có index đúng |
-| Dữ liệu chèn/xoá giữa hai trang | Lặp hoặc sót dòng | Không lệch vì mốc là giá trị |
+| Dữ liệu chèn/xoá giữa hai trang | Lặp hoặc sót dòng | Không lặp, không sót dòng cũ vì mốc là giá trị |
 | Nhảy tới trang N | Được | Không |
 | Tổng số trang | Thường kèm `COUNT(*)` (tốn) | Thường bỏ, chỉ trả `hasMore` |
 | Hợp với | Trang quản trị, dữ liệu nhỏ | Feed, infinite scroll, API công khai, export |
+
+### Trace: dữ liệu thay đổi giữa hai trang
+
+Bảng `posts` sắp theo `(created_at DESC, id DESC)`, mỗi trang 3 dòng:
+
+```text
+id          6  5  4  3  2  1
+created_at  3  3  2  2  1  1
+```
+
+| Bước | Offset | Keyset |
+|---|---|---|
+| Trang 1 | `OFFSET 0` → 6, 5, 4 | → 6, 5, 4; mốc = `(2, 4)` |
+| Có bài mới `id=7` chen vào đầu | thứ tự: 7 6 5 4 3 2 1 | |
+| Trang 2 | `OFFSET 3` → **4**, 3, 2 (4 bị lặp) | `< (2, 4)` → 3, 2, 1 |
+
+Xoá thì ngược lại: nếu bài 6 bị xoá sau trang 1, thứ tự là 5 4 3 2 1, `OFFSET 3` trả 2, 1 và bài **3 không bao giờ xuất hiện**. Lỗi sót này nguy hiểm khi job export hoặc sync đi qua toàn bộ bảng bằng offset, đặc biệt khi chính job đó sửa dữ liệu làm dòng rời khỏi filter.
+
+Keyset không cho "ảnh chụp" nhất quán: dòng bị sửa sort key giữa chừng (ví dụ sort theo `updated_at`) có thể nhảy vị trí và bị thấy hai lần. Sort key nên bất biến.
+
+### Vì sao offset sâu chậm
+
+Index B-tree lưu key theo thứ tự nhưng không lưu "dòng này là thứ mấy". Để làm `OFFSET 900000 LIMIT 20`, database đi từ đầu index, đếm và bỏ 900.000 entry rồi mới lấy 20. Với điều kiện `(created_at, id) < (?, ?)`, nó đi từ root xuống lá tới đúng mốc (vài lần đọc page) rồi quét 20 entry kế tiếp. Chi phí: offset là O(offset + limit), keyset là O(log n + limit).
+
+Đo trên SQLite 3.54.1 (đi kèm `node:sqlite` của Node 26.15.1), bảng 1.000.000 dòng trong memory, index `(created_at DESC, id DESC)`:
+
+| Query | `EXPLAIN QUERY PLAN` | Thời gian |
+|---|---|---|
+| `... LIMIT 20 OFFSET 900000` | `SCAN posts USING INDEX idx_posts` | ~30 ms |
+| `... WHERE (created_at, id) < (50000, 100000) ... LIMIT 20` | `SEARCH posts USING INDEX idx_posts (created_at<?)` | ~0,02 ms |
+
+`SCAN` là đi qua index từ đầu, `SEARCH` là nhảy tới một khoảng. Con số tuyệt đối phụ thuộc máy; khi bảng nằm trên đĩa và không vừa cache, chênh lệch còn lớn hơn. Kiểm trên database thật bằng `EXPLAIN` của chính nó: planner của mỗi hệ xử lý row value `(a, b) < (x, y)` khác nhau, có hệ không dùng được cả hai cột làm điểm bắt đầu.
+
+### Hình dạng response và cursor
 
 Response nên có hình dạng ổn định:
 
@@ -48,7 +84,7 @@ Response nên có hình dạng ổn định:
 
 Hoặc dùng header `Link` (RFC 8288): `Link: </posts?cursor=abc>; rel="next"`.
 
-**Cursor là chuỗi opaque**: client chỉ gửi lại, không tự suy diễn. Thường là base64url của sort key. Base64 không phải mã hoá: đừng đặt dữ liệu nhạy cảm, và vẫn phải validate khi decode. Muốn chống sửa thì ký HMAC.
+**Cursor là chuỗi opaque**: client chỉ gửi lại, không tự suy diễn. Thường là base64url của sort key: chuỗi trên decode ra `{"c":100,"id":42}`. Base64 không phải mã hoá: đừng đặt dữ liệu nhạy cảm, và vẫn phải validate khi decode. Muốn chống sửa thì ký HMAC. Nhờ opaque, server đổi được cấu trúc bên trong cursor mà không phá client. Cursor chỉ có nghĩa với đúng bộ filter và sort đã sinh ra nó, nên hãy nhét chúng (hoặc hash của chúng) vào cursor và trả `400` khi không khớp.
 
 ## 2. Demo bằng SQLite
 
@@ -90,10 +126,14 @@ const offset = db.prepare('SELECT id FROM posts ORDER BY created_at DESC, id DES
 console.log(offset.map((r) => r.id).join(',')); // 4,3,2
 ```
 
-Offset trả lại bài `4` đã thấy ở trang 1. Keyset thì không.
+Offset trả lại bài `4` đã thấy ở trang 1. Keyset thì không. Mẹo `limit + 1`: xin dư một dòng, có dòng thứ tư nghĩa là còn trang sau, không tốn thêm câu `COUNT`.
 
 > [!warning] Sort key phải duy nhất
 > Nếu chỉ `WHERE created_at < ?`, các dòng cùng `created_at` nằm ở ranh giới trang sẽ bị bỏ sót. Luôn thêm `id` làm tie-breaker.
+
+Ví dụ với dữ liệu trên: trang 1 là 6, 5, 4, dòng cuối `id=4` có `created_at=2`. Câu `WHERE created_at < 2` nhảy thẳng tới `id=2`, và `id=3` (cũng `created_at=2`) không xuất hiện ở trang nào.
+
+`(created_at, id) < (c, i)` tương đương `created_at < c OR (created_at = c AND id < i)`. Khi các cột sort **khác chiều** (`created_at DESC, id ASC`) thì không viết được bằng một row value, phải dùng dạng `OR`, và index phải khai đúng chiều từng cột.
 
 ## 3. Filtering, sorting, sparse fields
 
@@ -113,7 +153,9 @@ Không có chuẩn chung. Vài quy ước hay gặp:
 | Chọn field | `?fields=id,name` |
 | Kèm quan hệ | `?include=author` |
 
-Bộ lọc quá phức tạp thì dùng [`QUERY`](./01-http.md#3-query-method).
+Filter quá phức tạp thì dùng [`QUERY`](./01-http.md#3-query-method).
+
+Whitelist còn là chuyện performance, không chỉ bảo mật: mỗi tổ hợp filter + sort được phép cần một index phục vụ được. `WHERE status = ? ORDER BY created_at DESC, id DESC` cần index `(status, created_at, id)`. Cho sort tự do theo mọi cột nghĩa là một client có thể ép database sort cả triệu dòng ở mỗi request.
 
 > [!note] Express 5 đổi cách parse query
 > Express 5 (mặc định của NestJS từ bản 11) dùng parser `simple`: `price[gte]=10` thành key chuỗi `"price[gte]"`, không thành object lồng. Muốn như cũ: `app.set('query parser', 'extended')`.
@@ -143,6 +185,8 @@ try {
 }
 ```
 
+Trong câu SQL, **giá trị** đi qua placeholder (`status = ?`), còn **tên cột và chiều sort** không dùng placeholder được nên phải lấy từ bảng ánh xạ cố định (`createdAt` → `created_at`), không bao giờ từ chuỗi client gửi.
+
 Phiên bản NestJS với Zod:
 
 ```ts
@@ -161,9 +205,11 @@ list(@Query({ schema: listQuerySchema }) query: z.infer<typeof listQuerySchema>)
 }
 ```
 
+`z.coerce` cần thiết vì mọi giá trị trong query string đều là chuỗi.
+
 ## 4. Versioning
 
-Phá vỡ tương thích (breaking change) và không phá vỡ:
+Versioning tồn tại vì bạn không điều khiển được thời điểm client nâng cấp: app mobile cũ còn chạy nhiều tháng. Phá vỡ tương thích (breaking change) và không phá vỡ:
 
 | Thường an toàn | Breaking |
 |---|---|
@@ -174,6 +220,8 @@ Phá vỡ tương thích (breaking change) và không phá vỡ:
 | | Siết validation, đổi mặc định (sort, limit) |
 
 Thêm giá trị enum vào response chỉ an toàn khi hợp đồng đã yêu cầu client chịu được giá trị lạ.
+
+Thường tránh được v2 bằng **expand rồi contract**. Muốn đổi `name` thành `fullName`: trả cả hai field và nhận cả hai ở request, chuyển dần client, đo tới khi không còn ai dùng `name`, rồi mới bỏ.
 
 | Cách đánh version | Ví dụ | Ưu | Nhược |
 |---|---|---|---|
@@ -194,6 +242,8 @@ export class UsersV2Controller {} // GET /v2/users
 
 NestJS còn hỗ trợ `HEADER`, `MEDIA_TYPE`, `CUSTOM` và `VERSION_NEUTRAL`.
 
+Giữ logic nghiệp vụ chung, chỉ tách controller và phần map representation theo version. Copy cả service cho v2 thì mỗi bug phải sửa hai nơi.
+
 ### Khai tử version cũ
 
 ```http
@@ -203,10 +253,10 @@ Sunset: Thu, 01 Jul 2027 00:00:00 GMT
 Link: <https://api.example.com/docs/migrate-v2>; rel="deprecation"
 ```
 
-- `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)): thời điểm bị deprecate, dạng `@` + Unix timestamp.
+- `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)): thời điểm bị deprecate, dạng `@` + Unix timestamp (`1798761600` là 2027-01-01 00:00:00 UTC).
 - `Sunset` (RFC 8594): thời điểm ngừng phục vụ, dạng HTTP-date, không được sớm hơn `Deprecation`.
 
-Đo ai còn gọi version cũ (theo API key) và báo trước khi tắt.
+Đo ai còn gọi version cũ (theo API key) và báo trước khi tắt. Header chỉ có tác dụng với client chịu đọc nó, nên vẫn cần liên hệ trực tiếp.
 
 ## 5. Lỗi thường gặp
 
@@ -214,9 +264,9 @@ Link: <https://api.example.com/docs/migrate-v2>; rel="deprecation"
 
 ❌ Ghép tên cột vào SQL: `ORDER BY ${req.query.sort}` (SQL injection, placeholder không dùng được cho tên cột). ✅ Map qua whitelist.
 
-❌ `COUNT(*)` cho mọi trang trên bảng lớn. ✅ Bỏ tổng, trả `hasMore`, hoặc ước lượng.
+❌ `COUNT(*)` cho mọi trang trên bảng lớn: database phải đếm mọi dòng khớp filter, đắt hơn chính câu lấy trang. ✅ Bỏ tổng, trả `hasMore`, hoặc ước lượng.
 
-❌ Trả mảng trần `[...]`, sau này muốn thêm metadata là breaking. ✅ Trả object `{ "data": [] }`.
+❌ Trả array trần `[...]`, sau này muốn thêm metadata là breaking. ✅ Trả object `{ "data": [] }`.
 
 ❌ Đổi nghĩa field trong cùng version. ✅ Thêm field mới, deprecate field cũ.
 
@@ -225,7 +275,7 @@ Link: <https://api.example.com/docs/migrate-v2>; rel="deprecation"
 > [!question]- Vì sao OFFSET lớn thì chậm
 > Database phải tạo ra và bỏ đi `OFFSET` dòng trước khi trả kết quả, kể cả khi có index. Keyset nhảy thẳng tới vị trí bằng index nên chỉ đọc `limit` dòng. Chi tiết index thuộc phần database.
 
-> [!question]- Thiết kế phân trang cho feed có bài mới liên tục
+> [!question]- Thiết kế pagination cho feed có bài mới liên tục
 > Cursor theo `(createdAt, id)` giảm dần, index cùng thứ tự, lấy `limit + 1` để biết còn trang không. Bài mới lấy bằng một request "newer than" riêng.
 
 > [!question]- Cần nhảy trang và dữ liệu rất lớn thì sao

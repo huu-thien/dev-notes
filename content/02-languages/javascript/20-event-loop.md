@@ -6,72 +6,63 @@ status: done
 # Event Loop: JavaScript chạy bất đồng bộ như thế nào
 
 > [!summary] Tóm tắt
-> - Code JavaScript của bạn chạy trên **một thread** với **một call stack**.
-> - Việc chờ đợi (timer, network, file) do **môi trường chạy** (browser hoặc Node.js) đảm nhận, không nằm trên call stack.
-> - Xong việc, callback được xếp vào **queue**. **Event loop** chỉ đưa callback lên khi call stack đã rỗng.
-> - **Microtask** (Promise) luôn được chạy hết trước **macrotask** kế tiếp (timer, I/O).
+> - JavaScript chỉ có **một call stack**. Mọi đoạn code chạy trên stack đó, và chỉ khi stack rỗng thì event loop mới lấy việc tiếp theo.
+> - Việc chờ (timer, network, file) do **môi trường** (browser, Node.js) giữ. Khi xong, callback được xếp vào **task queue**.
+> - Promise callback (`then`, `await`, `queueMicrotask`) nằm trong **microtask queue**. Sau mỗi task, microtask queue được chạy **đến khi rỗng**, kể cả microtask mới sinh ra.
+> - Hệ quả: một microtask chạy lâu, hay sinh microtask vô tận, sẽ chặn cả render lẫn task khác.
 
 ## Mục lục
 
 - [1. Vì sao cần event loop](#1-vì-sao-cần-event-loop)
 - [2. Các thành phần](#2-các-thành-phần)
-- [3. Call stack hoạt động ra sao](#3-call-stack-hoạt-động-ra-sao)
-- [4. Thuật toán của một vòng lặp](#4-thuật-toán-của-một-vòng-lặp)
-- [5. Mô phỏng từng bước](#5-mô-phỏng-từng-bước)
-- [6. Promise và microtask](#6-promise-và-microtask)
-- [7. async / await](#7-async--await)
-- [8. Event loop trong browser](#8-event-loop-trong-browser)
-- [9. Event loop trong Node.js](#9-event-loop-trong-nodejs)
-- [10. Thread pool của libuv](#10-thread-pool-của-libuv)
-- [11. Lỗi thường gặp và cách sửa](#11-lỗi-thường-gặp-và-cách-sửa)
-- [12. Đo và debug](#12-đo-và-debug)
-- [13. Bài tập đoán output](#13-bài-tập-đoán-output)
-- [14. Câu hỏi phỏng vấn](#14-câu-hỏi-phỏng-vấn)
+- [3. Call stack](#3-call-stack)
+- [4. Vòng lặp và hệ quả](#4-vòng-lặp-và-hệ-quả)
+- [5. Trace từng bước](#5-trace-từng-bước)
+- [6. Promise và thứ tự resolve](#6-promise-và-thứ-tự-resolve)
+- [7. Microtask chặn render](#7-microtask-chặn-render)
+- [8. async / await](#8-async--await)
+- [9. Node.js: phase và nextTick](#9-nodejs-phase-và-nexttick)
+- [10. Lỗi thường gặp](#10-lỗi-thường-gặp)
+- [11. Bài tập đoán output](#11-bài-tập-đoán-output)
 
 ## 1. Vì sao cần event loop
 
-Giả sử đọc database mất 100 ms và xử lý kết quả mất 1 ms.
+Giả sử một request phải đọc database mất 100 ms, rồi xử lý kết quả mất 1 ms. Nếu thread chính đứng chờ, nó xử lý được khoảng 10 request mỗi giây. Nếu nó đăng ký callback rồi đi xử lý request khác, về lý thuyết nó xử lý được hàng trăm request, miễn là phần CPU của mỗi request nhỏ.
 
-| Cách làm | Thread chính làm gì trong 100 ms chờ | Số request mỗi giây (xấp xỉ, một thread) |
-|---|---|---|
-| **Blocking**: đứng chờ kết quả | Không làm gì | 1000 / 101 ≈ 10 |
-| **Non-blocking**: đăng ký callback rồi đi tiếp | Nhận và xử lý request khác | Tới gần 1000 / 1 = 1000 (nếu DB chịu được) |
+Đa số server đa luồng cấp một thread cho mỗi request. Mỗi thread tốn bộ nhớ cho stack và chi phí chuyển ngữ cảnh. JavaScript chọn cách khác: **một thread chạy code, việc chờ giao cho hệ điều hành và môi trường**. Event loop là phần nối hai bên, quyết định khi nào một callback đã sẵn sàng được đưa vào thread chạy code.
 
-Một số mô hình server cấp mỗi request một thread: code dễ đọc, nhưng mỗi thread tốn bộ nhớ cho stack và tốn chi phí chuyển ngữ cảnh. JavaScript chọn hướng khác: **một thread chạy code, việc chờ giao cho hệ thống**. Event loop là cơ chế nối hai phần đó lại.
-
-> [!note] Concurrency không phải parallelism
-> Event loop cho **concurrency**: nhiều việc đang dang dở cùng lúc. Nó không cho **parallelism**: tại một thời điểm chỉ một đoạn JavaScript của bạn đang chạy. Muốn chạy song song phải dùng Web Worker hoặc `worker_threads`.
+Đây là **concurrency** (nhiều việc đang dở dang cùng lúc), không phải **parallelism** (nhiều đoạn code chạy cùng lúc). Muốn parallelism, dùng Web Worker hoặc `worker_threads`.
 
 ## 2. Các thành phần
 
 | Thành phần | Thuộc về | Vai trò |
 |---|---|---|
-| **Call stack** | JS engine (V8, SpiderMonkey…) | Chứa các hàm đang chạy, vào sau ra trước (LIFO) |
-| **Heap** | JS engine | Nơi cấp phát object, closure; được garbage collector dọn |
-| **Web APIs** / **libuv** | Browser / Node.js | Đếm giờ, đọc file, chờ network |
-| **Microtask queue** | Engine và môi trường | `then`/`catch`/`finally`, phần sau `await`, `queueMicrotask`, `MutationObserver` |
-| **Task (macrotask) queue** | Môi trường | `setTimeout`, `setInterval`, I/O, sự kiện click/input, `MessageChannel` |
-| **Event loop** | Môi trường | Quyết định việc gì được đưa lên call stack tiếp theo |
+| **Call stack** | JS engine (V8, SpiderMonkey, JavaScriptCore) | Hàm đang chạy, vào sau ra trước |
+| **Heap** | JS engine | Cấp phát object, closure, được garbage collector dọn |
+| **Web APIs** / **libuv** | Browser / Node.js | Giữ timer, chờ network, đọc file ngoài thread chính |
+| **Task queue** | Môi trường | Callback của `setTimeout`, I/O, event như click, input |
+| **Microtask queue** | Engine (đặc tả ECMAScript) | Callback của promise (`then`, `await`), `queueMicrotask` |
+| **Event loop** | Môi trường | Chọn việc tiếp theo khi stack rỗng |
 
-> [!note]
-> V8 là **JavaScript engine**, không phải runtime. Node.js là runtime, gồm V8 + libuv + các API của Node. `setTimeout` không nằm trong đặc tả ngôn ngữ ECMAScript: nó do môi trường cung cấp.
+`setTimeout` không thuộc đặc tả ECMAScript. Engine chỉ có stack, heap và microtask queue; phần còn lại do môi trường cung cấp. Đây là lý do cùng một đoạn code `setTimeout` chạy được trên browser lẫn Node.js nhưng hành vi chi tiết khác nhau.
 
 ```mermaid
 flowchart LR
     subgraph Engine["JS engine"]
         S["Call stack"]
         H["Heap"]
+        M["Microtask queue"]
     end
     S -- "gọi API bất đồng bộ" --> A["Web APIs / libuv"]
-    A -- "xong việc" --> T["Task queue"]
-    S -- "promise được resolve" --> M["Microtask queue"]
-    M -- "stack rỗng: chạy HẾT" --> S
+    A -- "hết hạn hoặc xong I/O" --> T["Task queue"]
+    S -- "promise settle" --> M
+    M -- "stack rỗng: chạy đến khi hết" --> S
     T -- "microtask rỗng: lấy MỘT task" --> S
 ```
 
-## 3. Call stack hoạt động ra sao
+## 3. Call stack
 
-Mỗi lần gọi hàm, engine đẩy một **execution context** (biến cục bộ, tham số, `this`, địa chỉ quay về) lên stack; hàm `return` thì lấy ra.
+Mỗi lần gọi hàm, engine đẩy một **execution context** (biến cục bộ, tham số, địa chỉ trả về) lên stack. Khi `return`, context được lấy ra.
 
 ```js
 function multiply(a, b) { return a * b; }
@@ -80,95 +71,111 @@ function print(n) { console.log(square(n)); }
 print(4);
 ```
 
-| Bước | Stack (đáy → đỉnh) |
-|---|---|
-| 1 | `script` |
-| 2 | `script` → `print` |
-| 3 | `script` → `print` → `square` |
-| 4 | `script` → `print` → `square` → `multiply` |
-| 5 | `script` → `print` → `console.log` |
-| 6 | (rỗng) |
+Stack thay đổi như sau: `script` → `script, print` → `script, print, square` → `script, print, square, multiply`. `multiply` trả về, rồi `square`, rồi `print`. Lúc `console.log` chạy, stack là `script, print, console.log`.
 
-**Stack trace** khi có lỗi chính là ảnh chụp stack tại thời điểm `Error` được tạo. Đệ quy không có điểm dừng làm stack tràn:
+**Stack trace** trong lỗi là ảnh chụp stack tại thời điểm `new Error()` được gọi. Recursion không có điều kiện dừng làm stack vượt giới hạn:
 
 ```js
 function f() { f(); }
-f(); // RangeError: Maximum call stack size exceeded
+try { f(); } catch (e) { console.log(e.name); } // RangeError
 ```
 
-Callback bất đồng bộ chạy trên một **stack mới**, nên `try/catch` bọc bên ngoài lúc đăng ký không bắt được lỗi của nó:
+Callback bất đồng bộ chạy trên một stack mới, nên `try/catch` bao quanh lúc đăng ký không bắt được lỗi của nó:
 
 ```js
-// ❌ không bắt được: khi callback chạy, khối try đã rời stack từ lâu
 try {
   setTimeout(() => { throw new Error('boom'); }, 0);
-} catch (e) { /* không bao giờ vào đây */ }
-```
+} catch (e) {
+  // không bao giờ vào đây: khi callback chạy, khối try đã rời stack
+}
 
-```js
-// ✅ bắt ngay bên trong callback
 setTimeout(() => {
-  try { risky(); } catch (e) { console.error(e); }
+  try { risky(); } catch (e) { console.error(e); } // ✅ bắt ngay trong callback
 }, 0);
 ```
 
-## 4. Thuật toán của một vòng lặp
+## 4. Vòng lặp và hệ quả
 
-1. Chạy task hiện tại đến khi call stack rỗng (đoạn script đầu tiên cũng là một task).
-2. Chạy **toàn bộ** microtask queue, kể cả microtask mới sinh ra trong lúc chạy.
-3. (Browser) Render nếu đến lượt vẽ khung hình.
-4. Lấy task tiếp theo và quay lại bước 1.
+Event loop lặp lại các bước sau:
 
-```text
-while (true) {
-  task = chọnMộtTask(cácTaskQueue);   // browser được quyền ưu tiên queue nào đó, ví dụ input
-  chạy(task);
-  while (microtaskQueue.length) chạy(microtaskQueue.shift());
-  if (đếnLượtVẽ) { chạy rAF; style; layout; paint; }
-}
-```
+1. Chạy một task đến khi call stack rỗng. Đoạn script đầu tiên cũng là một task.
+2. Chạy **toàn bộ** microtask queue. Microtask mới sinh ra trong lúc chạy cũng được chạy trong cùng lượt này.
+3. Với browser: nếu đến lượt vẽ khung hình, chạy `requestAnimationFrame`, rồi style, layout, paint.
+4. Lấy task tiếp theo, quay lại bước 1.
 
 Hai hệ quả quan trọng:
 
-- Một task đang chạy **không bị ngắt ngang** (run-to-completion). Vì thế không có data race giữa hai callback trên cùng một thread.
-- Dữ liệu vẫn có thể thay đổi **giữa hai lần `await`**, vì callback khác được chen vào đó.
+- **Run-to-completion**: một callback đang chạy không bị ngắt giữa chừng. Hai callback trên cùng thread không thể chen vào nhau ở giữa một đoạn đồng bộ, nên không có data race bên trong đoạn đó.
+- **Nhưng giữa hai lần `await` thì có**: callback khác có thể chạy khi hàm đang tạm dừng. Dữ liệu được đọc trước `await` có thể đã cũ khi ghi sau `await`.
 
 ```js
-// ❌ race condition dù chỉ có một thread
 let balance = 100;
+const saveLog = () => new Promise((r) => setTimeout(r, 5));
+
 async function withdraw(amount) {
-  if (balance >= amount) {
-    await saveLog(amount);   // callback khác chen vào ở đây
-    balance -= amount;
+  if (balance >= amount) {      // ❌ kiểm tra
+    await saveLog();            // callback khác chạy ở đây
+    balance -= amount;          // ❌ ghi dựa trên kiểm tra cũ
   }
 }
 await Promise.all([withdraw(80), withdraw(80)]);
 console.log(balance); // -60
 ```
 
+Cả hai lần `withdraw` đều thấy `balance = 100` trước khi có `await`. Cách sửa: trừ ngay, không có `await` giữa kiểm tra và ghi.
+
 ```js
-// ✅ kiểm tra và trừ liền nhau, không có await ở giữa
-async function withdraw(amount) {
+async function withdrawSafe(amount) {
   if (balance < amount) return false;
-  balance -= amount;
-  await saveLog(amount);
+  balance -= amount;            // ✅ kiểm tra và ghi liền nhau
+  await saveLog();
   return true;
 }
 ```
 
-Nếu `balance` nằm trong database thì phải xử lý ở database (ví dụ `UPDATE ... WHERE balance >= $1`), vì nhiều process không chia sẻ biến.
+Nếu `balance` nằm trong database, cách đúng là để database làm việc đó (ví dụ `UPDATE ... WHERE balance >= $1`), vì nhiều process không chia sẻ biến JavaScript.
 
-## 5. Mô phỏng từng bước
+## 5. Trace từng bước
 
-Chọn một kịch bản rồi bấm **Bước tiếp**.
+Đoạn code sau kết hợp cả ba loại việc: đồng bộ, microtask và task.
+
+```js
+console.log('A');
+setTimeout(() => console.log('B'), 0);
+queueMicrotask(() => console.log('C'));
+Promise.resolve().then(() => {
+  console.log('D');
+  setTimeout(() => console.log('E'), 0);
+});
+console.log('F');
+```
+
+| Bước | Việc đang chạy | Call stack | Microtask queue | Task queue | Console |
+|---|---|---|---|---|---|
+| 1 | Dòng 1 | `script` | | | `A` |
+| 2 | `setTimeout` đăng ký timer 0 ms | `script` | | `[B]` khi timer hết | `A` |
+| 3 | `queueMicrotask` | `script` | `[C]` | `[B]` | `A` |
+| 4 | `.then` của promise đã resolve | `script` | `[C, D]` | `[B]` | `A` |
+| 5 | Dòng cuối, script xong | (rỗng) | `[C, D]` | `[B]` | `A F` |
+| 6 | Chạy microtask `C` | `C` | `[D]` | `[B]` | `A F C` |
+| 7 | Chạy microtask `D`, đăng ký `E` | `D` | | `[B, E]` | `A F C D` |
+| 8 | Microtask rỗng, lấy task đầu tiên | `B` | | `[E]` | `A F C D B` |
+| 9 | Lấy task tiếp theo | `E` | | | `A F C D B E` |
+
+Kết quả: `A F C D B E`. Hai điểm dễ nhầm:
+
+- `C` chạy trước `D` vì cả hai nằm trong microtask queue theo thứ tự thêm vào, dù `D` được thêm bởi `then`.
+- `E` chạy sau `B`, vì `B` được đăng ký trước. Timer 0 ms không có nghĩa là "chạy ngay".
+
+Đây là trace của bước 5 đến bước 9:
 
 ```demo
 event-loop
 ```
 
-## 6. Promise và microtask
+## 6. Promise và thứ tự resolve
 
-Một promise ở một trong ba trạng thái và chỉ chuyển **một lần**:
+Một promise ở một trong ba trạng thái và chỉ đổi **một lần**:
 
 ```mermaid
 stateDiagram-v2
@@ -179,20 +186,23 @@ stateDiagram-v2
     rejected --> [*]
 ```
 
-Quy tắc cần nhớ:
+Ba quy tắc quyết định thứ tự:
 
-1. Hàm truyền vào `new Promise(executor)` chạy **đồng bộ, ngay lập tức**.
-2. Callback của `then` luôn chạy trong microtask, kể cả khi promise đã xong từ trước.
-3. `then` trả về **promise mới**. Nó chỉ xong sau khi callback chạy, nên mắt xích thứ hai của chuỗi vào queue muộn hơn mắt xích thứ nhất.
-4. Hai chuỗi song song sẽ **đan xen** nhau.
+1. Executor trong `new Promise(executor)` chạy **đồng bộ** ngay khi gọi.
+2. Callback của `then` luôn chạy trong microtask, kể cả khi promise đã settle từ trước. Nó không bao giờ chạy đồng bộ.
+3. `then` trả về một **promise mới**. Mắt xích thứ hai của chuỗi chỉ được đưa vào queue sau khi mắt xích thứ nhất chạy xong.
+
+Hai chuỗi song song vì vậy đan xen nhau:
 
 ```js
-Promise.resolve().then(() => console.log('A1')).then(() => console.log('A2'));
-Promise.resolve().then(() => console.log('B1')).then(() => console.log('B2'));
-// A1 B1 A2 B2
+Promise.resolve().then(() => console.log(1)).then(() => console.log(2));
+Promise.resolve().then(() => console.log(3)).then(() => console.log(4));
+// 1, 3, 2, 4
 ```
 
-5. `resolve` nhận một **promise** (thenable) thì tốn thêm **2 nhịp microtask** để "mở" nó:
+Sau bước đầu, queue là `[1, 3]`. Chạy `1` đưa `2` vào queue sau `3`; chạy `3` đưa `4` vào sau `2`.
+
+Khi `resolve` nhận một **thenable** (một promise khác), engine tốn thêm hai nhịp microtask để "mở" nó:
 
 ```js
 new Promise((r) => r(Promise.resolve('X'))).then(console.log);
@@ -200,129 +210,51 @@ Promise.resolve()
   .then(() => console.log('a'))
   .then(() => console.log('b'))
   .then(() => console.log('c'));
-// a b X c
+// a, b, X, c
 ```
 
-### Kết hợp nhiều promise
+Trace queue: executor đưa job `NewPromiseResolveThenableJob` vào queue. Chuỗi `a` đưa `a` vào queue sau nó. Chạy job thenable đăng ký reaction lên promise trong, rồi chạy `a` đưa `b` vào queue. Chạy reaction resolve promise ngoài, đưa `X` vào. Chạy `b` đưa `c` vào sau `X`. Vì vậy `X` chen vào giữa `b` và `c`.
+
+Bảng kết hợp nhiều promise:
 
 | Hàm | Fulfill khi | Reject khi | Dùng khi |
 |---|---|---|---|
-| `Promise.all` | Tất cả fulfill | **Một** cái reject | Cần đủ mọi kết quả |
-| `Promise.allSettled` | Tất cả đã xong | Không bao giờ | Muốn biết từng cái thành công hay lỗi |
-| `Promise.race` | Cái xong đầu tiên fulfill | Cái xong đầu tiên reject | Timeout |
+| `Promise.all` | Tất cả fulfill | Cái reject đầu tiên | Cần đủ mọi kết quả |
+| `Promise.allSettled` | Tất cả đã settle | Không bao giờ | Cần biết từng kết quả |
+| `Promise.race` | Cái settle đầu tiên fulfill | Cái settle đầu tiên reject | Timeout |
 | `Promise.any` | Cái fulfill đầu tiên | Tất cả reject (`AggregateError`) | Nhiều nguồn dự phòng |
 
-> [!warning] `Promise.all` reject không hủy các việc còn lại
-> Các request khác vẫn chạy tiếp và vẫn gây side effect. Muốn hủy phải dùng `AbortController`.
+> [!warning] Promise không tự hủy
+> Khi `Promise.all` đã reject, các request còn lại vẫn chạy và vẫn gây side effect. Muốn dừng thật sự, truyền `AbortSignal` vào `fetch` hoặc API hỗ trợ signal.
+
+## 7. Microtask chặn render
+
+Browser chỉ có cơ hội vẽ khung hình **giữa hai task**. Microtask queue được chạy hết trước khi browser quay lại vòng lặp, nên một microtask nặng, hoặc một chuỗi microtask vô tận, chặn luôn việc vẽ.
 
 ```js
-// Timeout và hủy thật sự
-const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+// Trang đứng hình: microtask luôn có việc mới, queue không bao giờ rỗng
+function spin() { Promise.resolve().then(spin); }
+spin();
 ```
 
-## 7. async / await
-
-Hàm `async` luôn trả về promise. `await x` tạm dừng hàm, trả quyền điều khiển cho nơi gọi; khi `x` xong, phần còn lại được chạy trong microtask.
+Với `setTimeout`, mỗi vòng là một task riêng, nên browser vẫn vẽ được giữa các vòng:
 
 ```js
-async function load() {
-  console.log('1');
-  const data = await getData();
-  console.log('3', data);
-}
-load();
-console.log('2');
+function tick() { setTimeout(tick, 0); }   // trang vẫn phản hồi, dù CPU bận
+tick();
 ```
 
-Tương đương về ý tưởng:
+Hệ quả trong thực tế: đổi trạng thái UI rồi làm việc nặng ngay sau đó thì người dùng không thấy trạng thái trung gian, vì browser chưa có cơ hội vẽ.
 
 ```js
-function load() {
-  console.log('1');
-  return getData().then((data) => console.log('3', data));
-}
-```
-
-### `return` và `return await`
-
-```js
-async function a() {
-  try { return fetchUser(); }        // ❌ lỗi của fetchUser KHÔNG rơi vào catch
-  catch { return null; }
-}
-async function b() {
-  try { return await fetchUser(); }  // ✅ lỗi được bắt tại đây
-  catch { return null; }
-}
-```
-
-### Tuần tự, song song, giới hạn song song
-
-```js
-// Tuần tự: tổng thời gian = tổng các lần gọi
-for (const id of ids) await process(id);
-
-// Song song toàn bộ: nhanh, nhưng 10.000 id là 10.000 request cùng lúc
-await Promise.all(ids.map((id) => process(id)));
-
-// ❌ forEach không chờ promise: dòng 'xong' in ra trước khi xử lý xong
-ids.forEach(async (id) => await process(id));
-console.log('xong');
-```
-
-Giới hạn số việc chạy đồng thời, không cần thư viện:
-
-```js
-async function mapLimit(items, limit, worker) {
-  const results = new Array(items.length);
-  let next = 0;
-  async function run() {
-    while (next < items.length) {
-      const i = next++;               // an toàn vì không có await giữa đọc và tăng
-      results[i] = await worker(items[i], i);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
-  return results;
-}
-
-await mapLimit(ids, 5, process);
-```
-
-### Promise bị reject mà không ai bắt
-
-Từ Node 15, **unhandled rejection làm process thoát** theo mặc định.
-
-```js
-save(order);                        // ❌ quên await: lỗi không ai bắt
-await save(order);                  // ✅
-void save(order).catch(logError);   // ✅ cố ý không chờ, nhưng vẫn bắt lỗi
-```
-
-## 8. Event loop trong browser
-
-```mermaid
-flowchart LR
-    T["1 task"] --> M["Toàn bộ microtask"]
-    M --> R{"Đến lượt vẽ?"}
-    R -- "có" --> F["rAF → style → layout → paint"]
-    R -- "không" --> T
-    F --> T
-```
-
-- Màn hình 60 Hz cho mỗi khung hình khoảng **16,7 ms**, gồm cả JS, layout và paint.
-- Task dài hơn **50 ms** được gọi là **long task**: trong lúc đó click và gõ phím không được phản hồi (ảnh hưởng chỉ số INP).
-- Vòng lặp microtask vô tận làm trang **treo cứng**; vòng `setTimeout` vô tận thì không, vì browser vẫn chen được việc vẽ vào giữa các task.
-
-```js
-// ❌ người dùng không thấy spinner: chưa kịp vẽ thì đã vào việc nặng
+// ❌ spinner không bao giờ hiện: vẽ chỉ xảy ra sau khi heavyWork xong
 spinner.hidden = false;
 heavyWork();
 spinner.hidden = true;
 ```
 
 ```js
-// ✅ chờ qua một khung hình rồi mới làm việc nặng
+// ✅ đợi qua một khung hình rồi mới làm việc nặng
 spinner.hidden = false;
 requestAnimationFrame(() => setTimeout(() => {
   heavyWork();
@@ -330,7 +262,7 @@ requestAnimationFrame(() => setTimeout(() => {
 }));
 ```
 
-Chia nhỏ việc lớn để trang vẫn phản hồi:
+Khi việc nặng là một vòng lặp lớn, chia thành nhiều task và nhường lại cho browser:
 
 ```js
 const yieldToMain = () =>
@@ -341,70 +273,86 @@ async function renderAll(rows) {
   for (const row of rows) {
     renderRow(row);
     if (performance.now() - last > 40) {
-      await yieldToMain();        // phải là TASK mới; await Promise.resolve() không có tác dụng
+      await yieldToMain();      // phải là task mới; await Promise.resolve() không nhường gì
       last = performance.now();
     }
   }
 }
 ```
 
-## 9. Event loop trong Node.js
+Một task dài hơn 50 ms được gọi là **long task**. Trong lúc đó click và gõ phím phải chờ, và điều này ảnh hưởng trực tiếp đến chỉ số INP.
 
-libuv chia vòng lặp thành các **phase**, mỗi phase có queue riêng:
+## 8. async / await
+
+`async function` luôn trả về promise. `await x` tạm dừng hàm, trả quyền về cho người gọi. Phần còn lại của hàm được đưa vào microtask queue khi `x` settle.
+
+```js
+async function load() {
+  console.log('1');
+  const data = await getData();    // ~ getData().then(phần còn lại)
+  console.log('3', data);
+}
+load();
+console.log('2');
+```
+
+Với một promise native, `await` đưa phần còn lại vào microtask queue đúng một nhịp, khi promise đã settle. Vì vậy `await` không nhường cho task nào khác. Nó chỉ nhường cho các microtask đang đứng trước.
+
+`return` và `return await` khác nhau khi có lỗi:
+
+```js
+async function a() {
+  try { return fetchUser(); }        // ❌ lỗi của fetchUser không rơi vào catch
+  catch { return null; }
+}
+async function b() {
+  try { return await fetchUser(); }  // ✅ lỗi được bắt ở đây
+  catch { return null; }
+}
+```
+
+Trong `a`, `return` trả promise ra ngoài trước khi nó reject, nên khối `catch` đã kết thúc. Trong `b`, `await` giữ hàm lại đến khi có kết quả.
+
+Tuần tự và song song:
+
+```js
+// Tuần tự: thời gian = tổng các lần gọi
+for (const id of ids) await process(id);
+
+// Song song toàn bộ: nhanh, nhưng 10.000 id là 10.000 request cùng lúc
+await Promise.all(ids.map((id) => process(id)));
+
+// ❌ forEach không chờ promise: 'xong' in ra trước khi xử lý xong
+ids.forEach(async (id) => await process(id));
+console.log('xong');
+```
+
+## 9. Node.js: phase và nextTick
+
+Node dùng libuv, và libuv chia event loop thành các **phase**. Mỗi phase có queue callback riêng:
 
 ```mermaid
 flowchart TD
-    timers["timers<br/>setTimeout, setInterval"] --> pending["pending callbacks<br/>một số lỗi I/O của hệ điều hành"]
-    pending --> idle["idle, prepare<br/>dùng nội bộ"]
-    idle --> poll["poll<br/>nhận và chạy callback I/O"]
+    timers["timers<br/>setTimeout, setInterval"] --> pending["pending callbacks<br/>lỗi I/O bị hoãn"]
+    pending --> poll["poll<br/>callback I/O: socket, file"]
     poll --> check["check<br/>setImmediate"]
     check --> close["close callbacks<br/>socket.on('close')"]
     close --> timers
 ```
 
-| Phase | Chạy gì | Ghi chú |
-|---|---|---|
-| **timers** | Callback của timer đã hết hạn | Delay là tối thiểu, không chính xác tuyệt đối |
-| **pending** | Callback I/O bị hoãn từ vòng trước | Ví dụ lỗi `ECONNREFUSED` của TCP trên một số hệ điều hành |
-| **poll** | Callback của socket, file | Nếu không còn việc gì, loop **ngủ tại đây** chờ I/O, không quay vòng tốn CPU |
-| **check** | `setImmediate` | Chạy ngay sau poll |
-| **close** | Sự kiện `close` đột ngột | Ví dụ `socket.destroy()` |
-
-Process **tự thoát** khi không còn handle hay request nào đang chờ. Một `setInterval` hoặc server đang listen giữ process sống; gọi `timer.unref()` nếu không muốn timer giữ nó lại.
-
-### `process.nextTick` và microtask
-
-**Giữa mỗi callback**, Node chạy hết `nextTick` queue rồi đến microtask queue (từ Node 11).
+Giữa **mỗi callback** (không phải giữa mỗi phase), Node chạy hết queue `process.nextTick`, rồi đến microtask queue. Trong CommonJS và trong ES module không có top-level `await`, vì vậy `nextTick` chạy trước promise khi cả hai được đưa vào cùng lúc.
 
 ```js
-setTimeout(() => {
-  console.log('T1');
-  process.nextTick(() => console.log('tick in T1'));
-  Promise.resolve().then(() => console.log('micro in T1'));
-});
-setTimeout(() => console.log('T2'));
-// T1, tick in T1, micro in T1, T2
-```
-
-| | `process.nextTick` | `queueMicrotask` / `then` | `setImmediate` |
-|---|---|---|---|
-| Chạy khi nào | Ngay sau thao tác hiện tại | Sau nextTick queue | Ở phase check |
-| Có thể làm đói I/O | Có | Có | Không |
-| Nên dùng | Code tương thích API cũ | Hoãn rất ngắn | Nhường cho I/O |
-
-### Thứ tự giữa timeout và immediate
-
-```js
-// CommonJS (.cjs)
+// CommonJS
 setTimeout(() => console.log('timeout'), 0);
 setImmediate(() => console.log('immediate'));
 Promise.resolve().then(() => console.log('promise'));
 process.nextTick(() => console.log('nextTick'));
 console.log('sync');
-// sync, nextTick, promise, rồi timeout và immediate (thứ tự 2 dòng cuối KHÔNG cố định)
+// sync, nextTick, promise, rồi timeout và immediate: thứ tự 2 dòng cuối KHÔNG cố định
 ```
 
-Bên trong callback I/O thì thứ tự **cố định**, vì loop đang ở poll và phase kế tiếp là check:
+Bên trong callback I/O, thứ tự **cố định**. Lúc đó loop đang ở phase poll, và phase kế tiếp là check, nên `setImmediate` luôn chạy trước `setTimeout(0)`:
 
 ```js
 const fs = require('node:fs');
@@ -418,48 +366,18 @@ fs.readFile(__filename, () => {
 ```
 
 > [!warning] ES module khác CommonJS
-> Trong **ES module** (`.mjs`), thứ tự phụ thuộc cách module được chạy (đo trên Node 26.15.1):
-> - File chạy chính, không có top-level `await`: `nextTick` in trước `promise`, giống CommonJS.
-> - Sau một top-level `await`, hoặc module được nạp bằng `await import()`: code đang chạy trong microtask, nên `promise` in **trước** `nextTick`.
+> Trong `.mjs` có top-level `await`, thứ tự `nextTick` và `promise` đổi (đã kiểm trên Node v26.15.1). Sau `await` đầu tiên, phần còn lại của module chạy trong microtask, nên `promise` vào trước `nextTick`. Đừng dựa vào thứ tự giữa hai thứ này khi viết code chạy cả hai kiểu module.
 
-## 10. Thread pool của libuv
+`process.nextTick` có thể làm đói I/O: `nextTick` recursion sẽ không bao giờ để loop sang phase khác. Dùng `setImmediate` nếu muốn nhường cho I/O.
 
-| Dùng thread pool (mặc định 4 thread) | Không dùng thread pool |
-|---|---|
-| `fs.*` (bản async) | TCP, HTTP, UDP (dùng epoll / kqueue / IOCP) |
-| `dns.lookup` | `dns.resolve*` |
-| `crypto.pbkdf2`, `scrypt`, `randomBytes` (async) | Timer |
-| `zlib` (async) | Query qua driver thuần JS như `pg`, `mysql2` (chỉ là network) |
+Libuv còn có thread pool (mặc định 4 thread) để chạy các việc có API đồng bộ bên dưới: `fs` bản async, `dns.lookup`, `crypto.pbkdf2`, `zlib`. Network I/O như TCP và HTTP không dùng pool, vì hệ điều hành thông báo trực tiếp qua epoll, kqueue hoặc IOCP.
 
-Tự kiểm chứng:
+## 10. Lỗi thường gặp
+
+### Việc tốn CPU chặn loop
 
 ```js
-const crypto = require('node:crypto');
-const start = Date.now();
-for (let i = 1; i <= 8; i++) {
-  crypto.pbkdf2('a', 'b', 600_000, 64, 'sha512', () =>
-    console.log('hash', i, Date.now() - start, 'ms'));
-}
-```
-
-Kết quả đo trên một máy 16 luồng CPU (số của bạn sẽ khác):
-
-| `UV_THREADPOOL_SIZE` | Hành vi quan sát được |
-|---|---|
-| 4 (mặc định) | Hai đợt: 4 hash xong ở ~700–850 ms, 4 hash sau ở ~1570–1750 ms |
-| 8 | Một đợt: cả 8 xong ở ~1260–1440 ms |
-
-Mỗi hash chậm hơn khi chạy 8 cùng lúc, nhưng tổng thời gian ngắn hơn. Tăng pool không phải lúc nào cũng có lợi: việc tốn CPU bị giới hạn bởi số core.
-
-> [!warning] Thread pool dùng chung
-> Nhiều `dns.lookup` chậm có thể làm `fs.readFile` phải xếp hàng. Đặt `UV_THREADPOOL_SIZE` **trước khi process khởi động** (tối đa 1024).
-
-## 11. Lỗi thường gặp và cách sửa
-
-### Chặn event loop
-
-```js
-// ❌ Trong lúc vòng lặp chạy, không request nào khác được xử lý
+// ❌ trong lúc vòng lặp này chạy, không request nào khác được xử lý
 app.get('/report', (req, res) => {
   let total = 0;
   for (let i = 0; i < 5e9; i++) total += i;
@@ -467,8 +385,9 @@ app.get('/report', (req, res) => {
 });
 ```
 
+Đưa việc sang worker thread:
+
 ```js
-// ✅ Đẩy việc tốn CPU sang worker thread
 // report.worker.js
 import { parentPort, workerData } from 'node:worker_threads';
 let total = 0;
@@ -486,56 +405,56 @@ app.get('/report', (req, res) => {
 });
 ```
 
-Tạo worker mới cho mỗi request tốn vài chục mili giây và nhiều bộ nhớ; hệ thống thật nên dùng **worker pool** (ví dụ `piscina`) hoặc đưa việc vào job queue.
-
-Những thủ phạm chặn loop hay bị bỏ sót:
+Tạo worker cho từng request tốn thời gian khởi động và bộ nhớ. Hệ thống thật nên dùng worker pool (ví dụ `piscina`) hoặc job queue.
 
 | Thủ phạm | Thay bằng |
 |---|---|
 | `fs.readFileSync`, `pbkdf2Sync`, `execSync` trong request | Bản async |
-| `JSON.parse` / `stringify` object hàng chục MB | Streaming parser, phân trang |
+| `JSON.parse` / `JSON.stringify` object hàng chục MB | Streaming, phân trang |
 | Regex backtracking kiểu `/(a+)+$/` với input xấu (ReDoS) | Viết lại regex, giới hạn độ dài input |
 | Sort hoặc map mảng hàng triệu phần tử | Làm ở database, chia lô, worker |
 
-### Microtask làm đói macrotask
+### Microtask vô tận làm đói timer
 
 ```js
-// ❌ Timer không bao giờ được chạy vì microtask queue không bao giờ rỗng
+// ❌ setTimeout không bao giờ chạy: microtask queue không bao giờ rỗng
 function loop() { Promise.resolve().then(loop); }
 loop();
 setTimeout(() => console.log('không bao giờ in'), 0);
 ```
 
 ```js
-// ✅ nhường cho các phase khác
+// ✅ nhường về phase khác của loop
 function loop() { setImmediate(loop); }
+loop();
 ```
 
-### `await` tuần tự khi có thể song song
+### `setInterval` chồng lên nhau
+
+```js
+// ❌ nếu poll() chạy lâu hơn 1 giây, các lần gọi sẽ chồng nhau
+setInterval(() => poll(), 1000);
+
+// ✅ hẹn lần sau khi lần này đã xong
+async function tick() {
+  try { await poll(); }
+  finally { setTimeout(tick, 1000); }
+}
+tick();
+```
+
+### Chờ tuần tự khi có thể song song
 
 ```js
 // ❌ tổng thời gian = a + b
 const user = await getUser(id);
 const orders = await getOrders(id);
 
-// ✅ tổng thời gian ≈ max(a, b)
+// ✅ tổng thời gian ≈ max(a, b), khi hai việc không phụ thuộc nhau
 const [user2, orders2] = await Promise.all([getUser(id), getOrders(id)]);
 ```
 
-### `setInterval` chồng lên nhau
-
-```js
-// ❌ nếu poll() lâu hơn 1 giây, các lần gọi chạy chồng lên nhau
-setInterval(async () => await poll(), 1000);
-
-// ✅ chỉ hẹn lần sau khi lần này đã xong
-async function tick() {
-  try { await poll(); }
-  finally { setTimeout(tick, 1000); }
-}
-```
-
-## 12. Đo và debug
+### Đo độ trễ của loop
 
 ```js
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -548,16 +467,9 @@ setInterval(() => {
 }, 5000).unref();
 ```
 
-| Công cụ | Dùng để |
-|---|---|
-| `monitorEventLoopDelay` | Cảnh báo khi loop bị trễ |
-| `node --cpu-prof app.js` | Sinh file profile, mở bằng DevTools để tìm hàm nóng |
-| `node --inspect` + Chrome DevTools | Đặt breakpoint, xem async stack trace |
-| DevTools → Performance (browser) | Tìm long task, xem frame bị rớt |
+Khi API chậm: nếu lag cao thì có code chiếm CPU (dùng `node --cpu-prof` để tìm hàm nóng). Nếu lag thấp mà request vẫn chậm, loop đang rảnh và request đang chờ I/O: xem database, service bên ngoài, connection pool.
 
-Quy trình khi API chậm bất thường: đo lag → nếu lag cao thì có code chiếm CPU (profile) → nếu lag thấp thì đang chờ I/O (xem database, service ngoài, connection pool).
-
-## 13. Bài tập đoán output
+## 11. Bài tập đoán output
 
 > [!question]- Bài 1
 > ```js
@@ -568,7 +480,7 @@ Quy trình khi API chậm bất thường: đo lag → nếu lag cao thì có co
 > }).then((v) => console.log(v));
 > console.log(4);
 > ```
-> **2, 4, 3, 1.** Executor chạy đồng bộ; `then` là microtask; `setTimeout` là macrotask.
+> **2, 4, 3, 1.** Executor chạy đồng bộ; `then` là microtask; `setTimeout` là task.
 
 > [!question]- Bài 2
 > ```js
@@ -587,14 +499,14 @@ Quy trình khi API chậm bất thường: đo lag → nếu lag cao thì có co
 >   .then(() => console.log('then2'));
 > console.log('script end');
 > ```
-> **script start, a1 start, a2, executor, script end, a1 end, then1, then2, timeout.**
+> **script start, a1 start, a2, executor, script end, a1 end, then1, then2, timeout.** `await` đưa `a1 end` vào queue trước `then1`, vì `await` được gọi trước khi `.then` được đăng ký.
 
 > [!question]- Bài 3
 > ```js
 > for (var i = 0; i < 3; i++) setTimeout(() => console.log(i));
 > for (let j = 0; j < 3; j++) setTimeout(() => console.log(j));
 > ```
-> **3, 3, 3, 0, 1, 2.** `var` chỉ có một biến dùng chung; `let` tạo biến mới cho mỗi vòng.
+> **3, 3, 3, 0, 1, 2.** `var` chỉ có một biến chung; `let` tạo biến mới cho mỗi vòng lặp, nên mỗi callback giữ một giá trị.
 
 > [!question]- Bài 4
 > ```js
@@ -604,26 +516,13 @@ Quy trình khi API chậm bất thường: đo lag → nếu lag cao thì có co
 >   .then(() => console.log('C'))
 >   .finally(() => console.log('D'));
 > ```
-> **B, C, D.** `then` bị bỏ qua khi rejected; sau `catch` chuỗi trở lại fulfilled.
-
-## 14. Câu hỏi phỏng vấn
-
-> [!question]- JavaScript đơn luồng, sao Node.js phục vụ được nhiều request cùng lúc?
-> Vì phần lớn thời gian của một request là **chờ I/O**. Network I/O được hệ điều hành thông báo qua epoll/kqueue/IOCP, không cần một thread cho mỗi kết nối. Với việc tốn CPU, lợi thế này không còn: cần worker thread, cluster hoặc tách service.
-
-> [!question]- `setTimeout(fn, 0)` có chạy ngay không?
-> Không. `fn` chỉ chạy sau khi code đồng bộ và toàn bộ microtask đã xong. Node đổi `0` thành `1` ms; browser ép tối thiểu 4 ms khi timer lồng nhau quá 5 cấp, và còn giãn timer ở tab chạy nền.
-
-> [!question]- Microtask và macrotask khác nhau thế nào?
-> Sau mỗi task, toàn bộ microtask được chạy, kể cả cái mới sinh ra. Còn task thì mỗi vòng (browser) chỉ lấy một, giữa các task browser có thể vẽ.
-
-> [!question]- Làm sao tận dụng nhiều core?
-> Chạy nhiều process (`cluster`, PM2, nhiều container) cho tải I/O; dùng `worker_threads` cho việc tốn CPU trong một process.
+> **B, C, D.** `then` bị bỏ qua khi rejected; `catch` trả về giá trị, nên chuỗi quay lại fulfilled.
 
 ## Tham khảo
 
 - [HTML Standard: event loop processing model](https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model)
-- [Node.js: The event loop](https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick)
+- [ECMAScript: Jobs and job queues](https://tc39.es/ecma262/#sec-jobs)
+- [Node.js: The event loop, timers, and process.nextTick()](https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick)
 - [libuv: design overview](https://docs.libuv.org/en/v1.x/design.html)
 
 ---

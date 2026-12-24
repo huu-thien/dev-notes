@@ -6,8 +6,8 @@ status: done
 # Che dữ liệu nhạy cảm trong log
 
 > [!summary] Tóm tắt
-> - Log được sao chép sang nhiều nơi, nhiều người đọc, giữ lâu: coi như **dữ liệu có thể lộ**.
-> - Tốt nhất là **không đưa vào log**; che (redact) là lưới an toàn.
+> - Log được copy sang nhiều nơi, nhiều người đọc, giữ lâu: coi như **dữ liệu có thể lộ**.
+> - Tốt nhất là **không đưa vào log**; redact là lưới an toàn.
 > - Ưu tiên **allowlist** field được ghi hơn là denylist.
 > - Kiểm soát cả URL, error object, APM, span attribute.
 
@@ -25,11 +25,13 @@ status: done
 
 ## 1. Phân loại
 
+Một dòng log đi từ stdout sang file trên node, sang agent, sang storage, vào backup, vào ảnh chụp màn hình trong chat lúc xử lý sự cố. Mỗi bản sao có quyền đọc và thời hạn lưu riêng, và thường rộng hơn quyền đọc database. Một token lọt vào log là lọt vào tất cả những chỗ đó.
+
 | Loại | Ví dụ | Xử lý |
 |---|---|---|
-| Bí mật xác thực | Mật khẩu, token, cookie, API key, OTP | **Không bao giờ** ghi |
+| Authentication secret | Password, token, cookie, API key, OTP | **Không bao giờ** ghi |
 | Tài chính, định danh mạnh | Số thẻ, số giấy tờ | Không ghi, hoặc vài số cuối |
-| PII | Email, điện thoại, địa chỉ, IP | Tối thiểu, che, hoặc dùng ID nội bộ |
+| PII | Email, điện thoại, địa chỉ, IP | Tối thiểu, mask, hoặc dùng internal ID |
 | Sức khoẻ, sinh trắc | | Tránh hoàn toàn |
 
 Quy định bảo vệ dữ liệu cá nhân (GDPR, Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15 của Việt Nam có hiệu lực từ 1/1/2026) áp dụng cả cho log. Hỏi bộ phận pháp lý về thời hạn lưu.
@@ -44,7 +46,7 @@ const logger = pino({
       'req.headers.cookie',
       'res.headers["set-cookie"]',
       'password',
-      '*.password', // một cấp lồng
+      '*.password', // một level lồng
       '*.token',
     ],
     censor: '[REDACTED]', // hoặc remove: true
@@ -52,9 +54,21 @@ const logger = pino({
 });
 ```
 
-`*` chỉ khớp **một cấp**. Field nằm sâu hơn sẽ lọt: cần liệt kê đường dẫn, hoặc không log object lớn. Đừng để đường dẫn redact đến từ input người dùng.
+Pino chuẩn bị các path **một lần lúc tạo logger**; khi log, redact được áp dụng ở bước serialize từng field, sau serializer (nên path phải khớp hình dạng **sau** serializer, ví dụ `req.headers.authorization` của `req` đã qua `pino-http`). Object gốc của bạn không bị sửa.
 
-NestJS 12 `ConsoleLogger` có tuỳ chọn `redact`; xem tài liệu để biết cú pháp của phiên bản đang dùng.
+Quy tắc khớp path quyết định cái gì lọt:
+
+| Path | Khớp | Không khớp |
+|---|---|---|
+| `password` | `{ password }` | `{ user: { password } }` |
+| `*.password` | `{ user: { password } }` | `{ a: { b: { password } } }` |
+| `items[*].token` | `{ items: [{ token }] }` | `{ items: [{ auth: { token } }] }` |
+
+`*` chỉ khớp **một level**, và path phân biệt hoa thường (`Authorization` khác `authorization`). Field sâu hơn sẽ lọt: liệt kê đủ path, hoặc đừng log object lớn. Tài liệu Pino cũng cảnh báo wildcard tốn hơn path tường minh, và **không bao giờ** để path đến từ input người dùng.
+
+Message dạng chuỗi không được redact theo field: `` logger.info(`token=${token}`) `` in ra nguyên văn.
+
+NestJS 12 `ConsoleLogger` cũng có `redact`, nhưng quy tắc khớp khác (khớp key ở mọi độ sâu, không phân biệt hoa thường; xem [bài structured logging](02-structured-logging.md#2-logger-của-nestjs)). Đổi logger phải kiểm tra lại redact.
 
 ## 3. Tự viết để hiểu
 
@@ -80,9 +94,11 @@ console.log(JSON.stringify(redact({ ...input, email: maskEmail(input.email) })))
 console.log(input.password); // p
 ```
 
-Hàm trả bản sao, không sửa object gốc (dòng cuối). Che theo tên field vẫn lọt khi secret nằm trong chuỗi message hay dưới tên lạ.
+Hàm trả bản copy, không sửa object gốc (dòng cuối). Cách này đi hết object ở mọi độ sâu, đổi lại tốn CPU tỉ lệ với kích thước object ở mỗi dòng log. Hai giới hạn: tập `seen` làm object xuất hiện hai lần (không vòng) cũng bị ghi là `[Circular]`; và che theo tên field vẫn lọt khi secret nằm trong chuỗi hay dưới tên lạ (`jwt`, `sid`, `pin`).
 
 ## 4. Allowlist
+
+Denylist hỏng theo hướng **lộ**: ai thêm field mới có tên không nằm trong danh sách thì nó ra log. Allowlist hỏng theo hướng **thiếu**: field mới không xuất hiện cho tới khi có người thêm vào.
 
 ```ts
 // ❌ DTO thêm field mới là tự động lọt vào log
@@ -92,7 +108,9 @@ logger.info({ body: req.body }, 'register');
 logger.info({ userId: user.id, plan: dto.plan }, 'user registered');
 ```
 
-Pseudonymization để vẫn tương quan được mà không lưu giá trị thật:
+Cách thực thi ở một chỗ thay vì nhờ mọi người nhớ: serializer chỉ chọn field (`serializers: { user: (u) => ({ id: u.id }) }`).
+
+Khi cần biết "các dòng này cùng một email" mà không lưu email, dùng pseudonymization:
 
 ```ts
 // chạy: node pseudonym.ts
@@ -105,31 +123,49 @@ console.log(pseudonym('Demo@example.com') === pseudonym('demo@example.com')); //
 console.log(pseudonym('demo@example.com').length); // 12
 ```
 
-Dùng HMAC (có khoá) thay vì SHA-256 trơn, vì email và số điện thoại đoán được.
+Dùng HMAC (có key) thay vì SHA-256 trơn vì email và số điện thoại đoán được: kẻ có log chỉ cần hash một danh sách email rồi so khớp. Có key thì không làm được. Pseudonym vẫn là dữ liệu cá nhân nếu bên nào đó giữ key có thể liên kết lại.
 
 ## 5. Những đường rò dễ quên
 
-| Đường rò | Cách chặn |
-|---|---|
-| Query string (`?token=`) | Không đặt secret trên URL; log route mẫu |
-| Error của HTTP client chứa header `Authorization` | Serializer lọc `err.config` |
-| Câu SQL kèm tham số | Tắt log tham số ở production |
-| `console.log(process.env)` | Cấm bằng lint |
-| Span attribute, breadcrumb của APM | Lọc ở SDK hoặc collector |
-| Heap dump, core dump | Coi là dữ liệu nhạy cảm |
+| Đường rò | Vì sao | Cách chặn |
+|---|---|---|
+| Query string (`?token=`) | URL nằm trong access log của proxy, load balancer, app | Không đặt secret trên URL; log route pattern |
+| Error của HTTP client | Error object mang theo config, gồm header `Authorization` và body | Serializer chỉ lấy `message`, `status`, `code` |
+| SQL kèm parameter | Log query của ORM in cả giá trị | Tắt log parameter ở production |
+| `console.log(process.env)` | Toàn bộ secret một lần | Cấm bằng lint |
+| Span attribute, breadcrumb của APM | Đi đường riêng, không qua logger | Lọc ở SDK hoặc collector |
+| Heap dump, core dump | Chứa mọi thứ đang trong memory | Coi là dữ liệu nhạy cảm |
+
+Trường hợp error object đáng xem kỹ, vì redact theo path của `headers` không chạm tới nó:
+
+```ts
+// chạy: node error-leak.ts
+const err = Object.assign(new Error('401 from provider'), {
+  config: { headers: { Authorization: 'Bearer CANARY-1' } },
+});
+
+const naive = (e: object) => JSON.stringify({ ...e, message: (e as Error).message });
+const safe = (e: Error & { status?: number }) =>
+  JSON.stringify({ type: e.name, message: e.message, status: e.status });
+
+console.log(naive(err).includes('CANARY')); // true
+console.log(safe(err).includes('CANARY')); // false
+```
+
+Serializer `err` chuẩn của Pino cũng chép các property riêng của error, nên với HTTP client phải tự viết serializer hoặc thêm path redact và kiểm tra output.
 
 ## 6. Bảo vệ kho log
 
-- Phân quyền đọc, ghi lại ai đã truy cập.
-- Mã hoá khi truyền và khi lưu.
-- **Retention** theo loại, tự xoá.
-- Audit log: chỉ cho ghi thêm, lưu tách biệt để kẻ tấn công không xoá dấu vết.
+- Phân quyền đọc theo team/service, ghi lại ai đã truy cập.
+- Encrypt khi truyền và khi lưu.
+- **Retention** theo loại log, tự xoá.
+- [Audit log](05-centralized-logging.md#7-audit-log): append-only, lưu tách biệt để kẻ tấn công không xoá được dấu vết.
 
-Đã lỡ ghi secret: **xoay secret** trước, rồi xoá log ở mọi nơi nhận bản sao.
+Đã lỡ ghi secret: **rotate secret trước** (từ thời điểm log rời process, coi như đã lộ), sau đó xoá log ở mọi nơi nhận bản sao, rồi vá đường rò và thêm test.
 
 ## 7. Test rằng secret không lọt vào log
 
-Cách chắc nhất là đưa một chuỗi đánh dấu vào input rồi khẳng định nó không xuất hiện trong output.
+Cách chắc nhất là đưa một chuỗi đánh dấu (canary) vào input rồi assert nó không xuất hiện trong output.
 
 ```ts
 // chạy: node redact-test.ts
@@ -149,21 +185,25 @@ assert.equal(lines.join().includes('CANARY'), false);
 console.log(lines[0]); // {"msg":"request","headers":{"User-Agent":"test"}}
 ```
 
-Chạy test này với logger thật (ghi vào một stream trong bộ nhớ) để bắt cả trường hợp ai đó đổi cấu hình `redact`.
+Test này có ý nghĩa khi chạy với **logger và config thật** của app: tạo Pino với destination là một stream trong memory, gửi request có canary ở header, body và error của client, rồi kiểm toàn bộ output. Như vậy đổi config `redact`, nâng version logger hay thêm serializer đều bị bắt. Bổ sung thêm job quét storage log theo pattern (`Bearer `, `eyJ` của JWT) để phát hiện đường rò test không phủ.
 
 ## 8. Lỗi thường gặp
 
 | ❌ Sai | ✅ Đúng |
 |---|---|
-| Che ở giao diện xem log | Che **tại nguồn** |
+| Mask ở UI xem log | Redact **tại nguồn** |
 | Base64 rồi coi như đã che | Base64 đọc lại được |
-| Log body để debug rồi quên | Cờ debug có hạn |
-| Không test redact | Unit test kiểm chuỗi secret không xuất hiện trong output |
+| Log body để debug rồi quên | Debug flag có thời hạn |
+| Không test redact | Test canary |
+| Chỉ lo log, quên trace và error tracker | Áp cùng quy tắc cho mọi telemetry |
 
 ## 9. Câu hỏi phỏng vấn
 
-> [!question]- Đảm bảo không log mật khẩu thế nào?
-> Không log body thô, allowlist field, redact ở logger làm lưới an toàn, test tự động, và quét log tìm mẫu secret.
+> [!question]- Đảm bảo không log password thế nào?
+> Không log body thô, allowlist field, redact ở logger làm lưới an toàn, test canary tự động, và quét log tìm pattern secret.
+
+> [!question]- Vì sao allowlist tốt hơn denylist?
+> Khi có field mới, denylist mặc định để lộ, allowlist mặc định giấu.
 
 ## Tham khảo
 

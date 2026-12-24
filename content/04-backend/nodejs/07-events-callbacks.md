@@ -26,7 +26,9 @@ Callback và Promise ở mức ngôn ngữ xem [Callback và Promise](../../02-l
 
 ## 1. Callback error-first
 
-**Callback** là hàm truyền vào hàm khác để được gọi lại khi việc bất đồng bộ xong.
+**Callback** là function truyền vào function khác để được gọi lại khi việc bất đồng bộ xong.
+
+Vì sao lỗi không `throw` như bình thường: lúc callback chạy, function khởi tạo việc đó đã return từ lâu, `try/catch` bao quanh lời gọi ban đầu không còn trên call stack. Lỗi chỉ còn cách đi vào callback dưới dạng **giá trị**, và Node chốt vị trí đầu tiên để không ai quên nó.
 
 ```js
 // square.mjs
@@ -49,6 +51,8 @@ calculateSquare('2', print); // Lỗi: Đối số phải là số
 calculateSquare(3, print);   // 9
 ```
 
+`throw` bên trong callback của `setTimeout` hay của I/O sẽ thành `uncaughtException` và làm process thoát.
+
 Chuyển sang promise bằng `util.promisify`, hoặc dùng sẵn `node:fs/promises`, `node:timers/promises`, `node:dns/promises`, `node:stream/promises`:
 
 ```js
@@ -59,6 +63,8 @@ function double(n, cb) { setImmediate(() => cb(null, n * 2)); }
 const doubleAsync = promisify(double);
 console.log(await doubleAsync(21)); // 42
 ```
+
+`promisify` chỉ đúng khi function theo đúng quy ước: callback là tham số **cuối**, dạng `(err, value)`, gọi **một lần**. Callback gọi nhiều lần thì chỉ lần đầu có tác dụng; method cần `this` phải `bind` trước khi promisify.
 
 ## 2. Vấn đề của callback
 
@@ -89,7 +95,27 @@ try {
 }
 ```
 
+"Zalgo" cụ thể là thế này: function đọc cache trả ngay khi có, đọc đĩa khi chưa có.
+
+```js
+// ❌ lần đầu callback chạy SAU dòng kế tiếp, lần sau chạy TRƯỚC
+function load(key, cb) {
+  if (cache.has(key)) return cb(null, cache.get(key));
+  fs.readFile(key, cb);
+}
+
+// ✅ nhánh cache cũng hoãn
+function load(key, cb) {
+  if (cache.has(key)) return queueMicrotask(() => cb(null, cache.get(key)));
+  fs.readFile(key, cb);
+}
+```
+
+Bug kiểu này chỉ xuất hiện khi cache đã ấm, nên test lần đầu luôn qua. Nó còn làm recursion trên nhánh đồng bộ tràn stack.
+
 ## 3. EventEmitter
+
+Callback hợp với "một việc, một kết quả". Nhiều nguồn trong Node phát **nhiều lần, nhiều loại** (server có kết nối mới, stream có chunk mới, lỗi, đóng) và có thể nhiều nơi cùng quan tâm: đó là việc của `EventEmitter`.
 
 ```js
 // timer.mjs
@@ -114,6 +140,8 @@ timer.start();
 // Timer end!
 ```
 
+Bên trong chỉ là một map từ tên sự kiện sang mảng function. `emit` duyệt mảng và **gọi trực tiếp từng cái**, không queue, không event loop.
+
 `emit` **không** bất đồng bộ:
 
 ```js
@@ -134,11 +162,28 @@ console.log('sau');
 // sau
 ```
 
+Ba hệ quả của việc gọi đồng bộ:
+
+- Listener chậm làm `emit` chậm và chặn mọi thứ.
+- Một listener `throw` thì các listener **sau nó không chạy**, lỗi bay ra khỏi `emit` tới nơi gọi.
+- `emit` làm việc trên **bản chụp** danh sách listener: thêm hay gỡ trong lúc đang phát chỉ có hiệu lực từ lần sau.
+
+```js
+// snapshot.mjs
+import { EventEmitter } from 'node:events';
+const e = new EventEmitter();
+const b = () => console.log('  B');
+e.on('x', () => { console.log('  A'); e.off('x', b); e.on('x', () => console.log('  C')); });
+e.on('x', b);
+console.log('emit 1'); e.emit('x');   // A, B   (B đã bị gỡ nhưng vẫn chạy lượt này)
+console.log('emit 2'); e.emit('x');   // A, C
+```
+
 | Phương thức | Tác dụng |
 |---|---|
 | `on` / `addListener` | Đăng ký listener |
 | `once` | Chạy một lần rồi tự gỡ |
-| `off` / `removeListener` | Gỡ, phải truyền **đúng tham chiếu hàm** |
+| `off` / `removeListener` | Gỡ, phải truyền **đúng reference của function** |
 | `removeAllListeners([event])` | Gỡ hết |
 | `emit(event, ...args)` | Phát, trả `true` nếu có listener |
 | `listenerCount(event)` | Số listener |
@@ -171,6 +216,8 @@ bus.on('paid', (id, amount) => {});   // id: string, amount: number
 
 ## 4. Sự kiện error
 
+`'error'` được đối xử đặc biệt: không có listener thì `emit` **ném** chính lỗi đó. Lý do thiết kế là không cho lỗi của socket hay file biến mất trong im lặng.
+
 ```js
 // error-event.mjs
 import { EventEmitter, errorMonitor } from 'node:events';
@@ -189,7 +236,9 @@ e.emit('error', new Error('boom'));
 // xử lý: boom
 ```
 
-Listener `async` bị reject thì emitter không biết, trừ khi bật `captureRejections`:
+`try/catch` ở trên bắt được chỉ vì `emit` được gọi ngay trong `try`. Trong thực tế, socket hay stream phát `'error'` từ callback I/O, không có `try` nào của bạn trên stack, nên thành `uncaughtException`. Mọi server, socket, stream sống lâu cần `on('error', …)` (hoặc dùng [`pipeline`](09-streams.md#5-pipe-và-pipeline)).
+
+Listener `async` bị reject thì emitter không biết (nó bỏ qua giá trị trả về), rejection thành `unhandledRejection`, mặc định làm process thoát. Bật `captureRejections` để chuyển nó về `'error'`:
 
 ```js
 // capture.mjs
@@ -199,6 +248,8 @@ e.on('job', async () => { throw new Error('job lỗi'); });
 e.on('error', (err) => console.log('bắt được:', err.message)); // bắt được: job lỗi
 e.emit('job');
 ```
+
+`emit` cũng **không đợi** listener async: nó return ngay ở `await` đầu tiên của listener.
 
 ## 5. Kết hợp với async/await
 
@@ -223,7 +274,23 @@ clearInterval(t);
 // 3
 ```
 
-`once` tự reject nếu emitter phát `'error'` trong lúc chờ. Phải đăng ký **trước** khi sự kiện phát, nếu không sẽ chờ mãi.
+`once` tự reject nếu emitter phát `'error'` trong lúc chờ. Phải đăng ký **trước** khi sự kiện phát, nếu không sẽ chờ mãi. Cái bẫy tinh vi hơn là hai `await once` nối tiếp:
+
+```js
+// lost.mjs
+import { EventEmitter, once } from 'node:events';
+const f = new EventEmitter();
+process.nextTick(() => { f.emit('ready'); f.emit('data', 1); });   // hai emit liền nhau
+
+await once(f, 'ready');
+const r = await Promise.race([
+  once(f, 'data').then(() => 'nhận data'),
+  new Promise((done) => setTimeout(done, 20, 'mất data')),
+]);
+console.log(r); // mất data
+```
+
+`emit('ready')` chỉ **resolve** Promise; phần sau `await` chạy ở microtask, tức là sau khi `emit('data')` đã phát xong mà chưa ai nghe. Sửa: tạo cả hai Promise trước rồi mới `await`. `on()` thì không mất vì nó đăng ký một lần và giữ sự kiện trong queue, nhưng nguồn nhanh hơn vòng lặp thì queue đó phình (không có backpressure như stream).
 
 ## 6. EventTarget, AbortSignal, AsyncLocalStorage
 
@@ -245,7 +312,9 @@ try {
 // AbortError
 ```
 
-**AsyncLocalStorage** (`node:async_hooks`, stable) giữ ngữ cảnh xuyên suốt chuỗi bất đồng bộ, ví dụ request id cho log mà không phải truyền tham số:
+Huỷ trong JavaScript là **hợp tác**: `abort()` chỉ phát tín hiệu, API nhận `signal` phải tự dọn. Signal đã abort rồi thì listener đăng ký sau không được gọi, nên kiểm tra `signal.aborted` trước.
+
+**AsyncLocalStorage** (`node:async_hooks`, stable) giữ context xuyên suốt chuỗi bất đồng bộ, ví dụ request id cho log mà không phải truyền tham số:
 
 ```js
 // als.mjs
@@ -263,12 +332,24 @@ ctx.run({ reqId: 'r2' }, () => handle(5));
 // [r1] xong
 ```
 
+Một biến toàn cục `currentReqId` sẽ bị r2 ghi đè trước khi r1 log. ALS hoạt động được vì runtime gắn store vào mỗi Promise, timer, callback **lúc nó được tạo** và khôi phục lại khi chạy (từ Node 24 cài đặt mặc định dựa trên `AsyncContextFrame`). Với EventEmitter, vì `emit` là lời gọi trực tiếp, listener thấy context của nơi **emit**, không phải nơi đăng ký:
+
+```js
+// als-emit.mjs
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { EventEmitter } from 'node:events';
+const als = new AsyncLocalStorage();
+const bus = new EventEmitter();
+als.run('đăng ký', () => bus.on('x', () => console.log(als.getStore())));
+als.run('emit', () => bus.emit('x'));   // emit
+```
+
 Xem thêm [Logging](../logging/01-logging.md).
 
 ## 7. Lỗi thường gặp
 
 ```js
-// ❌ rò bộ nhớ: mỗi request thêm một listener vào đối tượng sống lâu
+// ❌ rò bộ nhớ: mỗi request thêm một listener vào object sống lâu
 app.get('/x', (req, res) => {
   bus.on('update', (d) => res.write(d));
 });
@@ -281,26 +362,26 @@ app.get('/x', (req, res) => {
 });
 ```
 
-`MaxListenersExceededWarning` thường là dấu hiệu rò listener. Chỉ tăng `setMaxListeners` khi chắc chắn số listener là hợp lệ.
+`bus` giữ function, function giữ closure chứa `res`: GC không dọn được cái nào. `MaxListenersExceededWarning` thường là dấu hiệu rò listener (chạy `node --trace-warnings` để biết chỗ đăng ký). Chỉ tăng `setMaxListeners` khi chắc chắn số listener là hợp lệ.
 
 ```js
-// ❌ off không có tác dụng: hai hàm khác nhau
+// ❌ off không có tác dụng: hai function khác nhau
 e.on('x', () => handle());
 e.off('x', () => handle());
 ```
 
-`EventEmitter` chỉ sống trong **một process**: nhiều instance cần message broker (Redis, Kafka, RabbitMQ).
+`EventEmitter` chỉ sống trong **một process** và không lưu sự kiện: process chết là mất, nhiều instance cần message broker (Redis, Kafka, RabbitMQ).
 
 ## 8. Câu hỏi phỏng vấn
 
 > [!question]- `emit` chạy đồng bộ hay bất đồng bộ?
-> Đồng bộ, lần lượt theo thứ tự đăng ký.
+> Đồng bộ, lần lượt theo thứ tự đăng ký. Một listener ném lỗi thì các listener sau không chạy.
 
 > [!question]- Vì sao phải nghe sự kiện `error`?
 > Không có listener thì `emit('error')` ném lỗi, thành `uncaughtException` và process thoát.
 
 > [!question]- Callback hell giải quyết thế nào?
-> `async/await` với API promise, `util.promisify` cho API cũ, tách hàm có tên.
+> `async/await` với API promise, `util.promisify` cho API cũ, tách function có tên.
 
 ## Tham khảo
 

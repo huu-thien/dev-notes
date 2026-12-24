@@ -86,6 +86,28 @@ export class ListUsersQuery {
 
 `POST /users` với `{"email":"x","password":"1","isAdmin":true}` trả `400`, `message` là mảng lỗi cho từng field. Option `errorFormat: 'grouped'` (NestJS 12) trả object theo đường dẫn property thay vì danh sách phẳng.
 
+### ValidationPipe làm gì với một tham số
+
+Pipe đọc `metadata.metatype`, chính là kiểu lấy từ `design:paramtypes` của method:
+
+1. Metatype là `String`, `Number`, `Boolean`, `Array`, `Object`... (hoặc không có) thì **không validate**. `interface` và `Partial<Dto>` rơi vào `Object`, nên lọt qua mà không báo gì.
+2. Nếu là class: `plainToInstance` tạo instance, chạy `@Type` và `@Transform`.
+3. `class-validator` kiểm tra instance đó; `whitelist` loại hoặc từ chối property không có decorator.
+4. `transform: true` thì handler nhận instance; `false` thì nhận object thường.
+
+Với input `{"email":"  A@X.COM ","password":"12345678"}`: sau bước 2 `email` là `a@x.com`, nên `@IsEmail()` kiểm tra giá trị **đã** trim.
+
+Ở bước 1, `transform: true` vẫn ép kiểu primitive cho `@Param('x')` và `@Query('x')` có tên, và ép rất thô:
+
+| Khai báo | Input | Handler nhận |
+|---|---|---|
+| `@Query('page') page: number` | `?page=abc` | `NaN`, không có lỗi |
+| `@Query('page') page: number` | thiếu | `undefined` |
+| `@Query('active') active: boolean` | `?active=yes` | `false` (chỉ `'true'` thành `true`) |
+| `@Query('active', ParseBoolPipe)` | `?active=yes` | `false`: global pipe đã đổi trước, `ParseBoolPipe` không còn thấy `'yes'` |
+
+Muốn input sai bị trả `400`, gom query vào một DTO class có `@IsInt()`, `@IsBoolean()` và `@Transform` tường minh, hoặc không bật `transform` cho tham số primitive.
+
 Tuỳ biến lỗi:
 
 ```ts
@@ -179,6 +201,8 @@ export class CatsController {
 
 Cả hai đều được hỗ trợ. Trong một project nên chọn một cách làm chính.
 
+Khác biệt đến từ cơ chế: class-validator dựa vào `design:paramtypes` và metadata decorator, nên đổi kiểu field mà quên đổi decorator thì compiler không báo. Với Standard Schema, schema được truyền thẳng vào decorator dưới dạng giá trị, pipe chỉ gọi hàm validate chuẩn của nó, còn kiểu TypeScript suy ra từ cùng schema.
+
 ## 6. Serialization
 
 ❌ Trả thẳng entity: lộ `passwordHash`.
@@ -204,6 +228,8 @@ async findOne(@Param('id', ParseIntPipe) id: number) {
   return new UserEntity(await this.users.findOne(id));  // phải là instance, hoặc dùng @SerializeOptions({ type })
 }
 ```
+
+`ClassSerializerInterceptor` chạy ở chiều về: nó gọi `instanceToPlain` trên giá trị handler trả ra, và quy tắc `@Exclude()` được tra theo **class của object**. Một object literal (kết quả `getRawMany`, spread `{ ...user }`, document `lean()`) không có class nên `passwordHash` đi thẳng ra ngoài, không lỗi, không cảnh báo. Đây là denylist: thêm cột nhạy cảm mới mà quên `@Exclude()` là lộ.
 
 **Cách schema** (danh sách cho phép, an toàn hơn):
 

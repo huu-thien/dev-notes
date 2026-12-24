@@ -39,6 +39,8 @@ status: done
 
 ## 2. API Security Top 10:2023
 
+API có danh sách riêng vì client của nó không phải giao diện của bạn: ai cũng gửi được request tuỳ ý bằng `curl`, nên mọi giả định "UI không cho làm vậy" đều vô giá trị.
+
 | Mã | Rủi ro | Ví dụ | Phòng |
 |---|---|---|---|
 | API1 | Broken Object Level Authorization | `GET /orders/1002` của người khác | Kiểm sở hữu |
@@ -51,6 +53,8 @@ status: done
 | API8 | Security Misconfiguration | CORS mở, lộ stack trace | Hardening |
 | API9 | Improper Inventory Management | `/v1` cũ còn chạy | Danh mục API, tắt bản cũ |
 | API10 | Unsafe Consumption of APIs | Tin response của bên thứ ba | Validate, timeout |
+
+Ba lỗi phân quyền khác nhau ở đơn vị bị hở: API1 là **bản ghi** (xem [BOLA/IDOR](12-authorization.md#5-bola--idor-lỗi-phổ-biến-nhất)), API3 là **field** trong bản ghi, API5 là **chức năng**.
 
 ## 3. Validate input và lọc output (API3, A05)
 
@@ -75,9 +79,11 @@ export class UserResponse {
 }
 ```
 
+Cơ chế của **mass assignment**: handler viết `Object.assign(user, req.body)` hay `repo.update(id, req.body)`, client gửi `{ "displayName": "an", "role": "admin" }`, và ORM ghi luôn cột `role`. `whitelist` bỏ field không khai báo trong DTO, `forbidNonWhitelisted` đổi việc bỏ lặng lẽ thành lỗi `400`. `ValidationPipe` chỉ kiểm được khi tham số có kiểu là **class** DTO; khai bằng `interface` hay `any` thì không còn metadata lúc chạy để kiểm. Chiều ra cũng vậy: trả thẳng entity thì cột mới thêm sau này tự động lộ ra ngoài, còn DTO đầu ra chỉ lộ những gì được liệt kê.
+
 NestJS 12 còn hỗ trợ schema theo Standard Schema (Zod...) qua `StandardSchemaValidationPipe`.
 
-**SQL injection**: luôn tham số hoá, kể cả khi dùng ORM với raw query.
+**SQL injection**: luôn tham số hoá, kể cả khi dùng ORM với raw query. Lỗi xảy ra vì input được ghép vào **văn bản câu lệnh** nên database parse nó như SQL. Với tham số, câu lệnh được parse trước, giá trị truyền riêng và chỉ là dữ liệu.
 
 ```ts
 // chạy: node sqli.ts
@@ -91,11 +97,11 @@ console.log(db.prepare(`SELECT * FROM u WHERE name = '${input}'`).all().length);
 console.log(db.prepare('SELECT * FROM u WHERE name = ?').all(input).length); // 0
 ```
 
-Tên cột cho `ORDER BY` không tham số hoá được: dùng allowlist. Tương tự với NoSQL (chặn object thay cho string), lệnh shell (`execFile` với mảng tham số), đường dẫn file (chống path traversal).
+Câu đầu thành `... WHERE name = 'x' OR '1'='1'`, điều kiện đúng với mọi dòng. Tên cột cho `ORDER BY` không tham số hoá được: dùng allowlist. Tương tự với NoSQL (chặn object thay cho string, ví dụ `{ "password": { "$ne": null } }`), lệnh shell (`execFile` với mảng tham số), đường dẫn file (chống path traversal).
 
 ## 4. SSRF (API7)
 
-Server tải URL người dùng cung cấp có thể bị dùng để gọi dịch vụ nội bộ hay metadata của cloud.
+Server tải URL người dùng cung cấp có thể bị dùng để gọi dịch vụ nội bộ hay metadata của cloud. Nguy hiểm vì request xuất phát **từ bên trong**: firewall cho qua, dịch vụ nội bộ có thể không đòi xác thực, và `http://169.254.169.254/` trên nhiều cloud trả về credential tạm của máy (AWS IMDSv2 đòi thêm token lấy bằng `PUT`, làm kiểu SSRF đơn giản khó hơn nhiều).
 
 ```ts
 // chạy: node ssrf.ts
@@ -125,9 +131,15 @@ console.log(isPublicIp('::ffff:127.0.0.1')); // false
 console.log(isPublicIp('93.184.215.14')); // true
 ```
 
+`isPublicIp` chỉ nhận chuỗi IP (không phải hostname), và danh sách dải trên mang tính minh hoạ, chưa phủ hết địa chỉ đặc biệt.
+
 Allowlist host là chính. Nếu buộc phải nhận URL bất kỳ: kiểm **mọi IP sau khi phân giải DNS và dùng đúng IP đó để kết nối** (chống DNS rebinding), tắt tự theo redirect (`redirect: 'manual'`), đặt timeout và giới hạn kích thước, chặn thêm ở tầng mạng.
 
+Hai bẫy giải thích cho yêu cầu đó. **DNS rebinding**: lúc kiểm, `evil.test` trả IP công khai; vài mili giây sau `fetch` phân giải lại và nhận `127.0.0.1`. **Redirect**: URL hợp lệ trả `302 Location: http://169.254.169.254/...`, client tự đi theo mà không kiểm lại.
+
 ## 5. Rate limiting
+
+Giới hạn tần suất chặn dò mật khẩu, cào dữ liệu và một client lỗi làm cạn tài nguyên chung. Cách đếm quyết định hành vi: **fixed window** (100 request mỗi phút, reset đầu phút) cho lọt tới 200 request quanh ranh giới hai phút; **sliding window** hoặc **token bucket** (nạp đều, cho burst có kiểm soát) tránh được điều đó.
 
 `@nestjs/throttler` 6.8.0 (`ttl` tính bằng **mili giây**):
 
@@ -143,7 +155,9 @@ export class AppModule {}
 login() {}
 ```
 
-Storage mặc định nằm **trong bộ nhớ**: nhiều instance thì cần storage chung (Redis). Sau reverse proxy phải cấu hình `trust proxy` đúng, nếu không mọi client chung một IP hoặc giả được IP.
+Vượt giới hạn trả `429 Too Many Requests`. Storage mặc định nằm **in-memory**: nhiều instance thì cần storage chung (Redis), nếu không 4 instance cho phép gấp khoảng 4 lần. Sau reverse proxy phải cấu hình `trust proxy` đúng, nếu không mọi client chung một IP hoặc giả được IP.
+
+Giới hạn theo IP không chặn được botnet thử một mật khẩu trên nhiều tài khoản, và chặn nhầm cả văn phòng chung một NAT. Endpoint đăng nhập cần đếm thêm theo tài khoản; API có xác thực thì đếm theo user hoặc API key. Thao tác tốn tiền (gửi SMS, gọi dịch vụ trả phí) cần quota theo ngày ngoài giới hạn theo phút.
 
 ## 6. Giới hạn tài nguyên và xử lý lỗi
 
@@ -152,13 +166,15 @@ Storage mặc định nằm **trong bộ nhớ**: nhiều instance thì cần st
 - **Fail closed**: kiểm quyền lỗi thì từ chối, không cho qua.
 - Client nhận thông báo chung kèm request ID; chi tiết nằm trong [log](../logging/03-request-context.md).
 
+Giới hạn kích thước phải đặt ở cả số phần tử: body 100 KB vẫn chứa được hàng nghìn ID, mỗi ID một truy vấn. Tương tự, một query GraphQL lồng sâu hoặc dùng nhiều alias tạo khối lượng lớn từ một request, nên rate limit theo số request không đủ.
+
 ## 7. Chuỗi cung ứng và xử lý ngoại lệ
 
-Hai hạng mục mới của Top 10:2025 đáng có biện pháp cụ thể:
+Hai hạng mục mới của Top 10:2025 đáng có biện pháp cụ thể. Dependency chạy với **toàn quyền của process**: install script đọc được biến môi trường trên máy dev và CI, code runtime đọc được mọi thứ app đọc được.
 
 | Rủi ro | Biện pháp |
 |---|---|
-| Dependency bị chiếm, có mã độc | Commit lockfile, `npm ci`, trì hoãn nhận bản vừa phát hành (`min-release-age`, kiểm tra npm của bạn hỗ trợ), xem lại install script, quét trong CI |
+| Dependency bị chiếm, có mã độc | Commit lockfile, `npm ci`, trì hoãn nhận bản vừa phát hành (`min-release-age`, đơn vị ngày; kiểm tra npm của bạn hỗ trợ), xem lại install script, quét trong CI |
 | Publish bị giả mạo | Trusted publishing bằng OIDC, provenance |
 | Lỗi làm hệ thống mở toang | Fail closed |
 
@@ -190,7 +206,7 @@ const allowed = await policy.check(user, action).catch((err) => {
 ## 9. Câu hỏi phỏng vấn
 
 > [!question]- BOLA khác BFLA thế nào?
-> BOLA: đúng chức năng nhưng sai **đối tượng** (đọc đơn người khác). BFLA: dùng **chức năng** không được phép (user thường gọi API admin).
+> BOLA: đúng chức năng nhưng sai **object** (đọc đơn người khác). BFLA: dùng **chức năng** không được phép (user thường gọi API admin).
 
 > [!question]- Mass assignment là gì?
 > Client gửi thêm field (`role`, `balance`) và server gán thẳng vào entity. Chống bằng DTO allowlist.

@@ -50,6 +50,22 @@ export class MailService {
 }
 ```
 
+### `.env` được nạp lúc nào
+
+`ConfigModule.forRoot(...)` không chờ app khởi động. Nó là lời gọi hàm nằm trong `imports`, được thực thi khi file `app.module.ts` được nạp: đọc `.env`, validate, rồi ghi các biến **chưa có** vào `process.env`.
+
+Do đó code đọc `process.env` ở lúc import có thể chạy sớm hơn:
+
+```ts
+// auth.module.ts được import TRƯỚC khi decorator của AppModule gọi ConfigModule.forRoot
+@Module({ imports: [JwtModule.register({ secret: process.env.JWT_SECRET })] })  // undefined
+export class AuthModule {}
+```
+
+`registerAsync` hoãn việc đọc tới lúc container gọi factory, khi mọi file đã nạp xong. Lỗi này khó thấy vì ở production biến thường có sẵn trong môi trường, chỉ máy dev dùng `.env` mới hỏng.
+
+`config.get(key)` tra theo thứ tự: giá trị nội bộ (từ `load`/`set`) → giá trị đã validate → `process.env` → default truyền vào. `cache: true` chỉ cache bước `process.env`, nên test sửa `process.env` giữa chừng có thể vẫn thấy giá trị cũ.
+
 ## 2. Validate bằng Zod
 
 ```ts
@@ -127,6 +143,8 @@ await app.listen(config.getOrThrow<number>('PORT'));
 > Không commit `.env`. Commit `.env.example` với giá trị giả. Ở production dùng secret manager của nền tảng. Không log toàn bộ config.
 
 ## 5. Logger
+
+`new Logger(OrdersService.name)` chỉ giữ context; mỗi lời gọi được chuyển cho logger đang cấu hình ở mức app. Vì vậy `app.useLogger()` đổi được output của mọi `Logger` đã tạo trước đó. Log sinh ra trước khi `useLogger` chạy sẽ dùng logger mặc định, trừ khi bật `bufferLogs`.
 
 ```ts
 @Injectable()

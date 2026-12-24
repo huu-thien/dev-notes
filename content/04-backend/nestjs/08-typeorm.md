@@ -170,16 +170,18 @@ export class Genre {
 | Decorator | Ý nghĩa |
 |---|---|
 | `@Entity()` | Class ứng với bảng |
-| `@PrimaryGeneratedColumn()` | Khoá chính tự sinh (`'uuid'` nếu muốn UUID) |
+| `@PrimaryGeneratedColumn()` | Primary key tự sinh (`'uuid'` nếu muốn UUID) |
 | `@Column()` | Cột |
-| `@ManyToOne` / `@OneToMany` | Một-nhiều; phía `ManyToOne` giữ khoá ngoại |
+| `@ManyToOne` / `@OneToMany` | Một-nhiều; phía `ManyToOne` giữ foreign key |
 | `@ManyToMany` + `@JoinTable` | Nhiều-nhiều qua bảng nối |
-| `@OneToOne` + `@JoinColumn` | Một-một; phía có `JoinColumn` giữ khoá ngoại |
+| `@OneToOne` + `@JoinColumn` | Một-một; phía có `JoinColumn` giữ foreign key |
 | `@CreateDateColumn`, `@UpdateDateColumn` | Thời điểm tạo, sửa |
 | `@DeleteDateColumn` | Soft delete |
 | `@VersionColumn` | Optimistic lock |
 
 `onDelete: 'CASCADE'` là hành động **của database**: xoá tác giả thì sách và bản in bị xoá theo. `cascade: true` là chuyện khác: **TypeORM** lưu/xoá kèm entity liên quan khi bạn `save()`.
+
+Hai cơ chế này không thay nhau được. `delete()` gửi thẳng `DELETE` nên chỉ `onDelete` có tác dụng; `cascade` chỉ tồn tại trong process Node, script SQL chạy tay không biết gì về nó.
 
 ## 3. Repository trong module
 
@@ -218,7 +220,7 @@ export const bookRepositoryProvider = {
 };
 ```
 
-Nhiều database: đặt `name` cho kết nối phụ, rồi `forFeature([Album], 'albums')`, `@InjectRepository(Album, 'albums')`, `@InjectDataSource('albums')`.
+Nhiều database: đặt `name` cho connection phụ, rồi `forFeature([Album], 'albums')`, `@InjectRepository(Album, 'albums')`, `@InjectDataSource('albums')`.
 
 ## 4. Truy vấn
 
@@ -251,17 +253,62 @@ const stats = await this.books
   .getRawMany<{ authorId: number; total: string }>();
 ```
 
+### TypeORM sinh SQL gì
+
+Cách tìm và quan hệ quyết định số câu SQL, không phải số dòng code. SQL dưới đây đã rút gọn alias và danh sách cột; xem câu thật bằng `logging: ['query']`, hoặc `qb.getQueryAndParameters()`.
+
+Không có quan hệ thì một câu:
+
+```sql
+-- findOneBy({ isbn })
+SELECT id, title, ... FROM book WHERE isbn = $1 LIMIT 1
+```
+
+`findOne` luôn đặt `take: 1`. Khi có `take`/`skip` **cùng** join, TypeORM không thể đặt `LIMIT` thẳng lên kết quả join (một sách có 3 thể loại chiếm 3 dòng), nên tách thành hai câu. Với `findOne({ where: { id }, relations: { author: true, genres: true } })`:
+
+```sql
+-- 1. chọn id của entity chính, LIMIT áp ở đây
+SELECT DISTINCT d.book_id
+FROM (SELECT ... FROM book
+      INNER JOIN author ON author.id = book."authorId"          -- nullable: false
+      LEFT JOIN book_genres_genre bg ON bg."bookId" = book.id
+      LEFT JOIN genre ON genre.id = bg."genreId"
+      WHERE book.id = $1) d
+LIMIT 1;
+
+-- 2. lấy đủ dòng join cho đúng các id đó, rồi gộp thành object
+SELECT ... FROM book INNER JOIN ... LEFT JOIN ...
+WHERE book.id = $1 AND book.id IN (7);
+```
+
+`findAndCount` kèm join và `take` có thể thêm câu thứ ba, `SELECT COUNT(DISTINCT book.id) ...`, tốn kém trên bảng lớn. Nếu chỉ cần một dòng theo primary key kèm quan hệ, `find` không có `take` (hoặc `relationLoadStrategy: 'query'`) tránh được câu `DISTINCT`; đo trước khi đổi.
+
 ## 5. save, insert, update, delete
 
 | Method | Hành vi | Ghi chú |
 |---|---|---|
-| `save(entity)` | Có id thì `SELECT` rồi update, không thì insert | Chạy cascade, listener; nhiều query hơn |
+| `save(entity)` | Có id thì `SELECT` rồi update hoặc insert; không id thì insert | Chạy cascade, listener; nhiều query hơn |
 | `insert(obj)` | `INSERT` thẳng | Nhanh, không cascade quan hệ |
 | `update(criteria, patch)` | `UPDATE` thẳng | Không nạp entity, `@BeforeUpdate` không thấy entity đầy đủ |
 | `upsert(obj, ['isbn'])` | Insert hoặc update theo cột unique | |
 | `delete(criteria)` | `DELETE` | Không chạy `@BeforeRemove` |
 | `remove(entity)` | Xoá entity đã nạp | Chạy listener |
 | `softDelete(id)` | Set cột `@DeleteDateColumn` | |
+
+`save` phải biết trạng thái hiện tại trong database để quyết định ghi gì. Với entity có id:
+
+```text
+await books.save({ id: 7, title: 'Node 2' })
+  SELECT ... FROM book WHERE id IN (7)         -- nạp bản hiện có
+  → có dòng: so từng cột được truyền
+  START TRANSACTION
+  UPDATE book SET title = $1 WHERE id = $2     -- chỉ cột khác giá trị cũ
+  COMMIT
+  → không có dòng: INSERT thay vì UPDATE
+  → không cột nào khác: không có UPDATE
+```
+
+Hai hệ quả. `save` với id do client gửi có thể **tạo mới** khi bạn tưởng đang sửa, hoặc ghi đè bản ghi của người khác. Và giữa `SELECT` với `UPDATE`, request khác vẫn chen được vào: `save` không chống lost update ([bài 10](./10-transactions-migrations-n-plus-one.md#3-đồng-thời-lock)).
 
 ```ts
 const book = this.books.create({ title: 'Node', summary: '…', isbn: '9780000000001', authorId: 1 });
@@ -367,7 +414,7 @@ Migration: [bài 10](./10-transactions-migrations-n-plus-one.md#5-migration).
 | `onConflict()` | `orIgnore()`, `orUpdate()` |
 | `pessimistic_write_or_fail` | `pessimistic_write` + `onLocked: 'nowait'` |
 
-Quan hệ `ManyToOne`/`OneToOne` khai `nullable: false` nay được nạp bằng `INNER JOIN`: dữ liệu vi phạm ràng buộc sẽ biến mất khỏi kết quả. Cần Node 20+. Công cụ chuyển đổi:
+Quan hệ `ManyToOne`/`OneToOne` khai `nullable: false` nay được nạp bằng `INNER JOIN`: dữ liệu vi phạm constraint sẽ biến mất khỏi kết quả. Cần Node 20+. Công cụ chuyển đổi:
 
 ```bash
 npx @typeorm/codemod v1 src/ --dry
@@ -388,13 +435,13 @@ npx @typeorm/codemod v1 src/ --dry
 ## 9. Câu hỏi phỏng vấn
 
 > [!question]- TypeORM là gì, tích hợp vào Nest thế nào?
-> ORM ánh xạ class sang bảng. Cài `@nestjs/typeorm`, `forRoot` cấu hình kết nối, `forFeature` đăng ký entity, `@InjectRepository` tiêm repository.
+> ORM ánh xạ class sang bảng. Cài `@nestjs/typeorm`, `forRoot` cấu hình connection, `forFeature` đăng ký entity, `@InjectRepository` tiêm repository.
 
 > [!question]- save khác insert/update?
 > `save` có thể `SELECT` trước, chạy cascade và listener; `insert`/`update` là một câu SQL.
 
 > [!question]- cascade khác onDelete?
-> `cascade` do TypeORM thực hiện khi save/remove; `onDelete` là ràng buộc khoá ngoại trong database.
+> `cascade` do TypeORM thực hiện khi save/remove; `onDelete` là foreign key constraint trong database.
 
 ## Tham khảo
 

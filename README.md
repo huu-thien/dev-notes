@@ -7,7 +7,7 @@ Kho kiến thức lập trình, xem dạng website (`web/`) hoặc mở trực t
 | Thư mục trong `content/` | Nội dung |
 |---|---|
 | `01-fundamentals` | Cấu trúc dữ liệu & giải thuật, OOP, Git |
-| `02-languages` | JavaScript, TypeScript, Go, C# (.NET) |
+| `02-languages` | JavaScript, TypeScript, Go |
 | `03-frontend` | React, Next.js, Angular, CSS/HTML, state, RxJS, SEO |
 | `04-backend` | Node.js, NestJS, authentication, streams |
 | `05-database` | SQL, PostgreSQL, MongoDB, Redis |

@@ -8,6 +8,7 @@ status: done
 > [!summary] Tóm tắt
 > - `node:test` và `node:assert/strict` **stable**, không cần cài gì: `node --test`.
 > - Có sẵn `describe`, `it`, hook, mock function, **mock timers**, watch mode.
+> - Mỗi file test mặc định chạy trong process riêng. Test đạt hay rớt dựa trên exception và promise, nên quên `await` là test pass giả hoặc báo lỗi sai chỗ.
 > - Coverage (`--experimental-test-coverage`) và mock module (`mock.module`) vẫn còn experimental.
 > - Test HTTP bằng cách `listen(0)` rồi `fetch`, hoặc dùng Supertest.
 
@@ -46,6 +47,8 @@ node --test                 # tự tìm *.test.{js,mjs,cjs,ts,...} và thư mụ
 node --test --watch
 ```
 
+Một test **fail** khi function của nó throw, hoặc promise nó trả về bị reject. Không có gì khác: `assert` chỉ là function throw `AssertionError`. Exit code khác 0 khi có test fail, nhờ đó CI dừng lại. File `.ts` chạy bằng type stripping nên lỗi type **không** làm test fail; vẫn cần `tsc --noEmit`.
+
 ## 2. describe, hook, lọc test
 
 ```js
@@ -76,22 +79,22 @@ describe('Cart', () => {
 });
 ```
 
-Hook: `before`, `after`, `beforeEach`, `afterEach`. Đánh dấu `it.skip`, `it.todo`, `it.only` (chạy với `--test-only`). Lọc theo tên: `--test-name-pattern="cộng"`.
+Hook: `before`, `after` (một lần cho cả nhóm), `beforeEach`, `afterEach` (quanh từng test). `beforeEach` tạo `Cart` mới để test không phụ thuộc thứ tự: nếu dùng chung một `cart`, "bắt đầu rỗng" chỉ pass khi chạy đầu tiên. Đánh dấu `it.skip`, `it.todo`, `it.only` (chạy với `--test-only`). Lọc theo tên: `--test-name-pattern="cộng"`.
 
-Mỗi **file** test mặc định chạy trong một process riêng, nên global không rò giữa các file.
+Mỗi **file** test mặc định chạy trong một process riêng, nên global và module cache không rò giữa các file, và một file crash không kéo file khác. Đổi lại mỗi file phải khởi động Node và import lại. Trong cùng một file, các test chia sẻ mọi thứ.
 
 ## 3. Assert
 
 | Hàm | Dùng cho |
 |---|---|
 | `equal`, `strictEqual` | `Object.is` (ở bản `/strict`) |
-| `deepEqual` | So sâu object, mảng |
+| `deepEqual` | So sâu object, mảng (so cả prototype ở bản `/strict`) |
 | `partialDeepStrictEqual` | Chỉ so các field nêu ra |
 | `ok` | Truthy |
 | `throws`, `rejects` | Lỗi sync, async |
 | `match` | Regex |
 
-Luôn import từ `node:assert/strict`: bản thường dùng `==`.
+Luôn import từ `node:assert/strict`: bản thường dùng `==`, nên `equal(1, '1')` pass.
 
 ```js
 // assert.test.mjs
@@ -104,7 +107,11 @@ test('so sánh object', () => {
 });
 ```
 
+`assert.throws` nhận **function**, không phải kết quả gọi: `assert.throws(cart.add(-1))` ném lỗi trước khi assert được chạy. Nên nêu loại lỗi mong đợi, nếu không một `TypeError` do viết sai code cũng làm test pass.
+
 ## 4. Mock
+
+Mock thay một dependency bằng bản giả để test không gửi email thật, không chờ thật, và quan sát được code đã gọi gì.
 
 ```js
 // mock.test.mjs
@@ -143,6 +150,10 @@ test('mock timers', (t) => {
 
 Mock trên `t.mock` được khôi phục tự động, mock trên `mock` toàn cục phải `mock.restoreAll()`.
 
+**Mock timers** thay `setTimeout` và `Date` bằng đồng hồ giả bắt đầu từ 0; `tick` đẩy đồng hồ và chạy callback đến hạn ngay lập tức. Nó chỉ chạy callback, **không** chạy phần sau `await` bên trong đó: code dạng `await sleep(); await save()` cần nhường một nhịp (`await` một `setImmediate` không bị mock) trước khi assert.
+
+`t.mock.method` thay được property của object. Export của ES module là binding read-only nên không thay được theo cách này; `mock.module` (cần cờ `--experimental-test-module-mocks`) làm được nhưng còn experimental.
+
 Cách ít phụ thuộc công cụ nhất vẫn là **dependency injection**: truyền `mailer`, `repo`, `clock` vào như trên.
 
 ## 5. Test HTTP
@@ -175,7 +186,11 @@ test('GET /health', async () => {
 });
 ```
 
-Express với **Supertest**: `await request(app).get('/health').expect(200)`. Fastify: `app.inject()`.
+`listen(0)` để OS chọn cổng trống, các file chạy song song không đụng nhau. Test đi qua HTTP thật nên bắt được cả lỗi routing, header, serialize mà gọi thẳng handler không thấy. Express với **Supertest**: `await request(app).get('/health').expect(200)`. Fastify: `app.inject()`, không mở socket.
+
+File test **không tự kết thúc** nếu còn handle mở (server, pool DB, `setInterval`), vì process chỉ thoát khi event loop rỗng. Tìm thủ phạm bằng `process.getActiveResourcesInfo()`, sửa bằng cách đóng trong `after`; `--test-force-exit` chỉ che triệu chứng.
+
+Với database, test integration dùng database thật (container), mỗi test tự tạo dữ liệu riêng hoặc rollback transaction; file chạy song song mà dùng chung bảng sẽ fail ngẫu nhiên.
 
 ## 6. CLI hữu ích
 
@@ -183,11 +198,13 @@ Express với **Supertest**: `await request(app).get('/health').expect(200)`. Fa
 |---|---|
 | `--test-reporter=spec` / `dot` / `junit` / `lcov` | Định dạng kết quả |
 | `--experimental-test-coverage` | Coverage |
-| `--test-coverage-lines=80` | Ngưỡng tối thiểu |
+| `--test-coverage-lines=80` | Ngưỡng tối thiểu (%) |
 | `--test-concurrency=4` | Số file chạy song song |
 | `--test-shard=1/3` | Chia cho nhiều máy CI |
-| `--test-timeout=5000` | Giới hạn thời gian |
+| `--test-timeout=5000` | Giới hạn thời gian (ms) |
 | `--test-randomize` | Xáo thứ tự để phát hiện test phụ thuộc nhau |
+
+`--test-randomize` (từ 26.1) còn ở mức early development; in ra seed, chạy lại đúng thứ tự bằng `--test-random-seed=<seed>`. Coverage cho biết dòng nào **đã chạy**, không cho biết kết quả có được assert hay không.
 
 ## 7. Chọn công cụ
 
@@ -205,10 +222,11 @@ Tỉ lệ thường gặp: nhiều **unit test** cho logic, đủ **integration 
 | ❌ | ✅ |
 |---|---|
 | Quên `await` trước `assert.rejects` | `await assert.rejects(...)` |
+| Assert trong callback mà test đã kết thúc | Trả về promise, `await` event bằng `once` |
 | Test dùng chung state | Tạo mới trong `beforeEach` |
-| `sleep` chờ việc bất đồng bộ | Chờ sự kiện, mock timers |
+| `sleep` chờ việc bất đồng bộ | Chờ event, mock timers |
 | Cổng cố định | `listen(0)` |
-| Để server, kết nối DB mở | Đóng trong `after`, nếu không test treo |
+| Để server, DB connection mở | Đóng trong `after`, nếu không test treo |
 
 ## 9. Câu hỏi phỏng vấn
 
@@ -217,6 +235,9 @@ Tỉ lệ thường gặp: nhiều **unit test** cho logic, đủ **integration 
 
 > [!question]- Mock khác stub, spy?
 > Spy ghi lại lời gọi, stub thay giá trị trả về, mock thường gồm cả hai kèm kỳ vọng. `mock.fn` của Node làm được cả ba.
+
+> [!question]- Test pass ở máy mình, fail ngẫu nhiên trên CI?
+> Phụ thuộc thứ tự hoặc state chung, chờ bằng `sleep`, cổng cố định, phụ thuộc giờ thật hay mạng ngoài.
 
 ## Tham khảo
 

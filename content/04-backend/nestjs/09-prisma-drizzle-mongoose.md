@@ -11,7 +11,7 @@ status: done
 > - **Mongoose** (`9.x`): ODM cho MongoDB, schema + model.
 
 > [!warning] Prisma 8
-> Ngày 2026-12-22, tag `latest` của package `prisma` trên npm trỏ tới **8.0.0 release candidate** với CLI khác hẳn (không có `prisma migrate`/`prisma generate` như bản 7). Cài **ghim major**: `prisma@7`, `@prisma/client@7`.
+> Tra npm ngày 2026-12-24: tag `latest` của package `prisma` là **8.0.1** (phát hành 2026-12-22), còn `latest` của `@prisma/client` vẫn là **7.10.1**. Prisma 8 đổi lớn về CLI, config, package runtime và query API, và yêu cầu Node `^22.18`, `^24.11` hoặc `>=26`. Bài này **không** áp dụng cho Prisma 8. Cài **ghim major**: `prisma@7`, `@prisma/client@7`; nếu không, CLI và client lệch major.
 
 ## Mục lục
 
@@ -68,7 +68,7 @@ model Post {
 }
 ```
 
-URL kết nối cho CLI nằm trong file config (từ 7.10 tên mặc định là `prisma7.config.ts`, bản trước là `prisma.config.ts`):
+Connection URL cho CLI nằm trong file config (từ 7.10 tên mặc định là `prisma7.config.ts`, bản trước là `prisma.config.ts`):
 
 ```ts
 import 'dotenv/config';
@@ -89,25 +89,29 @@ npx prisma generate                  # sinh client (v7: chạy riêng)
 Prisma 7 **bắt buộc driver adapter**:
 
 ```ts
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnApplicationShutdown {
   constructor(config: ConfigService) {
     super({ adapter: new PrismaPg({ connectionString: config.getOrThrow<string>('DATABASE_URL') }) });
   }
   async onModuleInit() { await this.$connect(); }
-  async onModuleDestroy() { await this.$disconnect(); }
+  async onApplicationShutdown() { await this.$disconnect(); }   // sau khi server đã đóng
 }
 
 @Module({ providers: [PrismaService], exports: [PrismaService] })
 export class PrismaModule {}
 ```
 
+Connection pool do driver `pg` bên trong adapter quản lý, nên chỉnh kích thước và timeout ở options của `PrismaPg`, không ở tham số URL của Prisma cũ. Mỗi instance `PrismaService` là một pool: khai nó trong `providers` của nhiều module sẽ nhân số connection.
+
 ```ts
+import { Prisma } from '../generated/prisma/client.js';
+
 @Injectable()
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
@@ -132,6 +136,17 @@ export class UsersService {
   }
 }
 ```
+
+### Prisma sinh SQL gì
+
+Prisma không để bạn viết join: bạn mô tả hình dạng kết quả, client quyết định SQL. Với PostgreSQL có hai chiến lược. `relationLoadStrategy: 'join'` gộp thành một câu (`LATERAL JOIN`, dựng JSON trong database) nhưng vẫn là **Preview** ở Prisma 7, cần `previewFeatures = ["relationJoins"]`; khi bật thì `join` là mặc định. `'query'` gửi mỗi bảng một câu rồi ghép trong app, hình dạng là:
+
+```sql
+SELECT id, email FROM "User" ORDER BY id LIMIT $1;
+SELECT title, "authorId" FROM "Post" WHERE "authorId" IN ($1, $2, ...);
+```
+
+Số câu phụ thuộc số tầng quan hệ, không phụ thuộc số user, nên không phải N+1. Đừng đoán: bật `new PrismaClient({ adapter, log: ['query'] })` và đọc câu thật, vì `take` lồng trong quan hệ có thể được xử lý một phần ở phía app.
 
 ## 3. Drizzle
 
@@ -262,7 +277,7 @@ export class CatsService {
 ```
 
 - `lean()` trả object thường, nhẹ hơn nhiều so với document; dùng cho đọc.
-- `populate()` chạy thêm query cho mỗi đường dẫn (không phải mỗi document khi gọi trên danh sách). Gọi `populate` trong vòng lặp thì thành N+1.
+- `populate()` chạy thêm query cho mỗi đường dẫn (không phải mỗi document khi gọi trên danh sách): một `find` trên `cats`, rồi một `find` trên `owners` với `_id: { $in: [...] }`, ghép trong app. Gọi `populate` trong vòng lặp thì thành N+1.
 - Hook phải đăng ký **trước** khi model được compile:
 
 ```ts

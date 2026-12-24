@@ -9,6 +9,7 @@ status: done
 > - **Access token**: sống ngắn (5 đến 15 phút, một số hệ thống tới 1 giờ), gửi kèm mỗi request API.
 > - **Refresh token**: sống dài (vài ngày đến vài tuần), chỉ gửi tới endpoint refresh, **lưu ở server dạng hash** để thu hồi được.
 > - **Rotation**: mỗi refresh token dùng một lần. **Reuse detection**: token đã dùng xuất hiện lại thì thu hồi cả "family".
+> - Reuse detection không ngăn được lần dùng trộm đầu tiên; nó giới hạn thời gian kẻ trộm giữ được quyền.
 > - Client phải gộp các lần refresh đồng thời thành **một** (single-flight).
 
 ## Mục lục
@@ -22,6 +23,8 @@ status: done
 - [7. Câu hỏi phỏng vấn](#7-câu-hỏi-phỏng-vấn)
 
 ## 1. Vì sao cần hai token
+
+Một token duy nhất buộc bạn chọn giữa hai điều xấu. Sống ngắn thì user phải đăng nhập lại mỗi 15 phút. Sống dài mà verify không cần database thì token lộ dùng được nhiều tuần, không thu hồi được. Tách hai token cho phép đường đi thường xuyên thì rẻ (chỉ verify chữ ký), còn đường thu hồi (refresh) thì có trạng thái nhưng hiếm khi chạy: với hạn 15 phút, một user hoạt động liên tục chỉ chạm database cho việc này 4 lần mỗi giờ.
 
 | | Access token | Refresh token |
 |---|---|---|
@@ -52,9 +55,11 @@ sequenceDiagram
     API-->>C: 200
 ```
 
+Thu hồi refresh token (logout, khoá user) không chạm tới access token đã phát: AT2 vẫn được nhận đến `exp`. Thời hạn access token chính là độ trễ thu hồi bạn chấp nhận.
+
 ## 2. Rotation và reuse detection
 
-Khi refresh token bị sao chép, sẽ có hai bên cùng giữ nó. Với rotation, sớm muộn một bên sẽ trình ra token **đã dùng**. Server không biết ai là kẻ trộm, nên thu hồi **toàn bộ family** (mọi token sinh ra từ lần đăng nhập đó): cả hai phải đăng nhập lại.
+Refresh token là bearer token: ai cầm là dùng được, và server không phân biệt được bản gốc với bản sao. **Rotation** đổi token ở mỗi lần dùng, nên khi bị sao chép, hai bên cùng giữ một token chỉ dùng được một lần. Sớm muộn một bên sẽ trình ra token **đã dùng**. Server không biết ai là kẻ trộm, nên thu hồi **toàn bộ family** (mọi token sinh ra từ lần đăng nhập đó): cả hai phải đăng nhập lại.
 
 ```mermaid
 flowchart TD
@@ -67,7 +72,32 @@ flowchart TD
     U -- "Chưa" --> N["Đánh dấu đã dùng, phát token mới cùng family"]
 ```
 
-[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) yêu cầu refresh token của **public client** (SPA, mobile) phải được rotation hoặc **sender-constrained** (DPoP, mTLS).
+Bản ghi đã dùng phải được **giữ lại** (đến hết hạn của family). Nếu xoá ngay khi rotate thì token cũ quay lại chỉ là "không tìm thấy", server mất khả năng phát hiện.
+
+**Timeline A: kẻ trộm dùng trước**
+
+| Giờ | Sự kiện | RT1 | RT2 | RT3 |
+|---|---|---|---|---|
+| 09:00 | Nạn nhân đăng nhập | chưa dùng | | |
+| 09:05 | Kẻ trộm sao chép RT1 | chưa dùng | | |
+| 09:10 | Kẻ trộm refresh RT1, nhận RT2 | **đã dùng** | chưa dùng | |
+| 09:15 | Nạn nhân refresh RT1: **reuse** | thu hồi | thu hồi | |
+
+Kẻ trộm có quyền từ 09:10. Sau 09:15 RT2 chết, họ còn lại access token đến hết hạn.
+
+**Timeline B: nạn nhân dùng trước**
+
+| Giờ | Sự kiện | RT1 | RT2 |
+|---|---|---|---|
+| 09:05 | Kẻ trộm sao chép RT1 | chưa dùng | |
+| 09:10 | Nạn nhân refresh RT1, nhận RT2 | **đã dùng** | chưa dùng |
+| 09:20 | Kẻ trộm refresh RT1: **reuse** | thu hồi | thu hồi |
+
+Kẻ trộm không lấy được gì, nhưng nạn nhân bị đăng xuất.
+
+**Điểm mù**: việc phát hiện cần **cả hai** bên cùng trình token. Nếu ở timeline A nạn nhân đóng app và không quay lại, kẻ trộm cứ rotate tiếp RT2 → RT3 → … mà không ai biết. Vì vậy cần thêm **absolute lifetime** cho family (token mới không được gia hạn vượt hạn ban đầu) và **idle timeout** (không dùng một thời gian thì chết). Nếu kẻ trộm là malware đang nằm trên máy, nó lấy được token mới nhất liên tục và rotation gần như không giúp gì.
+
+[RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) yêu cầu refresh token của **public client** (SPA, mobile) phải được rotation hoặc **sender-constrained** (DPoP, mTLS). Với sender-constrained, request refresh phải kèm bằng chứng giữ private key, nên chuỗi token bị sao chép một mình là vô dụng.
 
 ## 3. Cài đặt server
 
@@ -89,7 +119,7 @@ db.exec(`CREATE TABLE refresh_tokens (
 
 const hash = (t: string) => createHash('sha256').update(t).digest('hex');
 
-function issue(userId: string, family = randomUUID(), expiresAt = Date.now() + TTL_MS) {
+function issue(userId: string, family: string = randomUUID(), expiresAt = Date.now() + TTL_MS) {
   const token = randomBytes(32).toString('base64url');
   db.prepare('INSERT INTO refresh_tokens (hash, family, user_id, expires_at) VALUES (?, ?, ?, ?)')
     .run(hash(token), family, userId, expiresAt);
@@ -102,20 +132,29 @@ function revokeFamily(family: string) {
 
 type Row = { family: string; user_id: string; expires_at: number; used_at: number | null; revoked: number };
 
-function rotate(token: string) {
+function rotate(token: string): { token?: string; error?: 'invalid' | 'reuse_detected' } {
   const row = db.prepare('SELECT * FROM refresh_tokens WHERE hash = ?').get(hash(token)) as Row | undefined;
   if (!row || row.revoked || row.expires_at <= Date.now()) return { error: 'invalid' };
 
-  // UPDATE có điều kiện: chỉ một request giành được token, kể cả khi chạy song song
-  const claimed = db
-    .prepare('UPDATE refresh_tokens SET used_at = ? WHERE hash = ? AND used_at IS NULL')
-    .run(Date.now(), hash(token)).changes;
-  if (claimed === 0) {
-    revokeFamily(row.family);
-    return { error: 'reuse_detected' };
+  db.exec('BEGIN IMMEDIATE'); // đánh dấu cũ và tạo mới: cùng thành công hoặc cùng huỷ
+  try {
+    // UPDATE có điều kiện: chỉ một request giành được token, kể cả khi chạy song song
+    const claimed = db
+      .prepare('UPDATE refresh_tokens SET used_at = ? WHERE hash = ? AND used_at IS NULL')
+      .run(Date.now(), hash(token)).changes;
+    if (claimed === 0) {
+      revokeFamily(row.family);
+      db.exec('COMMIT');
+      return { error: 'reuse_detected' };
+    }
+    // giữ nguyên expires_at: family có tuổi thọ tuyệt đối, không gia hạn mãi
+    const next = issue(row.user_id, row.family, row.expires_at);
+    db.exec('COMMIT');
+    return { token: next };
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
   }
-  // giữ nguyên expires_at: family có tuổi thọ tuyệt đối, không gia hạn mãi
-  return { token: issue(row.user_id, row.family, row.expires_at) };
 }
 
 const rt1 = issue('u1');
@@ -128,12 +167,25 @@ console.log(rotate('garbage').error); // invalid
 
 Dòng thứ ba: `rt2` vốn chưa dùng nhưng cũng chết vì cùng family.
 
+Hai chi tiết quyết định tính đúng đắn:
+
+- **Không** viết `if (row.used_at === null) { ... UPDATE ... }`. Hai request song song đều đọc thấy `null` rồi cùng phát token, family tách làm hai nhánh mà không ai bị phát hiện. Điều kiện `used_at IS NULL` nằm trong `UPDATE` khiến database tuần tự hoá: một request nhận `changes = 1`, request kia nhận `0`.
+- Thiếu transaction, process chết giữa `UPDATE` và `INSERT` để lại token cũ đã dùng mà không có token mới; lần thử lại của client bị coi là reuse.
+
 Những điểm cần nhớ khi đưa vào production:
 
-- Rotate trong **một transaction** (đánh dấu cũ và tạo mới).
-- **Grace period**: mạng chập chờn làm client mất response rồi gửi lại token cũ. Một số hệ thống cho phép dùng lại trong vài giây. Đây là đánh đổi: nới càng rộng càng yếu.
+- **Grace period**: mạng chập chờn làm client mất response rồi gửi lại token cũ. Server đã rotate, client chưa biết:
+
+| Bước | Client giữ | Server |
+|---|---|---|
+| Gửi refresh(RT1) | RT1 | RT1 đã dùng, phát RT2 |
+| Response mất trên đường | RT1 | RT2 chưa ai nhận |
+| Gửi lại RT1 | RT1 | Không có grace: reuse, đăng xuất |
+
+  Một số hệ thống cho phép dùng lại trong vài giây, phát thêm token trong cùng family (vì chỉ lưu hash nên không trả lại RT2 cũ được). Đây là đánh đổi: nới càng rộng càng yếu, kẻ trộm dùng lại trong cửa sổ đó không bị phát hiện.
 - Thu hồi family khi logout, đổi mật khẩu, user bị khoá.
-- Dọn bản ghi hết hạn định kỳ.
+- Dọn bản ghi **hết hạn** định kỳ (không dọn bản ghi đã dùng mà còn hạn).
+- Log sự kiện reuse kèm `userId`, `family`, IP, User-Agent. Reuse tăng đột biến thường là bug client (refresh song song) hơn là bị tấn công; đối chiếu hai lần gọi cách nhau bao lâu và có cùng IP/User-Agent không.
 
 Trong NestJS 12, `TokenService` của `@nestjs/authentication` đã làm: refresh token opaque lưu dạng hash, dùng một lần, gặp token đã dùng thì thu hồi family, lỗi trả `401`.
 
@@ -186,6 +238,8 @@ console.log(await request()); // 200
 console.log(refreshCalls); // 2
 ```
 
+Diễn biến với 10 request: cả 10 gửi `expired`, cả 10 nhận `401`. Request đầu tiên xử lý `401` thấy `refreshPromise` là `null` nên tạo nó; 9 request sau nhận lại đúng promise đó vì JavaScript chạy một thread, không ai chen giữa phép kiểm tra và phép gán của `??=`. Phép so `accessToken === sentWith` xử lý request có `401` về **muộn**, sau khi promise đã bị xoá: token đã đổi nên chỉ cần gửi lại.
+
 ### Với axios interceptor
 
 ```ts
@@ -195,7 +249,7 @@ const api = axios.create({ baseURL: '/api' });
 const auth = axios.create({ baseURL: '/api' }); // instance riêng, KHÔNG có interceptor này
 
 let accessToken: string | null = null; // giữ trong bộ nhớ
-let refreshing: Promise<string> | null = null;
+let refreshing: Promise<unknown> | null = null;
 
 api.interceptors.request.use((config) => {
   if (accessToken) config.headers.Authorization = `Bearer ${accessToken}`;
@@ -208,12 +262,18 @@ api.interceptors.response.use(undefined, async (error: AxiosError<{ code?: strin
   if (!config || !expired || config._retried) throw error;
   config._retried = true;
 
+  // 401 của một request gửi bằng token cũ: token đã được làm mới thì chỉ gửi lại
+  if (accessToken && config.headers.Authorization !== `Bearer ${accessToken}`) return api(config);
+
   refreshing ??= auth
     .post<{ accessToken: string }>('/auth/refresh') // refresh token đi trong cookie HttpOnly
     .then((res) => (accessToken = res.data.accessToken))
-    .catch((refreshError) => {
-      accessToken = null; // refresh hỏng: kết thúc phiên
-      window.location.assign('/login');
+    .catch((refreshError: AxiosError) => {
+      // chỉ kết thúc phiên khi server từ chối; lỗi mạng hay 5xx thì giữ nguyên
+      if (refreshError.response?.status === 401) {
+        accessToken = null;
+        window.location.assign('/login');
+      }
       throw refreshError;
     })
     .finally(() => (refreshing = null));
@@ -223,9 +283,16 @@ api.interceptors.response.use(undefined, async (error: AxiosError<{ code?: strin
 });
 ```
 
-Chú ý header nằm ở `config.headers.Authorization` (không phải `config.Authorization`), và phải **`return`** lời gọi lại để caller nhận được kết quả.
+Chú ý header nằm ở `config.headers.Authorization` (không phải `config.Authorization`), và phải **`return`** lời gọi lại để caller nhận được kết quả. Server phải trả mã `ACCESS_TOKEN_EXPIRED` riêng cho token hết hạn; `401` vì chữ ký sai hay user bị khoá thì refresh không giải quyết được. Khi trang vừa tải lại, `accessToken` là `null`, nên app cần gọi refresh một lần lúc khởi động.
 
-**Nhiều tab** cùng refresh cũng gây reuse: dùng [Web Locks API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) (`navigator.locks.request`) để chỉ một tab refresh, rồi chia sẻ kết quả qua `BroadcastChannel`. Với mô hình [BFF](06-token-storage-csrf-xss.md#3-bff-backend-for-frontend), việc này nằm ở server.
+**Nhiều tab** cùng refresh cũng gây reuse, vì mỗi tab có biến `refreshing` riêng nhưng dùng chung cookie. Dùng [Web Locks API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) để các tab refresh lần lượt:
+
+```ts
+const refreshAcrossTabs = () =>
+  navigator.locks.request('auth-refresh', () => auth.post<{ accessToken: string }>('/auth/refresh'));
+```
+
+Tab B chờ tab A nhả lock, lúc đó browser đã lưu cookie RT2, nên B trình RT2 (hợp lệ) chứ không phải RT1. Muốn bớt số lần rotate thì chia sẻ access token mới qua `BroadcastChannel`. Với mô hình [BFF](06-token-storage-csrf-xss.md#3-bff-backend-for-frontend), việc này nằm ở server, và nhiều instance BFF cần lock phân tán theo session.
 
 ## 5. Phía server: endpoint refresh trong NestJS
 
@@ -241,13 +308,14 @@ async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     httpOnly: true,
     secure: true,
     sameSite: 'strict',
-    path: '/auth', // chỉ gửi tới endpoint auth
+    path: '/api/auth', // chỉ gửi tới endpoint auth
+    maxAge: result.expiresInMs, // thời gian còn lại của family
   });
   return { accessToken: result.accessToken };
 }
 ```
 
-`req.cookies` cần middleware `cookie-parser`. Endpoint dùng cookie nên phải [chống CSRF](06-token-storage-csrf-xss.md#4-csrf).
+`this.tokens` là service của bạn, bọc hàm `rotate` ở mục 3 và ký access token. `req.cookies` cần middleware `cookie-parser`, và phải trả `401` sớm khi không có cookie. `path` phải khớp đường dẫn **browser nhìn thấy**: ở đây client gọi `/api/auth/refresh`, đặt `path: '/auth'` thì browser không bao giờ gửi cookie. Endpoint dùng cookie nên phải [chống CSRF](06-token-storage-csrf-xss.md#4-csrf).
 
 ## 6. Lỗi thường gặp
 
@@ -265,7 +333,7 @@ async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
 > Lưu promise refresh dùng chung: request đầu tạo, các request sau `await` cùng promise, xong thì đặt lại `null`, mỗi request chỉ retry một lần.
 
 > [!question]- Reuse detection giải quyết điều gì?
-> Phát hiện refresh token bị sao chép: token dùng một lần mà xuất hiện hai lần thì chắc chắn có hai nơi giữ (hoặc client gửi lại), server huỷ cả family.
+> Phát hiện refresh token bị sao chép: token dùng một lần mà xuất hiện hai lần thì có hai nơi giữ (hoặc client gửi lại), server huỷ cả family.
 
 > [!question]- Refresh token cũng bị lộ thì sao?
 > Rotation giới hạn thời gian khai thác và giúp phát hiện. Muốn chặn dùng token lấy trộm thì dùng sender-constrained token (DPoP, mTLS).

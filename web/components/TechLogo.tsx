@@ -3,7 +3,6 @@ import type { CSSProperties } from 'react';
 /** Logo và màu thương hiệu theo thư mục ghi chú. Không ghi màu: logo đen trắng, lấy theo màu chữ. */
 const LOGOS: Record<string, [file: string, color?: string]> = {
   git: ['git', '#f03c2e'],
-  csharp: ['csharp', '#512bd4'],
   go: ['go', '#00a0c8'],
   javascript: ['javascript', '#d9b300'],
   typescript: ['typescript', '#3178c6'],

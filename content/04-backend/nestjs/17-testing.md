@@ -42,6 +42,14 @@ describe('UsersService', () => {
 
 Jest: thay `vi` bằng `jest`, còn lại gần như giống.
 
+`as unknown as` tắt type check của mock: đổi tên method trên repository thật thì test vẫn xanh nếu mock giữ tên cũ. Chạy `tsc` cả trên file test, và để integration test bắt phần lắp ghép.
+
+| Loại | Phát hiện được | Không phát hiện được |
+|---|---|---|
+| Unit | Nhánh logic, lỗi nghiệp vụ | DI sai, pipe/guard, SQL |
+| Integration | SQL, constraint, transaction | Routing, serialization HTTP |
+| E2E | Lắp ghép toàn pipeline | Khó chỉ ra chính xác chỗ hỏng |
+
 ## 2. Testing module
 
 ```ts
@@ -56,6 +64,8 @@ const moduleRef = await Test.createTestingModule({
 const service = moduleRef.get(UsersService);
 ```
 
+`createTestingModule` nhận cùng cấu trúc như `@Module`; `compile()` chạy **DI container thật**: đọc kiểu tham số constructor, tìm provider theo token, khởi tạo theo thứ tự dependency. Vì thế nó bắt được lỗi "Nest can't resolve dependencies" mà `new` thủ công bỏ qua. `compile()` không tạo HTTP server; lifecycle hook `onModuleInit` chỉ chạy khi gọi `moduleRef.init()` hoặc `app.init()`.
+
 Token theo thư viện:
 
 | Thư viện | Hàm lấy token |
@@ -65,7 +75,7 @@ Token theo thư viện:
 | BullMQ | `getQueueToken('email')` |
 | Cache | `CACHE_MANAGER` |
 
-Tự mock mọi dependency còn lại:
+Tự mock mọi dependency còn lại (`useMocker` chỉ được hỏi khi container không tìm thấy token):
 
 ```ts
 const moduleRef = await Test.createTestingModule({ controllers: [CatsController] })
@@ -99,7 +109,7 @@ describe('Cats (e2e)', () => {
     await app.close();
   });
 
-  it('GET /cats/abc trả 400', async () => {
+  it('GET /cats/abc trả 400', async () => {      // route dùng ParseIntPipe
     await request(app.getHttpServer()).get('/cats/abc').expect(400);
   });
 
@@ -110,11 +120,21 @@ describe('Cats (e2e)', () => {
 });
 ```
 
-Nên tách cấu hình của `main.ts` thành `setupApp(app)` dùng chung cho cả test.
+`app.init()` dựng route và chạy lifecycle hook nhưng không mở cổng; Supertest nhận `http.Server` và tự listen trên cổng tạm. Request đi qua đúng middleware → guard → interceptor → pipe → handler → filter như thật.
 
-Có `overrideGuard`, `overridePipe`, `overrideInterceptor`, `overrideFilter`, `overrideModule`. Guard đăng ký bằng `APP_GUARD` muốn override được thì khai `{ provide: APP_GUARD, useExisting: AuthGuard }` kèm `AuthGuard` trong providers, rồi `overrideProvider(AuthGuard)`.
+Vì `main.ts` không chạy, mọi `useGlobalPipes`, global prefix, versioning, body limit đặt ở đó đều thiếu. Tách thành `setupApp(app)` dùng chung cho `main.ts` và test, nếu không test xanh trong khi production hành xử khác.
+
+### Override
+
+Có `overrideProvider`, `overrideGuard`, `overridePipe`, `overrideInterceptor`, `overrideFilter`, `overrideModule`. Ba điểm hay làm override "không có tác dụng":
+
+- Guard đăng ký bằng `{ provide: APP_GUARD, useClass: AuthGuard }` không override được theo class. Khai `{ provide: APP_GUARD, useExisting: AuthGuard }` kèm `AuthGuard` trong providers, rồi `overrideProvider(AuthGuard)`.
+- `overrideGuard` thay guard gắn bằng `@UseGuards()`.
+- `overrideModule` so khớp theo **reference**: dynamic module phải truyền đúng object đã import, gọi lại `register()` tạo object khác.
 
 Với Fastify: `await app.getHttpAdapter().getInstance().ready()` trước khi gọi, hoặc dùng `app.inject()`.
+
+Gateway và message handler cũng test được qua transport thật: `moduleRef.createNestMicroservice({ transport: Transport.TCP, options: { port: 0 } })`, đọc cổng từ `app.unwrap<Server>().address()`, rồi gửi bằng client. Gọi thẳng method của controller không kiểm tra được pattern.
 
 ## 4. Integration với database
 
@@ -125,7 +145,7 @@ let container: StartedPostgreSqlContainer;
 
 beforeAll(async () => {
   container = await new PostgreSqlContainer('postgres:18-alpine').start();
-  process.env.DATABASE_URL = container.getConnectionUri();
+  process.env.DATABASE_URL = container.getConnectionUri(); // TRƯỚC khi compile module
   // áp migration, rồi tạo testing module
 }, 60_000);
 
@@ -136,9 +156,15 @@ afterEach(async () => {
 afterAll(async () => { await container.stop(); });
 ```
 
+- Áp **migration** thật thay vì `synchronize`, để migration cũng được test.
+- Rollback một transaction sau mỗi test nhanh hơn truncate, nhưng không dùng được khi code tự mở transaction trên connection khác hoặc cần thấy hành vi commit.
+- Vitest chạy các file song song: mỗi file cần database/schema riêng hoặc tắt song song, nếu không chúng xoá dữ liệu của nhau.
+
 ❌ Test trên SQLite cho app chạy PostgreSQL: khác kiểu dữ liệu, lock, cú pháp.
 
 ## 5. Guard, pipe, request-scoped
+
+Guard chỉ là class có `canActivate`, test bằng một `ExecutionContext` giả:
 
 ```ts
 const reflector = { getAllAndOverride: () => ['admin'] } as unknown as Reflector;
@@ -151,7 +177,9 @@ const context = {
 expect(new RolesGuard(reflector).canActivate(context)).toBe(false);
 ```
 
-Provider request/transient lấy bằng `resolve()`:
+Test này không chứng minh guard được **gắn** vào route; cần thêm một e2e gọi route bằng user thường và chờ `403`.
+
+Provider request/transient không lấy được bằng `get()`, phải `resolve()`. Mỗi `resolve()` không kèm context id tạo một sub-tree mới, nên để test nhìn thấy đúng instance mà request dùng:
 
 ```ts
 const contextId = ContextIdFactory.create();
@@ -163,6 +191,7 @@ const service = await moduleRef.resolve(TenantService, contextId);
 
 ```ts
 // vitest.config.ts
+import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -171,22 +200,23 @@ export default defineConfig({
     root: './',
     include: ['**/*.spec.ts'],
   },
+  plugins: [swc.vite({ module: { type: 'es6' } })],
 });
 ```
 
 > [!warning] Decorator metadata
-> DI cần `emitDecoratorMetadata`. Transformer của Vite bản cũ (esbuild) không sinh metadata nên phải dùng `unplugin-swc`. Khi `inject` trong test trả `undefined`, hãy kiểm tra bước transform trước tiên.
+> DI đọc `design:paramtypes`, do bước transform sinh ra khi bật `emitDecoratorMetadata`. esbuild không sinh metadata này nên docs Nest cấu hình `unplugin-swc`. Dấu hiệu: dependency inject bằng kiểu class là `undefined` hoặc Nest không resolve được trong test, trong khi app build vẫn chạy.
 
-Chạy: `npm test`, `npm run test:e2e`, `npm run test:cov`. Jest chỉ nạp được package ESM của NestJS 12 trên Node 24.9+.
+E2E thường có file config riêng (`include: ['**/*.e2e-spec.ts']`). Chạy: `npm test`, `npm run test:e2e`, `npm run test:cov`. Jest chỉ nạp được package ESM của NestJS 12 trên Node 24.9+.
 
 ## 7. Lỗi thường gặp và câu hỏi phỏng vấn
 
 | ❌ | ✅ |
 |---|---|
 | Test chỉ kiểm tra mock được gọi | Kiểm tra kết quả và hành vi |
-| Quên `app.close()` | Test treo vì kết nối còn mở |
+| Quên `app.close()` | Test treo vì kết nối DB, Redis, timer còn mở |
 | E2E thiếu pipe/prefix của `main.ts` | Hàm `setupApp` dùng chung |
-| Test phụ thuộc thứ tự | Dọn dữ liệu sau mỗi test |
+| Test phụ thuộc thứ tự | Dọn dữ liệu sau mỗi test, reset mock (`vi.clearAllMocks()`) |
 | Gọi dịch vụ ngoài thật | Override provider, hoặc fake server |
 
 > [!question]- Nest hỗ trợ testing thế nào?
@@ -200,7 +230,7 @@ Chạy: `npm test`, `npm run test:e2e`, `npm run test:cov`. Jest chỉ nạp đ�
 
 ## Tham khảo
 
-- [NestJS: Testing](https://docs.nestjs.com/fundamentals/testing)
+- [NestJS: Testing](https://docs.nestjs.com/fundamentals/unit-testing) · [SWC và Vitest](https://docs.nestjs.com/recipes/swc#vitest)
 - [Vitest](https://vitest.dev/) · [Jest](https://jestjs.io/) · [Supertest](https://github.com/forwardemail/supertest) · [Testcontainers](https://node.testcontainers.org/)
 
 ---

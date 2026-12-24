@@ -9,7 +9,7 @@ status: done
 > - Giới hạn số request theo **key** (user, API key, IP) để chống lạm dụng, bảo vệ tài nguyên, chia công bằng.
 > - **Token bucket** cho phép burst có kiểm soát, là lựa chọn phổ biến.
 > - Vượt giới hạn trả `429` kèm `Retry-After`.
-> - Nhiều instance thì bộ đếm phải nằm ở kho chung (Redis) hoặc ở gateway.
+> - Nhiều instance thì counter phải nằm ở store chung (Redis) hoặc ở gateway.
 
 ## Mục lục
 
@@ -24,13 +24,15 @@ status: done
 
 ## 1. Các thuật toán
 
-| Thuật toán | Cách làm | Ưu | Nhược |
+Server có công suất hữu hạn: connection pool, CPU, hạn mức gọi dịch vụ ngoài. Không giới hạn thì một client viết vòng lặp retry lỗi có thể chiếm hết, và mọi người khác cùng chậm. Rate limiter trả lời một câu hỏi cho mỗi request: "key này còn được phép không?", và các thuật toán khác nhau ở **state nó nhớ**.
+
+| Thuật toán | State mỗi key | Ưu | Nhược |
 |---|---|---|---|
-| **Fixed window** | Đếm trong mỗi khung cố định (mỗi phút) | Rất đơn giản | Burst gấp đôi ở ranh giới hai khung |
-| **Sliding log** | Lưu timestamp từng request | Chính xác | Tốn bộ nhớ |
-| **Sliding window counter** | Nội suy giữa khung trước và khung hiện tại | Gần chính xác, nhẹ | Xấp xỉ |
-| **Token bucket** | Token nạp đều, mỗi request tiêu token | Cho burst, trung bình ổn định | Cần chọn hai tham số |
-| **Leaky bucket** | Hàng đợi xả đều | Đầu ra mượt | Tăng latency, hàng đợi đầy thì bỏ |
+| **Fixed window** | 1 counter cho khung hiện tại | Rất đơn giản | Burst gấp đôi ở ranh giới hai khung |
+| **Sliding log** | Timestamp của từng request đã nhận | Chính xác | Tốn memory theo hạn mức |
+| **Sliding window counter** | 2 counter (khung trước, khung hiện tại) | Gần chính xác, nhẹ | Xấp xỉ |
+| **Token bucket** | Số token và lần cập nhật cuối | Cho burst, trung bình ổn định | Cần chọn hai tham số |
+| **Leaky bucket** | Queue xả đều | Đầu ra mượt | Tăng latency, queue đầy thì bỏ |
 
 ```mermaid
 flowchart LR
@@ -40,9 +42,34 @@ flowchart LR
     B -- "hết token" --> NO["429"]
 ```
 
+### Trace cùng một chuỗi request
+
+Hạn mức "5 request mỗi 10 giây". Token bucket: `capacity = 5`, nạp `0,5` token/giây. Cùng một chuỗi thời điểm, đi ngang qua ranh giới khung ở giây 10:
+
+| t (giây) | Fixed window | Sliding log | Sliding window counter (ước lượng) | Token bucket (trước → sau) |
+|---|---|---|---|---|
+| 8 | ✅ 1 | ✅ | ✅ 0 | ✅ 5,00 → 4,00 |
+| 8,5 | ✅ 2 | ✅ | ✅ 1 | ✅ 4,25 → 3,25 |
+| 9 | ✅ 3 | ✅ | ✅ 2 | ✅ 3,50 → 2,50 |
+| 9,5 | ✅ 4 | ✅ | ✅ 3 | ✅ 2,75 → 1,75 |
+| 9,8 | ✅ 5 | ✅ | ✅ 4 | ✅ 1,90 → 0,90 |
+| 10,1 | ✅ 1 (khung mới) | ❌ | ✅ 4,95 | ✅ 1,05 → 0,05 |
+| 10,5 | ✅ 2 | ❌ | ❌ 5,75 | ❌ 0,25 |
+| 11 | ✅ 3 | ❌ | ❌ 5,50 | ❌ 0,50 |
+| 11,5 | ✅ 4 | ❌ | ❌ 5,25 | ❌ 0,75 |
+| 12 | ✅ 5 | ❌ | ❌ 5,00 | ✅ 1,00 → 0,00 |
+| 16 | ❌ (đủ 5) | ❌ | ✅ 3,00 | ✅ 2,00 → 1,00 |
+
+Đọc kết quả:
+
+- **Fixed window** cho qua 10 request trong 4 giây (8 → 12), gấp đôi ý định, rồi lại chặn ở giây 16. Counter reset về 0 ở giây 10 nên nó quên 5 request vừa xảy ra.
+- **Sliding log** nhìn đúng 10 giây gần nhất: tới giây 16 vẫn thấy đủ 5 request (8 → 9,8) nên chặn. Request ở giây 8 chỉ rời cửa sổ ở giây 18.
+- **Sliding window counter** ước lượng `trước × phần còn chồng + hiện tại`. Ở giây 10,5: `5 × 0,95 + 1 = 5,75 ≥ 5`, chặn. Nó giả định request của khung trước phân bố đều; ở đây chúng dồn cuối khung nên ước lượng thấp hơn thực tế, và giây 16 được cho qua trong khi sliding log chặn.
+- **Token bucket** cho dùng phần tích luỹ, sau đó ép về đúng tốc độ nạp: mỗi 2 giây một request. Ở giây 10,5 còn 0,25 token, cần thêm `(1 − 0,25) / 0,5 = 1,5` giây, chính là giá trị cho `Retry-After`.
+
 ## 2. Token bucket chạy được
 
-Đồng hồ được truyền vào để test tất định.
+Không cần timer nạp token: chỉ lưu `tokens` và thời điểm cập nhật, rồi **tính bù** khi request đến (lazy refill). Đồng hồ được truyền vào để test deterministic.
 
 ```ts
 // run: token-bucket.ts
@@ -73,13 +100,19 @@ clock = 2000; // 2 giây sau: nạp 2 token
 console.log([1, 2, 3].map(() => limit('u1').ok).join()); // true,true,false
 ```
 
-Phân tán bằng Redis: đọc, tính, ghi phải **nguyên tử** (Lua script hoặc Redis Functions). Fixed window đơn giản:
+`Math.min(capacity, ...)` là chỗ quyết định burst: client im lặng một giờ cũng chỉ tích được `capacity` token. `capacity` là burst tối đa, `refillPerSec` là tốc độ trung bình dài hạn.
+
+### Phân tán bằng Redis
+
+Với nhiều instance, state phải ở store chung, và đọc, tính, ghi phải **atomic**. Nếu không, hai instance cùng đọc `tokens = 1`, cùng cho qua, cùng ghi `0`: hạn mức bị vượt đúng lúc tải cao. Lua script hoặc Redis Functions chạy trọn vẹn không bị lệnh khác chen vào. Fixed window đơn giản:
 
 ```ts
 const n = await redis.incr(key);
 if (n === 1) await redis.expire(key, 60); // nên gộp vào Lua: chết giữa hai lệnh thì key không bao giờ hết hạn
 if (n > 100) throw new HttpException('Too Many Requests', 429);
 ```
+
+`INCR` tự nó atomic nên counter đúng. Lỗ hổng nằm giữa `INCR` và `EXPIRE`: process chết ở đó thì key không có TTL, counter chỉ tăng và user bị chặn vĩnh viễn.
 
 ## 3. Giới hạn ở đâu, theo key nào
 
@@ -95,7 +128,20 @@ if (n > 100) throw new HttpException('Too Many Requests', 429);
 | User ID, API key | Công bằng nhất sau khi xác thực |
 | Endpoint | Đăng nhập, OTP, quên mật khẩu cần giới hạn chặt riêng, theo cả IP và tài khoản |
 
-Ngoài số request còn nên giới hạn **đồng thời** (concurrency), kích thước body, `limit` phân trang, độ phức tạp query GraphQL. Khi quá tải toàn hệ thống, bỏ tải sớm bằng `503` (load shedding).
+Ngoài số request còn nên giới hạn **đồng thời** (concurrency), kích thước body, `limit` pagination, độ phức tạp query GraphQL. Khi quá tải toàn hệ thống, bỏ tải sớm bằng `503` (load shedding).
+
+### Lấy IP đúng khi đứng sau proxy
+
+Proxy **nối thêm** địa chỉ nó nhìn thấy vào cuối `X-Forwarded-For`, phần đứng trước là do client gửi và giả được:
+
+```text
+Client 198.51.100.7 gửi sẵn:       X-Forwarded-For: 1.2.3.4
+Qua proxy của bạn (10.0.0.5), app nhận:
+                                   X-Forwarded-For: 1.2.3.4, 198.51.100.7
+TCP connection tới app đến từ:     10.0.0.5
+```
+
+App phải đọc từ **phải sang trái**, bỏ qua các địa chỉ proxy tin cậy, lấy địa chỉ đầu tiên không tin cậy: `198.51.100.7`. Lấy phần tử trái nhất là cho kẻ tấn công chọn key tuỳ ý, mỗi request một IP mới.
 
 ## 4. Header trả cho client
 
@@ -116,7 +162,7 @@ RateLimit: "burst";a=50;w=30
 
 `q` là hạn mức, `w` là cửa sổ (giây), `a` là phần còn dùng được. Có `Retry-After` thì nó được ưu tiên.
 
-Phía client: chờ theo `Retry-After`, backoff có jitter, xem [Resilience](../general/07-resilience.md).
+Phía client: chờ theo `Retry-After`, backoff có jitter, xem [Resilience](../general/07-resilience.md). Nếu 1000 client cùng bị chặn và cùng chờ đúng 30 giây, chúng lại đổ về cùng một lúc; jitter rải chúng ra.
 
 ## 5. NestJS Throttler
 
@@ -139,6 +185,8 @@ import { ThrottlerGuard, ThrottlerModule, minutes, seconds } from '@nestjs/throt
 export class AppModule {}
 ```
 
+Request phải qua được **cả hai**: `short` chặn burst trong một giây, `long` chặn việc gọi đều đặn quá nhiều.
+
 ```ts
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 
@@ -151,12 +199,12 @@ login() {}
 health() {}
 ```
 
-- Kho mặc định nằm trong **bộ nhớ từng instance**. Chạy 4 instance thì giới hạn thực tế gấp tới 4 lần. Cung cấp `storage` dùng chung (ví dụ package cộng đồng `@nest-lab/throttler-storage-redis`).
-- Đứng sau proxy phải cấu hình trust proxy, nếu không mọi client chung một IP: `app.set('trust proxy', 'loopback')` (khai báo địa chỉ proxy tin cậy).
+- Store mặc định nằm trong **memory của từng instance**. Chạy 4 instance thì giới hạn thực tế gấp tới 4 lần. Cung cấp `storage` dùng chung (ví dụ package cộng đồng `@nest-lab/throttler-storage-redis`).
+- Đứng sau proxy phải cấu hình trust proxy, nếu không mọi client chung một IP (IP của proxy): `app.set('trust proxy', 'loopback')` (khai báo địa chỉ proxy tin cậy).
 
 ## 6. Sliding window và giới hạn đồng thời
 
-**Sliding window counter** ước lượng số request trong cửa sổ trượt từ hai bộ đếm cố định:
+**Sliding window counter** ước lượng số request trong cửa sổ trượt từ hai counter cố định:
 
 ```ts
 // run: sliding-window.ts
@@ -183,9 +231,9 @@ console.log(burst(1000)); // 0
 console.log(burst(1500)); // 5
 ```
 
-So với fixed window, ngay đầu cửa sổ mới (giây thứ 1) không được thêm 10 request nữa.
+So với fixed window, ngay đầu cửa sổ mới (giây thứ 1) không được thêm 10 request nữa. Ở 1500 ms, khung trước còn chồng 50% nên được tính như 5 request, còn chỗ cho 5.
 
-**Token bucket nguyên tử trong Redis** (Lua chạy không bị chen ngang):
+**Token bucket atomic trong Redis** (Lua chạy không bị chen ngang):
 
 ```lua
 -- KEYS[1] = bucket, ARGV = capacity, refill_per_sec
@@ -203,9 +251,9 @@ redis.call('EXPIRE', KEYS[1], math.ceil(capacity / rate) + 1)
 return allowed
 ```
 
-Dùng đồng hồ của Redis để các instance không lệch giờ nhau.
+Dùng đồng hồ của Redis để các instance không lệch giờ nhau. TTL bằng thời gian nạp đầy: key hết hạn tương đương bucket đầy, nên xoá không làm sai kết quả.
 
-**Giới hạn đồng thời** chặn số việc đang chạy, hợp với tác vụ nặng (xuất báo cáo, gọi AI):
+**Giới hạn đồng thời** chặn số việc đang chạy, hợp với tác vụ nặng (xuất báo cáo, gọi AI). Rate limit không thay được: 10 request/giây mà mỗi cái chạy 60 giây thì sau một phút có 600 việc đang chạy.
 
 ```ts
 // run: concurrency-limit.ts
@@ -242,20 +290,22 @@ server {
 }
 ```
 
+`limit_req` dùng leaky bucket. `rate=10r/s` nghĩa là một request mỗi 100 ms, không phải "10 cái bất kỳ trong một giây". `burst=20 nodelay` cho 21 request đến cùng lúc đi thẳng (1 theo rate + 20 burst), cái thứ 22 bị từ chối, sau đó cứ 100 ms mở lại một chỗ. Bỏ `nodelay` thì 20 request dư được xếp queue và thả ra cách nhau 100 ms.
+
 ## 7. Lỗi thường gặp
 
 ❌ Tin `X-Forwarded-For` bất kỳ: đổi header là có hạn mức mới. ✅ Chỉ tin proxy của mình.
 
-❌ Đếm trong `Map` khi chạy nhiều instance. ✅ Kho chung hoặc gateway.
+❌ Đếm trong `Map` khi chạy nhiều instance. ✅ Store chung hoặc gateway.
 
-❌ Kho đếm chết thì cả API chết, không ai quyết trước. ✅ Chọn **fail-open** (API thường) hay **fail-closed** (đăng nhập, OTP) và ghi rõ.
+❌ Store chứa counter chết thì cả API chết, không ai quyết trước. ✅ Chọn **fail-open** (API thường) hay **fail-closed** (đăng nhập, OTP), đặt timeout ngắn cho lệnh Redis và ghi rõ.
 
 ❌ Trả `429` không kèm thời gian chờ.
 
 ## 8. Câu hỏi phỏng vấn
 
 > [!question]- Thiết kế rate limiter cho API 10 instance
-> Hỏi: theo key nào, hạn mức, chính xác tới đâu. Token bucket trong Redis, thao tác bằng Lua cho nguyên tử, key có TTL. Trả `429` + `Retry-After`. Redis lỗi thì fail-open có cảnh báo, riêng endpoint nhạy cảm fail-closed. Lưu lượng rất lớn: thêm hạn mức cục bộ xấp xỉ để giảm round trip.
+> Hỏi: theo key nào, hạn mức, chính xác tới đâu. Token bucket trong Redis, thao tác bằng Lua cho atomic, key có TTL. Trả `429` + `Retry-After`. Redis lỗi thì fail-open có cảnh báo, riêng endpoint nhạy cảm fail-closed. Lưu lượng rất lớn: thêm hạn mức cục bộ xấp xỉ để giảm round trip.
 
 > [!question]- Fixed window sai ở đâu
 > Giới hạn 100/phút: 100 request ở giây 59 và 100 request ở giây 61 đều qua, tức 200 request trong 2 giây.
@@ -268,6 +318,7 @@ server {
 - [RFC 6585: 429](https://www.rfc-editor.org/rfc/rfc6585#section-4)
 - [Draft: RateLimit header fields](https://datatracker.ietf.org/doc/draft-ietf-httpapi-ratelimit-headers/)
 - [NestJS Rate limiting](https://docs.nestjs.com/security/rate-limiting)
+- [Nginx: ngx_http_limit_req_module](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html)
 
 ---
 

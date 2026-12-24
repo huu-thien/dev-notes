@@ -7,7 +7,7 @@ status: done
 
 > [!summary] Tóm tắt
 > - **Event** (`EventEmitter2`): trong một process, mất khi process chết.
-> - **Queue** (BullMQ): job được lưu lại, retry, chạy ở worker khác. Giao hàng **at-least-once** → handler phải idempotent.
+> - **Queue** (BullMQ): job được lưu trong Redis, retry, chạy ở worker khác. Giao hàng **at-least-once** → handler phải idempotent.
 > - **Scheduling** (`@nestjs/schedule`): cron chạy trên **mọi** instance, cần lock nếu chỉ muốn chạy một lần.
 > - Phiên bản: `@nestjs/bullmq` 12.x, `bullmq` 6.x, `@nestjs/schedule` 12.x.
 
@@ -31,10 +31,12 @@ status: done
 | Chạy theo giờ | Cron, hoặc job scheduler của queue |
 | Nhiều service khác nhau cùng tiêu thụ luồng sự kiện | Message broker (Kafka, RabbitMQ) |
 
+Câu hỏi quyết định là: **process chết ngay lúc này thì việc đó có được làm lại không?** Event emitter chỉ là lời gọi hàm trong bộ nhớ nên không. Queue ghi việc ra Redis trước, nên việc còn đó.
+
 ## 2. BullMQ
 
 ```bash
-npm i @nestjs/bullmq bullmq      # cần Redis
+npm i @nestjs/bullmq bullmq ioredis      # cần Redis
 ```
 
 ```ts
@@ -86,13 +88,27 @@ export class EmailConsumer extends WorkerHost {
   }
 
   @OnWorkerEvent('failed')
-  onFailed(job: Job, error: Error) {
-    console.error(job.id, job.attemptsMade, error.message);
+  onFailed(job: Job | undefined, error: Error) {
+    console.error(job?.id, job?.attemptsMade, error.message);
   }
 
   private async sendWelcome(userId: number) {}
 }
 ```
+
+### Job nằm ở đâu trong Redis
+
+Mỗi job là một hash (`bull:email:welcome-7` chứa data, option, số lần thử, kết quả). "Trạng thái" không phải một field: nó là việc **id job đang nằm trong tập nào**.
+
+| Trạng thái | Key | Ý nghĩa |
+|---|---|---|
+| waiting | list `bull:email:wait` | Chờ worker rảnh |
+| delayed | sorted set `:delayed` | Chờ tới thời điểm (delay, backoff) |
+| prioritized | sorted set `:prioritized` | Có `priority`; chỉ lấy sau job không priority |
+| active | list `:active` | Một worker đang giữ, kèm key lock `:welcome-7:lock` |
+| completed / failed | sorted set | Giữ lại theo `removeOnComplete`/`removeOnFail` |
+
+Chuyển trạng thái là nguyên tử (Lua script), nên hai worker không lấy được cùng một id từ `wait`.
 
 ```mermaid
 stateDiagram-v2
@@ -106,18 +122,31 @@ stateDiagram-v2
     active --> waiting: stalled
 ```
 
-Ghi nhớ:
+### Lock và stalled job
 
-- Data của job phải nhỏ và serialize được: truyền **id**, không truyền cả object hay file.
-- Việc nặng CPU làm chặn event loop, worker không gia hạn được lock → job bị coi là **stalled** và chạy lại. Dùng sandboxed processor (`processors: [...]` trong `registerQueue`, chạy process riêng và **không có DI**) hoặc worker thread.
-- Production nên chạy worker thành process/deployment riêng với API (tạo bằng `createApplicationContext`).
-- Redis cho queue cần `maxmemory-policy noeviction`.
+Khi lấy job, worker đặt lock có TTL `lockDuration` (mặc định 30 giây) và gia hạn mỗi `lockDuration / 2`. Định kỳ (`stalledInterval`, 30 giây) các worker tìm job trong `active` không còn lock: đó là job **stalled**, được đưa về `waiting`; stalled quá `maxStalledCount` lần (mặc định 1) thì vào `failed`.
+
+Cơ chế này cứu job của worker bị kill. Nhưng nó cũng kích hoạt khi worker còn sống mà **không kịp gia hạn**: một đoạn code đồng bộ tốn CPU 40 giây chặn event loop, timer gia hạn không chạy, lock hết hạn, worker khác nhận lại job trong khi worker đầu vẫn đang làm. Cách xử lý:
+
+- Chia việc thành nhiều đoạn có `await` để trả quyền cho event loop.
+- Dùng sandboxed processor (`processors: [join(import.meta.dirname, 'processor.js')]` trong `registerQueue`): chạy ở process con nên process cha vẫn gia hạn lock được, nhưng **không có DI**.
+- Tăng `lockDuration` chỉ che triệu chứng, và làm job của worker chết thật được phục hồi chậm hơn.
+
+### Vận hành
+
+- Data của job phải nhỏ và serialize được: truyền **id**, không truyền cả object hay file. Data là ảnh chụp lúc `add`; worker nên đọc lại DB để lấy trạng thái hiện tại.
+- Production nên chạy worker thành process/deployment riêng với API (tạo bằng `createApplicationContext`) để scale độc lập.
+- `concurrency: 5` là số job đồng thời **trên một worker**; 4 replica là tối đa 20. Con số này phải khớp với connection pool DB và rate limit của dịch vụ gọi ra.
+- Redis cho queue cần `maxmemory-policy noeviction` (eviction xoá bừa key làm hỏng cấu trúc queue) và nên bật AOF, nếu không Redis restart là mất job.
+- Redis mất kết nối thì `queue.add()` mặc định **chờ** tới khi kết nối lại, làm request HTTP treo. Với producer, đặt `enableOfflineQueue: false` trong `connection` để lỗi ngay; giữ mặc định cho worker.
 
 BullMQ còn hỗ trợ backend PostgreSQL (`backendFactory: createPostgresBackend`) bên cạnh Redis.
 
 ## 3. Retry và idempotency
 
-Worker có thể chết **sau** khi làm xong nhưng **trước** khi đánh dấu hoàn tất, nên job chạy lại. Mô phỏng chống xử lý trùng (chạy được):
+Lỗi trong `process` làm job được thử lại cho tới khi đủ `attempts` (tổng số lần, gồm lần đầu). Với `exponential`, thời gian chờ sau lần thứ `n` là `delay * 2^(n-1)`: với `attempts: 5`, `delay: 1000` là 1, 2, 4, 8 giây rồi vào `failed`. Thêm `jitter` để hàng nghìn job lỗi cùng lúc không retry cùng lúc. Lỗi không nên retry (input sai) thì ném `UnrecoverableError`.
+
+Worker có thể chết **sau** khi làm xong nhưng **trước** khi đánh dấu hoàn tất, nên job chạy lại. Không queue nào gộp được "gửi email" và "ghi completed" thành một bước nguyên tử, nên chống trùng phải nằm ở handler. Mô phỏng (chạy được):
 
 ```ts
 import { DatabaseSync } from 'node:sqlite';
@@ -150,7 +179,13 @@ const delays = [1, 2, 3, 4].map((attempt) => 1000 * 2 ** (attempt - 1));
 console.log(delays); // [ 1000, 2000, 4000, 8000 ]
 ```
 
-Với tác dụng phụ ngoài DB (gọi payment), gửi **idempotency key** cho dịch vụ đó. `jobId` trùng chỉ chặn việc **thêm** job khi job cũ còn tồn tại, không thay cho idempotency. Lỗi không nên retry thì ném `UnrecoverableError`.
+Điểm quyết định: dấu "đã xử lý" và tác dụng nghiệp vụ cùng nằm trong **một** transaction. Tách làm hai thì crash ở giữa sẽ mất việc hoặc làm hai lần. Với tác dụng phụ ngoài DB (gọi payment), transaction không bao được, nên gửi **idempotency key** cho dịch vụ đó.
+
+`jobId` chỉ chặn việc **thêm** job khi job cũ còn tồn tại, không thay cho idempotency:
+
+- Job đã bị `removeOnComplete` xoá thì thêm lại cùng id được.
+- Job `failed` còn giữ lại thì vẫn chiếm id: `add` lần nữa **bị bỏ qua** và việc không chạy. Gọi `job.retry()` hoặc xoá job cũ.
+- Custom id không được chứa `:` và không được toàn chữ số.
 
 ## 4. Job định kỳ, flow, event của queue
 
@@ -164,6 +199,8 @@ await this.queue.upsertJobScheduler(
 );
 ```
 
+Scheduler nằm trong Redis: mỗi lúc nó giữ một job `delayed` cho lượt kế tiếp, và chỉ sinh job tiếp theo khi job trước bắt đầu chạy. Nhờ vậy 3 instance cùng `upsert` vẫn chỉ có một lịch. Ngược lại, nếu worker không kịp xử lý thì tần suất thực tế thấp hơn lịch.
+
 Nâng từ v5: tạo scheduler và xoá metadata repeatable cũ **trước** khi lên v6. Option `debounce` đổi thành `deduplication`.
 
 Flow (job cha chờ job con):
@@ -171,19 +208,21 @@ Flow (job cha chờ job con):
 ```ts
 BullModule.registerFlowProducer({ name: 'video-flow' });
 
+// @InjectFlowProducer('video-flow') private readonly flow: FlowProducer
 await this.flow.add({
   name: 'publish', queueName: 'video',
   children: [{ name: 'transcode', queueName: 'transcode', data: { videoId } }],
 });
-// @InjectFlowProducer('video-flow') private readonly flow: FlowProducer
 ```
 
-`defaultJobOptions` của `forRoot` không áp cho job thêm qua FlowProducer.
+Job cha ở trạng thái `waiting-children` tới khi mọi job con xong. `defaultJobOptions` của `forRoot` không áp cho job thêm qua FlowProducer, nên khai `opts` trên từng node.
 
 | Muốn nghe | Cách | Phạm vi |
 |---|---|---|
 | Sự kiện của worker này | `@OnWorkerEvent('completed')` trong consumer | Instance hiện tại |
 | Sự kiện toàn queue | class `@QueueEventsListener('email') extends QueueEventsHost` + `@OnQueueEvent` | Mọi worker |
+
+Theo dõi production: số job `waiting` và tuổi của job cũ nhất (thiếu worker), số `failed`, số lần `stalled` (event loop bị chặn hoặc worker bị kill).
 
 ## 5. Scheduling
 
@@ -192,13 +231,13 @@ npm i @nestjs/schedule
 ```
 
 ```ts
-// Gọi forRoot() ở MỘT module duy nhất
+// Gọi forRoot() ở MỘT module duy nhất, gọi thêm là mọi job bị đăng ký lại
 ScheduleModule.forRoot()
 
 @Injectable()
 export class TasksService {
   @Cron('0 30 2 * * *', { name: 'cleanup', timeZone: 'Asia/Ho_Chi_Minh', waitForCompletion: true })
-  cleanup() {}
+  async cleanup() {}
 
   @Interval(10_000)
   heartbeat() {}
@@ -208,7 +247,7 @@ export class TasksService {
 }
 ```
 
-Cron có 6 trường, trường đầu là **giây** (cũng nhận 5 trường). `waitForCompletion: true` bỏ lượt mới khi lượt trước chưa xong.
+Cron có 6 trường, trường đầu là **giây** (cũng nhận 5 trường). Đây là timer trong process: app đang tắt đúng 02:30 thì lượt đó **không được chạy bù**. Job quan trọng nên viết theo kiểu "xử lý mọi thứ còn tồn" thay vì "xử lý dữ liệu hôm qua". `waitForCompletion: true` bỏ lượt mới khi lượt trước chưa xong, chỉ trong một instance.
 
 Điều khiển lúc runtime:
 
@@ -232,6 +271,8 @@ addJob(name: string) {
 | `@OnOneInstance()` của `@nestjs/locks` | Cần lock store dùng chung; `@WithoutOverlapping()` chống chồng lượt |
 | Job Scheduler của BullMQ | Một job mỗi lịch, worker nào rảnh thì nhận |
 | CronJob của Kubernetes | Tách khỏi app |
+
+Tự viết `SET NX` kèm TTL có lỗ hổng: instance giữ lock bị dừng (GC pause, mất mạng) lâu hơn TTL, instance khác lấy lock, rồi instance cũ tỉnh lại vẫn tưởng mình giữ. `@nestjs/locks` xử lý bằng lease được gia hạn, `AbortSignal` khi mất lease và **fencing token** tăng dần để nơi ghi dữ liệu từ chối người giữ cũ.
 
 ## 6. Event trong process
 
@@ -264,8 +305,9 @@ export class LoyaltyListener {
 }
 ```
 
+- `emit` gọi listener đồng bộ **ngay trong call stack của người phát**: listener chậm làm chậm người phát. `async: true` hoãn listener ra sau.
 - `emit` **không chờ** listener async. Cần chờ thì `await this.events.emitAsync(...)`.
-- `suppressErrors` mặc định `true`: lỗi trong listener chỉ được **log**, người phát không biết.
+- `suppressErrors` mặc định `true`: lỗi trong listener chỉ được **log**, người phát không biết. Listener kiểm tra quyền kiểu "ném lỗi để chặn" sẽ không chặn được gì.
 - Event phát quá sớm (trong `onModuleInit`) có thể mất vì listener chưa đăng ký: chờ `EventEmitterReadinessWatcher.waitUntilReady()` trong `onApplicationBootstrap`.
 - Không bền: process chết là mất. Cần chắc chắn thì dùng queue hoặc outbox ([bài 10](./10-transactions-migrations-n-plus-one.md#4-không-gọi-ra-ngoài-trong-transaction)).
 
@@ -278,7 +320,10 @@ export class LoyaltyListener {
 | Thêm job bên trong transaction chưa commit | Worker không thấy dữ liệu: thêm sau commit hoặc dùng outbox |
 | Giữ mãi job đã xong | `removeOnComplete`/`removeOnFail` |
 | Quên khai consumer trong `providers` | Job nằm mãi ở `waiting` |
+| Code đồng bộ tốn CPU trong `process` | Chia nhỏ hoặc sandboxed processor |
 | Dùng event emitter cho việc tiền bạc | Queue bền |
+
+Khi app tắt, `@nestjs/bullmq` gọi `worker.close()` ở `onModuleDestroy`: ngừng nhận job mới và **chờ job đang chạy, không có timeout** (cần `enableShutdownHooks()`). Job dài hơn thời hạn kill của orchestrator sẽ bị cắt ngang rồi chạy lại dưới dạng stalled, thêm một lý do để job ngắn và idempotent.
 
 ## 8. Câu hỏi phỏng vấn
 
@@ -288,6 +333,9 @@ export class LoyaltyListener {
 > [!question]- BullMQ đảm bảo exactly-once không?
 > Không. Thực tế là at-least-once (job stalled chạy lại), nên handler phải idempotent.
 
+> [!question]- Stalled job là gì?
+> Job ở `active` mà lock không được gia hạn: worker chết hoặc event loop bị chặn. Nó được đưa về `waiting`, quá `maxStalledCount` thì `failed`.
+
 > [!question]- Cron chạy trùng trên nhiều instance xử lý sao?
 > Distributed lock, job scheduler của queue hoặc scheduler ngoài app.
 
@@ -296,7 +344,7 @@ export class LoyaltyListener {
 
 ## Tham khảo
 
-- [NestJS: Queues](https://docs.nestjs.com/application/queues) · [Task scheduling](https://docs.nestjs.com/application/task-scheduling) · [Events](https://docs.nestjs.com/application/events)
+- [NestJS: Queues](https://docs.nestjs.com/application/queues) · [Task scheduling](https://docs.nestjs.com/application/task-scheduling) · [Events](https://docs.nestjs.com/application/events) · [Distributed locks](https://docs.nestjs.com/reliability/locks)
 - [BullMQ](https://docs.bullmq.io/) · [Migrate v5 → v6](https://docs.bullmq.io/guide/migrations/migrate-from-v5-to-v6)
 
 ---
