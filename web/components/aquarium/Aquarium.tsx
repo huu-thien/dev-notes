@@ -1,213 +1,209 @@
 'use client';
-import { ArrowLeft, Cookie, Moon, Sun, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Camera, Clapperboard, Cookie, Eye, EyeOff, Fish, Lamp, LampDesk, Maximize, Music, Palette, SprayCan, Volume2, VolumeX } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { buildFish, type Picked } from './fish';
-import { buildScape } from './scape';
-import { waterSound } from './sound';
-import { buildWater, D, H, SURFACE, U } from './water';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { drift, FRESH, load, store, type Saved } from './save';
+import Sheet, { type SheetId } from './Sheet';
+import { driftMusic, waterSound } from './sound';
+import { createTank, type Tank } from './tank';
+import { clockTime, FOODS, MOMENTS, THEMES, type Counts, type FoodId, type MomentId } from './themes';
 import './aquarium.css';
 
+const hunger = (fed: number) => (fed > 0.65 ? 'Cá no' : fed > 0.3 ? 'Cá hơi đói' : 'Cá đói');
+const glass = (dirt: number) => (dirt < 0.25 ? 'Kính sạch' : dirt < 0.55 ? 'Kính bám rêu' : 'Kính mờ rêu');
+const foods = Object.keys(FOODS) as FoodId[], moments = Object.keys(MOMENTS) as MomentId[];
+
 export default function Aquarium() {
-  const box = useRef<HTMLDivElement>(null);
-  const tag = useRef<HTMLDivElement>(null);
-  const api = useRef({ night: false, feed: () => {}, wake: () => {} });
-  const hush = useRef<(() => void) | null>(null);
-  const [night, setNight] = useState(false);
-  const [sound, setSound] = useState(false);
-  const [picked, setPicked] = useState<{ name: string; about: string } | null>(null);
+  const root = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null), tag = useRef<HTMLDivElement>(null), sponge = useRef<HTMLDivElement>(null);
+  const tank = useRef<Tank | null>(null);
+  const care = useRef({ fed: FRESH.fed, dirt: FRESH.dirt });
+  const off = useRef<{ water?: () => void; music?: () => void }>({});
+  const [cfg, setCfg] = useState<Saved>(FRESH);
+  const [ready, setReady] = useState(false);
+  const [swap, setSwap] = useState(true); // đang che màn hình để đổi cảnh
   const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<{ fed: number; dirt: number }>(FRESH);
+  const [picked, setPicked] = useState<{ name: string; about: string } | null>(null);
+  const [sheet, setSheet] = useState<SheetId | null>(null);
+  const [tray, setTray] = useState<'food' | 'moment' | null>(null);
+  const [food, setFood] = useState<FoodId>('flake');
+  const [sound, setSound] = useState({ water: false, music: false });
+  const [bare, setBare] = useState(false);
+  const [toast, setToast] = useState('');
+  const [hour, setHour] = useState(12);
+
+  const { theme, room, lamp, bright, auto } = cfg;
+  const counts: Counts = cfg.fish[theme] ?? THEMES[theme].fish;
+  const time = cfg.time === 'auto' ? clockTime(hour) : cfg.time;
+  const change = useCallback((c: Partial<Saved>) => setCfg((s) => ({ ...s, ...c })), []);
 
   useEffect(() => {
-    const covered = document.querySelectorAll('.topbar, .sidebar, .side-handle');
+    const covered = document.querySelectorAll('.topbar, .sidebar, .side-handle'), sounds = off.current;
     covered.forEach((el) => el.setAttribute('inert', ''));
     return () => {
       covered.forEach((el) => el.removeAttribute('inert'));
-      hush.current?.();
-      hush.current = null;
+      sounds.water?.();
+      sounds.music?.();
     };
   }, []);
 
+  // Dựng bể một lần, sau khi đọc được dữ liệu đã lưu
   useEffect(() => {
-    const el = box.current!;
-    let renderer: THREE.WebGLRenderer;
+    const s = load(), hourNow = new Date().getHours();
+    Object.assign(care.current, { fed: s.fed, dirt: s.dirt });
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setCfg(s);
+    setHour(hourNow);
+    setState({ fed: s.fed, dirt: s.dirt });
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
+      tank.current = createTank(box.current!, { room: s.room, time: s.time === 'auto' ? clockTime(hourNow) : s.time, lamp: s.lamp, bright: s.bright }, {
+        tag: tag.current!, sponge: sponge.current!, care: care.current, onPick: setPicked,
+        onClean: () => { setState({ ...care.current }); setToast('Kính sạch rồi, nước trong hẳn'); },
+      });
     } catch {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setFailed(true);
+      setSwap(false);
       return;
     }
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.shadowMap.autoUpdate = false;
-    el.append(renderer.domElement);
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(26, 1, 0.5, 80);
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const env = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = env.texture;
-
-    const w = el.clientWidth / el.clientHeight < 0.8 ? 5.4 : 10;
-    const setPx = buildWater(scene, w, w * 0.44);
-    const scape = buildScape(scene, w);
-    const shoal = buildFish(scene, w, scape.ground, scape.obstacles);
-
-    const sun = new THREE.DirectionalLight('#fff4dc', 1);
-    sun.position.set(1.2, 11, 3.2);
-    sun.target.position.set(0, 0.5, 0);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 1024);
-    Object.assign(sun.shadow.camera, { left: -w * 0.55, right: w * 0.55, top: 3.4, bottom: -3.4, near: 3, far: 14 });
-    sun.shadow.radius = 5;
-    sun.shadow.bias = -0.0012;
-    sun.shadow.normalBias = 0.03;
-    const sky = new THREE.HemisphereLight('#d6fff0', '#3a4a30', 1);
-    const front = new THREE.DirectionalLight('#dff5ff', 1); // ánh phòng hắt vào mặt trước cá
-    front.position.set(-2, 4, 10);
-    scene.add(sun, sun.target, sky, front);
-
-    const still = matchMedia('(prefers-reduced-motion: reduce)');
-    let dark = api.current.night ? 1 : 0, last = 0, frame = 0, count = 0, dirty = 3, slow = 0;
-    let sel: Picked | null = null, selUntil = 0;
-    const eye = new THREE.Vector2(), look = new THREE.Vector2();
-    let dist = 20;
-
-    const light = () => {
-      const day = 1 - dark;
-      U.uDay.value = day;
-      sun.intensity = 0.12 + day * 2.9;
-      sun.color.set('#5f86ff').lerp(new THREE.Color('#fff4dc'), day);
-      sky.intensity = 0.16 + day * 0.6;
-      sky.color.set('#4a6cff').lerp(new THREE.Color('#d6fff0'), day);
-      front.intensity = 0.14 + day * 0.85;
-      scene.environmentIntensity = 0.05 + day * 0.2;
-      scape.setNight(dark);
-    };
-    light();
-
-    const size = () => {
-      const vw = el.clientWidth, vh = el.clientHeight;
-      if (!vw || !vh) return;
-      renderer.setSize(vw, vh);
-      camera.aspect = vw / vh;
-      const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      dist = Math.max((H + 1.6) / 2 / half, (w * 1.1) / 2 / half / camera.aspect) + D / 2;
-      camera.updateProjectionMatrix();
-      setPx((vh * renderer.getPixelRatio()) / (2 * half));
-      dirty = 3;
-    };
-    size();
-    const watch = new ResizeObserver(size);
-    watch.observe(el);
-
-    const v = new THREE.Vector3();
-    const render = () => {
-      camera.position.set(look.x * 1.5, 3.1 - look.y * 0.5, dist);
-      camera.lookAt(look.x * 0.25, 2.62, 0);
-      if (count++ % 6 === 0 || dirty) renderer.shadowMap.needsUpdate = true;
-      renderer.render(scene, camera);
-      if (sel && tag.current) {
-        v.copy(sel.at).project(camera);
-        tag.current.style.transform = `translate(${((v.x + 1) / 2) * el.clientWidth}px, ${((1 - v.y) / 2) * el.clientHeight}px)`;
-      }
-    };
-    const tick = (now: number) => {
-      frame = requestAnimationFrame(tick);
-      if (now - last < 31) return; // 30 hình mỗi giây là đủ
-      const gap = now - last;
-      // Máy yếu: khung hình trễ liên tục thì hạ độ nét xuống một nấc.
-      slow = gap > 52 && gap < 400 ? slow + 1 : Math.max(0, slow - 2);
-      if (slow > 40 && renderer.getPixelRatio() > 0.7) { slow = 0; renderer.setPixelRatio(renderer.getPixelRatio() * 0.8); size(); }
-      const dt = Math.min(gap / 1000, 0.08);
-      last = now;
-      if (sel && now > selUntil) { sel = null; setPicked(null); }
-      const target = api.current.night ? 1 : 0;
-      const fading = Math.abs(target - dark) > 0.002;
-      // Người dùng muốn giảm chuyển động: bể đứng yên, chỉ chạy khi họ vừa cho ăn hoặc gõ kính.
-      if (still.matches && !fading && !shoal.hungry && !dirty) return;
-      if (dirty) dirty--;
-      if (fading) { dark = still.matches ? target : dark + (target - dark) * Math.min(1, dt * 1.8); light(); }
-      if (!still.matches || shoal.hungry) {
-        U.uTime.value += dt;
-        shoal.update(dt, dark);
-      }
-      if (still.matches) look.set(0, 0); else look.lerp(eye, Math.min(1, dt * 2));
-      render();
-    };
-    frame = requestAnimationFrame(tick);
-
-    const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 0, -1), D / 2), hit = new THREE.Vector3();
-    const point = (e: PointerEvent) => { if (e.pointerType === 'mouse') eye.set((e.clientX / el.clientWidth) * 2 - 1, (e.clientY / el.clientHeight) * 2 - 1); };
-    const click = (e: MouseEvent) => {
-      const vw = el.clientWidth, vh = el.clientHeight;
-      ray.setFromCamera(new THREE.Vector2((e.clientX / vw) * 2 - 1, 1 - (e.clientY / vh) * 2), camera);
-      if (!ray.ray.intersectPlane(plane, hit) || Math.abs(hit.x) > w / 2 || hit.y < 0 || hit.y > H + 0.5) return;
-      if (hit.y > SURFACE - 0.45) return shoal.feed(hit.x);
-      const got = shoal.pick(e.clientX, e.clientY, vw, vh, camera);
-      if (got) {
-        sel = got;
-        selUntil = performance.now() + 4500;
-        setPicked(got);
-        dirty = 1;
-        return;
-      }
-      shoal.knock(hit.x, hit.y);
-      const ring = document.createElement('span');
-      ring.className = 'knock';
-      ring.style.left = `${e.clientX}px`;
-      ring.style.top = `${e.clientY}px`;
-      ring.onanimationend = () => ring.remove();
-      el.append(ring);
-    };
-    addEventListener('pointermove', point);
-    renderer.domElement.addEventListener('click', click);
-    api.current.feed = () => shoal.feed((Math.random() - 0.5) * w * 0.6);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      watch.disconnect();
-      removeEventListener('pointermove', point);
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.Points) {
-          o.geometry.dispose();
-          (o.material as THREE.Material).dispose();
-        }
-        if (o instanceof THREE.InstancedMesh) o.dispose();
-      });
-      sun.dispose();
-      env.dispose();
-      pmrem.dispose();
-      renderer.dispose();
-      el.replaceChildren();
-    };
+    setReady(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    return () => { tank.current?.dispose(); tank.current = null; };
   }, []);
 
-  const toggleNight = () => { api.current.night = !night; setNight(!night); };
-  const toggleSound = () => {
-    if (hush.current) { hush.current(); hush.current = null; } else hush.current = waterSound();
-    setSound(!!hush.current);
-  };
+  // Đổi kiểu bể: che màn hình, dựng cảnh mới, rồi mở ra
+  const latest = useRef(counts), shown = useRef<string>('');
+  useEffect(() => { latest.current = counts; });
+  useEffect(() => {
+    if (!ready) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSwap(true);
+    const t = setTimeout(() => {
+      shown.current = JSON.stringify(latest.current);
+      tank.current?.setTheme(theme, latest.current);
+      setSwap(false);
+    }, 340);
+    return () => clearTimeout(t);
+  }, [ready, theme]);
+  const fishKey = JSON.stringify(counts);
+  useEffect(() => {
+    if (!ready || !shown.current || shown.current === fishKey || swap) return;
+    shown.current = fishKey;
+    tank.current?.setCounts(latest.current);
+  }, [ready, fishKey, swap]);
+  useEffect(() => { if (ready) tank.current?.setLook({ room, time, lamp, bright }); }, [ready, room, time, lamp, bright]);
+  useEffect(() => { tank.current?.setFood(food); }, [ready, food]);
 
+  // Thời gian trôi: cá đói dần, rêu mọc dần, ghi lại để lần sau mở ra vẫn là bể này
+  useEffect(() => {
+    if (!ready) return;
+    let last = Date.now();
+    const save = () => {
+      const now = Date.now();
+      Object.assign(care.current, drift(care.current, now - last));
+      last = now;
+      store({ ...cfg, ...care.current, at: now });
+    };
+    save();
+    const t = setInterval(() => { save(); setState({ ...care.current }); setHour(new Date().getHours()); }, 3000);
+    addEventListener('pagehide', save);
+    return () => { clearInterval(t); removeEventListener('pagehide', save); save(); };
+  }, [ready, cfg]);
+
+  useEffect(() => {
+    if (!ready || !auto || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t = setInterval(() => { if (!document.hidden) tank.current?.play(moments[Math.floor(Math.random() * moments.length)]); }, 150e3);
+    return () => clearInterval(t);
+  }, [ready, auto]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); }, [toast]);
+
+  const toggle = (kind: 'water' | 'music') => {
+    const on = off.current[kind];
+    if (on) { on(); off.current[kind] = undefined; } else off.current[kind] = kind === 'water' ? waterSound() : driftMusic();
+    setSound((s) => ({ ...s, [kind]: !on }));
+  };
+  const show = (id: SheetId) => { setTray(null); setSheet((s) => (s === id ? null : id)); };
+  const lift = (id: 'food' | 'moment') => { setSheet(null); setTray((t) => (t === id ? null : id)); };
+  const photo = async () => {
+    const shot = await tank.current?.photo();
+    if (!shot) return setToast('Chưa chụp được, thử lại nhé');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(shot);
+    a.download = `be-ca-${theme}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    setToast('Đã tải ảnh về máy');
+  };
+  const full = () => { if (document.fullscreenElement) void document.exitFullscreen(); else void root.current?.requestFullscreen?.().catch(() => setToast('Trình duyệt không cho mở toàn màn hình')); };
+  const play = (m: MomentId) => { setTray(null); tank.current?.play(m); };
+
+  const keys: Record<string, () => void> = {
+    f: () => tank.current?.feed(), b: () => tank.current?.clean(), t: () => show('design'), c: () => show('fish'), k: () => lift('moment'),
+    l: () => change({ lamp: !lamp }), p: () => void photo(), m: () => toggle('music'), h: () => setBare((x) => !x),
+    escape: () => { setBare(false); setSheet(null); setTray(null); },
+  };
+  const press = useRef(keys);
+  useEffect(() => { press.current = keys; });
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || (e.target as HTMLElement).closest?.('input, textarea, [contenteditable]')) return;
+      press.current[e.key.toLowerCase()]?.();
+    };
+    addEventListener('keydown', down);
+    return () => removeEventListener('keydown', down);
+  }, []);
+
+  const age = ready ? Math.floor((cfg.at - cfg.born) / 864e5) + 1 : 1;
   return (
-    <div className={night ? 'tank-room night' : 'tank-room'}>
+    <div ref={root} className={`tank-room${sheet ? ' with-sheet' : ''}${bare ? ' bare' : ''}`}>
       <h1 className="sr-only">Bể cá nhỏ</h1>
-      <div className="tank-view" ref={box} role="img" aria-label="Bể thuỷ sinh có cây bonsai bằng lũa, đèn đá và nhiều loài cá đang bơi" />
-      {failed && <p className="tank-failed">Trình duyệt này chưa bật WebGL nên bể cá không hiện được.</p>}
+      <div className="tank-view" ref={box} role="img" aria-label={`Bể cá kiểu ${THEMES[theme].name}: ${THEMES[theme].note}`} />
       <div className="fish-tag" ref={tag} role="status">
         {picked && <p key={picked.name}><b>{picked.name}</b>{picked.about}</p>}
       </div>
-      <Link href="/" className="tank-back"><ArrowLeft size={16} aria-hidden /> Dev Notes</Link>
-      <div className="tank-bar" role="group" aria-label="Chăm bể cá">
-        <button onClick={() => api.current.feed()}><Cookie size={18} aria-hidden /> Cho ăn</button>
-        <button onClick={toggleNight}>{night ? <Sun size={18} aria-hidden /> : <Moon size={18} aria-hidden />} {night ? 'Bật đèn' : 'Tắt đèn'}</button>
-        <button onClick={toggleSound} aria-pressed={sound}>{sound ? <Volume2 size={18} aria-hidden /> : <VolumeX size={18} aria-hidden />} Tiếng nước</button>
+      <div className="sponge" ref={sponge} hidden><i /></div>
+      <div className={swap ? 'veil on' : 'veil'} aria-hidden>{THEMES[theme].name}</div>
+      {failed && <p className="tank-failed">Trình duyệt này chưa bật WebGL nên bể cá không hiện được.</p>}
+
+      <div className="tank-ui" inert={bare}>
+        <div className="tank-top">
+          <Link href="/" className="tank-back"><ArrowLeft size={16} aria-hidden /> Dev Notes</Link>
+          <p className="tank-state"><b>Ngày {age}</b><span data-warn={state.fed <= 0.3 || undefined}>{hunger(state.fed)}</span><span data-warn={state.dirt >= 0.25 || undefined}>{glass(state.dirt)}</span></p>
+        </div>
+        <div className="tank-tools" role="group" aria-label="Tiện ích">
+          <button onClick={() => toggle('music')} aria-pressed={sound.music} title="Nhạc nền (M)" aria-label="Nhạc nền"><Music size={18} aria-hidden /></button>
+          <button onClick={() => toggle('water')} aria-pressed={sound.water} title="Tiếng nước" aria-label="Tiếng nước">{sound.water ? <Volume2 size={18} aria-hidden /> : <VolumeX size={18} aria-hidden />}</button>
+          <button onClick={() => void photo()} title="Chụp ảnh (P)" aria-label="Chụp ảnh"><Camera size={18} aria-hidden /></button>
+          <button onClick={full} title="Toàn màn hình" aria-label="Toàn màn hình"><Maximize size={18} aria-hidden /></button>
+          <button onClick={() => { setBare(true); setSheet(null); setTray(null); }} title="Ẩn nút (H)" aria-label="Ẩn nút"><EyeOff size={18} aria-hidden /></button>
+        </div>
+
+        {tray === 'food' && (
+          <div className="tray" role="group" aria-label="Chọn thức ăn">
+            {foods.map((id) => <button key={id} aria-pressed={food === id} onClick={() => setFood(id)}><b>{FOODS[id].name}</b><span>{FOODS[id].note}</span></button>)}
+            <button className="tray-go" onClick={() => tank.current?.feed()}>Rắc thức ăn</button>
+            <p>Hoặc bấm thẳng vào mặt nước để rắc đúng chỗ.</p>
+          </div>
+        )}
+        {tray === 'moment' && (
+          <div className="tray tray-moment" role="group" aria-label="Khoảnh khắc">
+            {moments.map((id) => <button key={id} onClick={() => play(id)}><b>{MOMENTS[id]}</b></button>)}
+            <label><input type="checkbox" checked={auto} onChange={(e) => change({ auto: e.target.checked })} /> Thỉnh thoảng cá tự diễn</label>
+          </div>
+        )}
+        {sheet && <Sheet open={sheet} cfg={cfg} counts={counts} onChange={change} onClose={() => setSheet(null)}
+          onCounts={(c) => setCfg((s) => { const fish = { ...s.fish }; if (c) fish[s.theme] = c; else delete fish[s.theme]; return { ...s, fish }; })} />}
+
+        <div className="tank-bar" role="group" aria-label="Chăm bể cá">
+          <button onClick={() => lift('food')} aria-expanded={tray === 'food'}><Cookie size={20} aria-hidden /> Cho ăn</button>
+          <button onClick={() => tank.current?.clean()} title="Lau kính, thay nước (B)"><SprayCan size={20} aria-hidden /> Dọn bể</button>
+          <button onClick={() => show('fish')} aria-expanded={sheet === 'fish'}><Fish size={20} aria-hidden /> Đàn cá</button>
+          <button onClick={() => show('design')} aria-expanded={sheet === 'design'}><Palette size={20} aria-hidden /> Trang trí</button>
+          <button onClick={() => lift('moment')} aria-expanded={tray === 'moment'}><Clapperboard size={20} aria-hidden /> Diễn</button>
+          <button onClick={() => change({ lamp: !lamp })} aria-pressed={lamp}>{lamp ? <LampDesk size={20} aria-hidden /> : <Lamp size={20} aria-hidden />} Đèn</button>
+        </div>
       </div>
+      {bare && <button className="tank-show" onClick={() => setBare(false)} aria-label="Hiện nút" title="Hiện nút (H)"><Eye size={18} aria-hidden /></button>}
+      <p className="toast" role="status">{toast && <span key={toast}>{toast}</span>}</p>
     </div>
   );
 }
