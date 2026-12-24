@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-34 -34 68 68">
+  <!-- Khối isometric, cùng hình với logo trên header. -->
+  <path fill="#4749ad" d="M-27-15.5 0 0v31L-27 15.5Z"/>
+  <path fill="#363885" d="M27-15.5 0 0v31l27-15.5Z"/>
+  <path fill="#6366f1" d="M0-31 27-15.5 0 0-27-15.5Z"/>
+</svg>
